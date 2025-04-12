@@ -10,8 +10,8 @@ from ...data_models import Chunk
 # Import strategy functions
 from .strategies.agnostic_strategy import agnostic_strategy_map
 from .strategies.format_strategy import format_strategy_map
-# ANTLR import will be added in Phase 3
-# from .strategies.antlr_strategy import antlr_strategy_map
+# Import ANTLR strategy function (Phase 3)
+from .strategies.antlr_strategy import chunk_with_antlr
 
 logger = logging.getLogger(__name__)
 
@@ -30,49 +30,64 @@ class ChunkingEngine:
 
     def _build_extension_map(self):
         """Builds a map from file extensions to strategy details for quick lookup."""
-        self.extension_map = {}
+        self.extension_map: Dict[str, Dict[str, Any]] = {}
         strategies = self.config.strategies or {}
 
         for strategy_name, strategy_conf in strategies.items():
-            # Determine type (format, agnostic, later antlr)
-            strategy_type = None
-            if strategy_conf.parser:
+            strategy_type: Optional[str] = None
+            func: Optional[callable] = None
+            params: Dict[str, Any] = {}
+            params_key: Optional[str] = None # Key to look up in config.parameters
+
+            if strategy_conf.grammar and strategy_conf.entry_points:
+                strategy_type = "antlr"
+                func = chunk_with_antlr
+                # ANTLR params are directly in the strategy config (grammar, entry_points)
+                params = {"grammar": strategy_conf.grammar, "entry_points": strategy_conf.entry_points}
+                params_key = None # No generic params for ANTLR in config.parameters
+                logger.debug(f"Mapping ANTLR strategy '{strategy_name}' for extensions {strategy_conf.extensions}")
+
+            elif strategy_conf.parser:
                 strategy_type = "format"
                 func = format_strategy_map.get(strategy_conf.parser)
                 params_key = None # Format parsers don't have specific params in this phase
+                logger.debug(f"Mapping Format strategy '{strategy_name}' (parser: {strategy_conf.parser}) for extensions {strategy_conf.extensions}")
+
             elif strategy_conf.method:
                 strategy_type = "agnostic"
                 func = agnostic_strategy_map.get(strategy_conf.method)
                 params_key = strategy_conf.method # e.g., "RecursiveSplitter"
-            # Add ANTLR condition later
-            # elif strategy_conf.grammar:
-            #     strategy_type = "antlr"
-            #     func = antlr_strategy_map.get(strategy_name) # Assuming map keys match strategy names
-            #     params_key = strategy_name # Use strategy name for ANTLR params? TBD
+                logger.debug(f"Mapping Agnostic strategy '{strategy_name}' (method: {strategy_conf.method}) for extensions {strategy_conf.extensions}")
+
             else:
-                logger.warning(f"Strategy '{strategy_name}' has no defined parser, method, or grammar. Skipping.")
+                logger.warning(f"Strategy '{strategy_name}' has no defined parser, method, or grammar/entry_points. Skipping.")
                 continue
 
             if func is None:
-                logger.warning(f"No implementation found for strategy/parser/method '{strategy_name}/{strategy_conf.parser or strategy_conf.method}'. Skipping extensions {strategy_conf.extensions}")
+                logger.warning(f"No implementation found for strategy '{strategy_name}' (type: {strategy_type}, detail: {strategy_conf.parser or strategy_conf.method or strategy_conf.grammar}). Skipping extensions {strategy_conf.extensions}")
                 continue
 
-            # Get parameters for the strategy method if applicable
-            params = {}
+            # Get parameters for the strategy method if applicable (only for agnostic now)
             if params_key and hasattr(self.config.parameters, params_key):
-                 params = getattr(self.config.parameters, params_key).model_dump()
+                 # Merge specific params (like grammar/entry_points) with generic ones if needed in future
+                 # For now, params_key only exists for agnostic, so this just gets agnostic params
+                 params.update(getattr(self.config.parameters, params_key).model_dump())
 
 
             for ext in strategy_conf.extensions:
-                if ext in self.extension_map:
-                    logger.warning(f"Extension '{ext}' is defined in multiple strategies. Overwriting with '{strategy_name}'.")
-                self.extension_map[ext.lower()] = {
+                ext_lower = ext.lower()
+                if ext_lower in self.extension_map:
+                    logger.warning(f"Extension '{ext_lower}' is defined in multiple strategies. Overwriting with '{strategy_name}'. Previous: '{self.extension_map[ext_lower].get('name')}'")
+
+                self.extension_map[ext_lower] = {
                     "function": func,
-                    "params": params,
+                    "params": params.copy(), # Use copy to avoid modification issues
                     "type": strategy_type,
                     "name": strategy_name # Store the original strategy name
                 }
+
         logger.info(f"Built extension map with {len(self.extension_map)} entries.")
+        logger.debug(f"Extension map keys: {list(self.extension_map.keys())}")
 
 
     def get_strategy(self, file_path: str) -> Optional[Tuple[callable, Dict[str, Any]]]:
@@ -93,12 +108,12 @@ class ChunkingEngine:
             strategy_info = self.extension_map.get(extension)
 
         if strategy_info:
-            logger.debug(f"Strategy found for {file_path} (ext: {extension}): {strategy_info.get('name')}")
+            logger.debug(f"Strategy found for {file_path} (ext: {extension}): {strategy_info.get('name')} (type: {strategy_info.get('type')})")
             return strategy_info["function"], strategy_info["params"]
         else:
-            # Fallback to default strategy
+            # Fallback to default strategy (must be an agnostic method name)
             default_method = self.config.default_strategy
-            logger.debug(f"No specific strategy for {file_path} (ext: {extension}). Using default: {default_method}")
+            logger.debug(f"No specific strategy for {file_path} (ext: {extension}). Using default agnostic method: {default_method}")
             func = agnostic_strategy_map.get(default_method)
             if func:
                 params = {}
@@ -106,7 +121,7 @@ class ChunkingEngine:
                     params = getattr(self.config.parameters, default_method).model_dump()
                 return func, params
             else:
-                logger.error(f"Default chunking strategy method '{default_method}' not found in implementations.")
+                logger.error(f"Default chunking strategy method '{default_method}' not found in agnostic implementations.")
                 return None
 
 
@@ -128,17 +143,29 @@ class ChunkingEngine:
         chunk_func, params = strategy_info
 
         try:
-            with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-                content = f.read()
+            # Read file content (handle potential encoding issues)
+            try:
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+            except UnicodeDecodeError:
+                 logger.warning(f"UTF-8 decoding failed for {file_path}. Trying 'latin-1'.")
+                 with open(file_path, 'r', encoding='latin-1') as f:
+                     content = f.read()
+            except Exception as read_e:
+                 logger.error(f"Failed to read file {file_path}: {read_e}", exc_info=True)
+                 return []
+
+
             if not content:
                  logger.debug(f"File is empty, skipping chunking: {file_path}")
                  return []
 
+            # Execute the selected chunking function
             return chunk_func(content=content, file_path=file_path, params=params)
 
         except FileNotFoundError:
             logger.error(f"File not found during chunking: {file_path}")
             return []
         except Exception as e:
-            logger.error(f"Failed to read or chunk file {file_path}: {e}", exc_info=True)
+            logger.error(f"Failed to chunk file {file_path} using strategy {chunk_func.__name__}: {e}", exc_info=True)
             return []

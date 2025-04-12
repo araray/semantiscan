@@ -16,6 +16,7 @@ next/
 tree.txt
 .auto
 dev-docs/
+grammars/
 
 # Distribution / packaging
 .Python

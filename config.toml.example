@@ -23,30 +23,80 @@ device = "cpu" # Options: "cpu", "cuda", "mps" (auto-detection could be added)
 # model_name = "all-mpnet-base-v2"
 # device = "cuda"
 
-# Chunking Configuration
+
+# --- Chunking Configuration ---
 [chunking]
 # Default strategy if no specific rule matches or file type is unknown
+# Must be one of the keys in [chunking.strategies.agnostic] or a built-in like "RecursiveSplitter"
 default_strategy = "RecursiveSplitter"
 
-# Define strategies based on file extensions
+# Define strategies based on file extensions or logical names
+# Keys here (e.g., "python_code", "yaml_config") are arbitrary names for the strategy rule.
 [chunking.strategies]
-# Format-specific strategies (using dedicated parsers)
-yaml = { extensions = [".yaml", ".yml"], parser = "PyYAML" }
-json = { extensions = [".json"], parser = "JSON" }
-toml = { extensions = [".toml"], parser = "TOML" }
 
-# Agnostic strategies (less structure-aware)
-markdown = { extensions = [".md", ".mkd", ".mdx"], method = "RecursiveSplitter" }
-text = { extensions = [".txt", ".rst"], method = "RecursiveSplitter" }
-logs = { extensions = [".log", ".trace"], method = "LineSplitter" }
-small_configs = { extensions = [".cfg", ".ini", ".env"], method = "WholeFile" }
-# Add more rules as needed
+  # ANTLR based strategies (Phase 3+)
+  # Requires generated parsers in semantiscan/core/chunking/antlr_parsers/
+  [chunking.strategies.python_code]
+  extensions = [".py", ".pyw"]
+  grammar = "Python3" # Must match the generated parser name (e.g., Python3 from Python3.g4)
+  entry_points = ["classDef", "functionDef", "decorated"] # Parser rule names to capture as chunks
 
-# Parameters for specific chunking methods
-[chunking.parameters.RecursiveSplitter]
-chunk_size = 1000
-chunk_overlap = 150
-# separators = ["\n\n", "\n", " ", ""] # Default separators in LangChain
+  [chunking.strategies.java_code]
+  extensions = [".java"]
+  grammar = "Java" # Must match the generated parser name (e.g., Java from Java.g4)
+  entry_points = ["classDeclaration", "methodDeclaration", "interfaceDeclaration", "enumDeclaration", "constructorDeclaration"]
 
-[chunking.parameters.LineSplitter]
-lines_per_chunk = 50
+  # Format-specific strategies (using dedicated parsers)
+  [chunking.strategies.yaml_config]
+  extensions = [".yaml", ".yml"]
+  parser = "PyYAML" # Maps to format_strategy.chunk_yaml
+
+  [chunking.strategies.json_data]
+  extensions = [".json"]
+  parser = "JSON" # Maps to format_strategy.chunk_json
+
+  [chunking.strategies.toml_config]
+  extensions = [".toml"]
+  parser = "TOML" # Maps to format_strategy.chunk_toml
+
+  # Agnostic strategies (less structure-aware)
+  [chunking.strategies.markdown_docs]
+  extensions = [".md", ".mkd", ".mdx"]
+  method = "RecursiveSplitter" # Maps to agnostic_strategy.chunk_with_recursive_splitter
+
+  [chunking.strategies.plain_text]
+  extensions = [".txt", ".rst"]
+  method = "RecursiveSplitter"
+
+  [chunking.strategies.log_files]
+  extensions = [".log", ".trace"]
+  method = "LineSplitter" # Maps to agnostic_strategy.chunk_with_line_splitter
+
+  [chunking.strategies.small_files]
+  extensions = [".cfg", ".ini", ".env", ".gitignore", ".properties"] # Example small config/metadata files
+  method = "WholeFile" # Maps to agnostic_strategy.chunk_as_whole_file
+
+# Parameters for specific chunking METHODS (not strategies)
+[chunking.parameters]
+
+  [chunking.parameters.RecursiveSplitter]
+  chunk_size = 800
+  chunk_overlap = 100
+  # separators = ["\n\n", "\n", " ", ""] # Default separators in LangChain
+
+  [chunking.parameters.LineSplitter]
+  lines_per_chunk = 50
+
+# --- LLM Configuration (Phase 4) ---
+# [llm]
+# default_provider = "ollama_default"
+# [llm.providers.ollama_default]
+# provider = "ollama"
+# base_url = "http://localhost:11434"
+# model_name = "llama3:8b"
+# parameters = { temperature = 0.5, num_ctx = 4096 }
+
+# --- Retrieval Configuration (Phase 5) ---
+# [retrieval]
+# enable_hybrid_search = false # Default to false, requires rank-bm25
+# top_k = 5
