@@ -55,19 +55,33 @@ class EmbeddingManager:
             return []
 
     def get_embeddings(self, texts: List[str]) -> List[List[float]]:
-        """Generates embeddings for a list of texts in batch."""
-        if not self.model:
-            raise RuntimeError("Embedding model is not loaded.")
-        if not texts:
-            return []
-        logger.info(f"Generating embeddings for {len(texts)} texts...")
-        try:
-            # Batch processing is usually more efficient
-            embeddings = self.model.encode(texts, convert_to_numpy=False, show_progress_bar=False) # Get list of lists
-            # embeddings = self.model.encode(texts, show_progress_bar=True).tolist() # Alternative
-            logger.info(f"Finished generating {len(embeddings)} embeddings.")
-            return embeddings
-        except Exception as e:
-            logger.error(f"Failed to generate batch embeddings: {e}", exc_info=True)
-            # Return empty list or re-raise
-            return []
+            """Generates embeddings for a list of texts in batch."""
+            if not self.model:
+                raise RuntimeError("Embedding model is not loaded.")
+            if not texts:
+                return []
+            logger.info(f"Generating embeddings for {len(texts)} texts...")
+            try:
+                # Ensure conversion to list of lists (works for both CPU/GPU tensors and numpy arrays)
+                embeddings_output = self.model.encode(texts, show_progress_bar=False)
+                # Check if the output is a tensor or numpy array and convert
+                if hasattr(embeddings_output, "tolist"):
+                    embeddings = embeddings_output.tolist() # Handles numpy arrays and tensors
+                elif isinstance(embeddings_output, list) and embeddings_output and hasattr(embeddings_output[0], "tolist"):
+                    # Handle list of tensors (less common, but possible)
+                    embeddings = [emb.tolist() for emb in embeddings_output]
+                else:
+                    # Assume it's already a list of lists (e.g., from convert_to_numpy=False on CPU)
+                    embeddings = embeddings_output
+
+                logger.info(f"Finished generating {len(embeddings)} embeddings.")
+                # Basic check for list of lists of floats/ints
+                if not isinstance(embeddings, list) or not all(isinstance(sublist, list) for sublist in embeddings):
+                    logger.error(f"Embeddings conversion failed. Expected list of lists, got type: {type(embeddings)}")
+                    # Optionally raise an error or return empty list
+                    raise TypeError("Embedding conversion did not result in a list of lists.")
+
+                return embeddings
+            except Exception as e:
+                logger.error(f"Failed to generate batch embeddings: {e}", exc_info=True)
+                return []
