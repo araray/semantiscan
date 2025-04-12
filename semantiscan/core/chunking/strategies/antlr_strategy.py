@@ -2,7 +2,7 @@ import logging
 import importlib
 from typing import List, Dict, Any, Optional, Tuple, Type
 from pathlib import Path
-import inspect # Import inspect module
+import inspect
 
 # Ensure ANTLR runtime is available
 try:
@@ -14,7 +14,7 @@ except ImportError:
     raise
 
 # Import base data model
-from ....data_models import Chunk
+from semantiscan.data_models import Chunk
 
 logger = logging.getLogger(__name__)
 

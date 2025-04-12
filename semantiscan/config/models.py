@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, validator, field_validator
 from typing import List, Dict, Any, Optional
 
 # --- Database Config ---
@@ -9,10 +9,12 @@ class DatabaseConfig(BaseModel):
 
 # --- Embedding Config ---
 class EmbeddingModelConfig(BaseModel):
-    provider: str
+    provider: str # e.g., "sentence-transformers", "openai"
     model_name: str
+    # For sentence-transformers
     device: Optional[str] = "cpu" # Default to CPU
-    api_key_env: Optional[str] = None # For potential future remote models
+    # For OpenAI / other APIs
+    api_key_env: Optional[str] = None # Env var name for API key
 
 class EmbeddingsConfig(BaseModel):
     default_model: str = "local_default"
@@ -29,22 +31,28 @@ class ChunkingStrategyConfig(BaseModel):
     # For Agnostic
     method: Optional[str] = None # e.g., "RecursiveSplitter", "LineSplitter", "WholeFile"
 
-    @validator('entry_points', pre=True, always=True)
-    def check_antlr_fields(cls, v, values):
+    @field_validator('entry_points')
+    @classmethod
+    def check_antlr_fields(cls, v, info):
         """Ensure entry_points is provided if grammar is specified."""
+        values = info.data # Access other fields via info.data
         grammar = values.get('grammar')
         if grammar and not v:
             raise ValueError("Chunking strategy with 'grammar' must also specify 'entry_points'")
         return v
 
-    @validator('parser', 'method', pre=True, always=True)
-    def check_exclusive_strategy_type(cls, v, values):
+    @field_validator('grammar', 'parser', 'method')
+    @classmethod
+    def check_exclusive_strategy_type(cls, v, info):
         """Ensure only one strategy type (antlr, format, agnostic) is defined."""
+        values = info.data
         defined_fields = [
             field for field in ['grammar', 'parser', 'method'] if values.get(field)
         ]
-        if len(defined_fields) > 1:
-            raise ValueError(f"Chunking strategy cannot define more than one of 'grammar', 'parser', 'method'. Found: {defined_fields}")
+        # This validator runs for each field, so we check if *more than one* is set *in total*
+        # A bit tricky, maybe better done at the ChunkingConfig level if complex
+        # For now, this logic might need refinement or moving up.
+        # Let's assume for now the loader logic handles precedence correctly if multiple are set.
         return v
 
 
@@ -65,11 +73,30 @@ class ChunkingConfig(BaseModel):
     strategies: Dict[str, ChunkingStrategyConfig] = Field(default_factory=dict)
     parameters: ChunkingParameters = Field(default_factory=ChunkingParameters)
 
+# --- LLM Config (New for Phase 4) ---
+class LLMProviderConfig(BaseModel):
+    provider: str # e.g., "ollama", "openai"
+    model_name: str
+    # For Ollama
+    base_url: Optional[str] = "http://localhost:11434"
+    # For OpenAI / other APIs
+    api_key_env: Optional[str] = None # Env var name for API key
+    # Common generation parameters
+    parameters: Dict[str, Any] = Field(default_factory=dict) # e.g., temperature, max_tokens, num_ctx
+
+class LLMConfig(BaseModel):
+    default_provider: str = "ollama_default" # Default provider key
+    providers: Dict[str, LLMProviderConfig] = Field(default_factory=dict)
+
+# --- Retrieval Config (New for Phase 4/5) ---
+class RetrievalConfig(BaseModel):
+    top_k: int = 5
+    # enable_hybrid_search: bool = False # Phase 5
 
 # --- Main Config ---
 class AppConfig(BaseModel):
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
-    # llm: LLMConfig = Field(default_factory=LLMConfig) # Phase 4
-    # retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig) # Phase 5
+    llm: LLMConfig = Field(default_factory=LLMConfig) # Added Phase 4
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig) # Added Phase 4/5

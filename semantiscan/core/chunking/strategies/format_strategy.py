@@ -5,7 +5,7 @@ import logging
 from typing import List, Dict, Any
 
 # Import base data model
-from ....data_models import Chunk
+from semantiscan.data_models import Chunk
 
 logger = logging.getLogger(__name__)
 

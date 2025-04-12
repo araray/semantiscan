@@ -6,11 +6,11 @@ from dotenv import load_dotenv
 import logging
 
 # Import the Pydantic models
-from .models import AppConfig
+from semantiscan.config.models import AppConfig, DatabaseConfig, EmbeddingsConfig, ChunkingConfig, LLMConfig, RetrievalConfig
 
 logger = logging.getLogger(__name__)
 
-# Default configuration values (can be expanded)
+# Default configuration values (expanded for Phase 4)
 DEFAULT_CONFIG: Dict[str, Any] = {
     "database": {
         "type": "chromadb",
@@ -42,22 +42,44 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "LineSplitter": {"lines_per_chunk": 50},
         },
     },
+    "llm": { # Added Phase 4
+        "default_provider": "ollama_default",
+        "providers": {
+            "ollama_default": {
+                "provider": "ollama",
+                "model_name": "llama3:8b", # Example, user should have this model pulled
+                "base_url": "http://localhost:11434",
+                "parameters": {"temperature": 0.5}
+            }
+        }
+    },
+    "retrieval": { # Added Phase 4/5
+        "top_k": 5,
+    }
 }
 
 def merge_configs(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
     """Recursively merge override dict into base dict."""
     for key, value in override.items():
         if isinstance(value, dict) and key in base and isinstance(base[key], dict):
-            base[key] = merge_configs(base[key], value)
+            # Special handling for 'models' and 'providers' dicts: merge them instead of replacing
+            if key in ['models', 'providers']:
+                 merged_sub_dict = base[key].copy()
+                 merged_sub_dict.update(value)
+                 base[key] = merged_sub_dict
+            else:
+                 base[key] = merge_configs(base[key], value)
         else:
             base[key] = value
     return base
 
 def load_config(
     config_path: Optional[str] = None,
+    # CLI Overrides
     db_path_override: Optional[str] = None,
     embedding_model_override: Optional[str] = None,
-    # Add more overrides as needed (e.g., llm_provider_override for Phase 4)
+    llm_provider_override: Optional[str] = None, # Added Phase 4
+    top_k_override: Optional[int] = None,       # Added Phase 4
 ) -> AppConfig:
     """
     Loads configuration from multiple sources with precedence:
@@ -84,8 +106,8 @@ def load_config(
         else:
             logger.warning(f"Specified config file not found: {config_path}")
     else:
-        # Check default locations (e.g., current dir, user config dir)
-        default_paths = [Path("./semantiscan.toml"), Path.home() / ".config" / "semantiscan" / "config.toml"]
+        # Check default locations
+        default_paths = [Path("./semantiscan.toml"), Path("./config.toml"), Path.home() / ".config" / "semantiscan" / "config.toml"]
         for path in default_paths:
             if path.exists():
                 try:
@@ -103,33 +125,63 @@ def load_config(
     # 3. Load from environment variables
     load_dotenv() # Load .env file if present
 
-    # Example environment variable overrides (use a consistent prefix)
     # Database
     config_data["database"]["path"] = os.getenv("SEMANTISCAN_DATABASE_PATH", config_data["database"]["path"])
     config_data["database"]["collection_name"] = os.getenv("SEMANTISCAN_DB_COLLECTION_NAME", config_data["database"]["collection_name"])
 
     # Embeddings
     config_data["embeddings"]["default_model"] = os.getenv("SEMANTISCAN_EMBEDDING_MODEL", config_data["embeddings"]["default_model"])
-    # Potentially override specific model details via env vars too (more complex)
+    # Example: Override specific model details (more complex parsing needed if nested)
+    # openai_api_key_env = os.getenv("SEMANTISCAN_EMBEDDING_OPENAI_API_KEY_ENV")
+    # if openai_api_key_env and "openai_ada" in config_data["embeddings"]["models"]:
+    #     config_data["embeddings"]["models"]["openai_ada"]["api_key_env"] = openai_api_key_env
 
-    # Chunking parameters (example)
-    # config_data["chunking"]["parameters"]["RecursiveSplitter"]["chunk_size"] = int(os.getenv("SEMANTISCAN_CHUNK_PARAM_RECURSIVESPLITTER_CHUNK_SIZE", config_data["chunking"]["parameters"]["RecursiveSplitter"]["chunk_size"]))
+    # LLM (Phase 4)
+    config_data["llm"]["default_provider"] = os.getenv("SEMANTISCAN_LLM_PROVIDER", config_data["llm"]["default_provider"])
+    # Example: Override Ollama URL
+    # ollama_base_url = os.getenv("SEMANTISCAN_LLM_OLLAMA_BASE_URL")
+    # if ollama_base_url and "ollama_default" in config_data["llm"]["providers"]:
+    #      config_data["llm"]["providers"]["ollama_default"]["base_url"] = ollama_base_url
+
+    # Retrieval (Phase 4/5)
+    config_data["retrieval"]["top_k"] = int(os.getenv("SEMANTISCAN_RETRIEVAL_TOP_K", config_data["retrieval"]["top_k"]))
+
 
     # 4. Apply CLI overrides (highest precedence)
     if db_path_override:
         config_data["database"]["path"] = db_path_override
     if embedding_model_override:
-         # Ensure the overridden model exists in the config
         if embedding_model_override in config_data.get("embeddings", {}).get("models", {}):
             config_data["embeddings"]["default_model"] = embedding_model_override
         else:
              logger.warning(f"Embedding model override '{embedding_model_override}' not found in configuration models. Using default.")
+    if llm_provider_override: # Added Phase 4
+        if llm_provider_override in config_data.get("llm", {}).get("providers", {}):
+            config_data["llm"]["default_provider"] = llm_provider_override
+        else:
+            logger.warning(f"LLM provider override '{llm_provider_override}' not found in configuration providers. Using default.")
+    if top_k_override is not None: # Added Phase 4 (check for None as 0 is valid)
+        config_data["retrieval"]["top_k"] = top_k_override
 
 
     # Validate and return Pydantic model
     try:
-        app_config = AppConfig(**config_data)
+        # Manually create nested models to handle potential validation issues during direct **kwargs expansion
+        db_conf = DatabaseConfig(**config_data.get("database", {}))
+        emb_conf = EmbeddingsConfig(**config_data.get("embeddings", {}))
+        chk_conf = ChunkingConfig(**config_data.get("chunking", {}))
+        llm_conf = LLMConfig(**config_data.get("llm", {})) # Added Phase 4
+        ret_conf = RetrievalConfig(**config_data.get("retrieval", {})) # Added Phase 4/5
+
+        app_config = AppConfig(
+            database=db_conf,
+            embeddings=emb_conf,
+            chunking=chk_conf,
+            llm=llm_conf,
+            retrieval=ret_conf
+        )
+        logger.info("Configuration loaded and validated successfully.")
         return app_config
     except Exception as e:
-        logger.error(f"Configuration validation failed: {e}")
+        logger.error(f"Configuration validation failed: {e}", exc_info=True)
         raise ValueError(f"Invalid configuration: {e}")

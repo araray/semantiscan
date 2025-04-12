@@ -2,8 +2,8 @@ import click
 import logging
 
 # Import pipeline and config loading
-from ..pipelines.ingest import IngestionPipeline
-from ..config.loaders import load_config, AppConfig
+from semantiscan.pipelines.ingest import IngestionPipeline
+from semantiscan.config.loaders import load_config, AppConfig
 
 logger = logging.getLogger(__name__)
 

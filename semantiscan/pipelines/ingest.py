@@ -4,12 +4,12 @@ from tqdm import tqdm
 from tabulate import tabulate
 
 # Import necessary components
-from ..config.models import AppConfig
-from ..core.chunking.engine import ChunkingEngine
-from ..core.embedding.manager import EmbeddingManager
-from ..core.vector_db.chromadb_client import ChromaDBClient
-from ..utils.file_utils import discover_files
-from ..data_models import Chunk
+from semantiscan.config.models import AppConfig
+from semantiscan.core.chunking.engine import ChunkingEngine
+from semantiscan.core.embedding.manager import EmbeddingManager
+from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
+from semantiscan.utils.file_utils import discover_files
+from semantiscan.data_models import Chunk
 
 logger = logging.getLogger(__name__)
 

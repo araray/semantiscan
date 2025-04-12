@@ -4,14 +4,13 @@ from pathlib import Path
 from typing import List, Optional, Tuple, Dict, Any
 
 # Import config and data models
-from ...config.models import ChunkingConfig
-from ...data_models import Chunk
+from semantiscan.config.models import ChunkingConfig
+from semantiscan.data_models import Chunk
 
 # Import strategy functions
-from .strategies.agnostic_strategy import agnostic_strategy_map
-from .strategies.format_strategy import format_strategy_map
-# Import ANTLR strategy function (Phase 3)
-from .strategies.antlr_strategy import chunk_with_antlr
+from semantiscan.core.chunking.strategies.agnostic_strategy import agnostic_strategy_map
+from semantiscan.core.chunking.strategies.format_strategy import format_strategy_map
+from semantiscan.core.chunking.strategies.antlr_strategy import chunk_with_antlr
 
 logger = logging.getLogger(__name__)
 
