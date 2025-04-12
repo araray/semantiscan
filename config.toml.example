@@ -1,0 +1,52 @@
+# Database Configuration
+[database]
+type = "chromadb"
+# path = "./semantiscan_db" # Default path, relative to execution dir
+path = "/tmp/semantiscan_db" # Use /tmp for easier cleanup during dev
+collection_name = "codebase_default"
+
+# Embedding Model Configuration
+[embeddings]
+# Select the default model definition key to use
+default_model = "local_default"
+
+# Define available models
+[embeddings.models.local_default]
+provider = "sentence-transformers"
+# Consider a smaller model for faster testing initially if needed
+# model_name = "all-MiniLM-L6-v2"
+model_name = "paraphrase-MiniLM-L3-v2" # Another small common model
+device = "cpu" # Options: "cpu", "cuda", "mps" (auto-detection could be added)
+
+# [embeddings.models.another_local]
+# provider = "sentence-transformers"
+# model_name = "all-mpnet-base-v2"
+# device = "cuda"
+
+# Chunking Configuration
+[chunking]
+# Default strategy if no specific rule matches or file type is unknown
+default_strategy = "RecursiveSplitter"
+
+# Define strategies based on file extensions
+[chunking.strategies]
+# Format-specific strategies (using dedicated parsers)
+yaml = { extensions = [".yaml", ".yml"], parser = "PyYAML" }
+json = { extensions = [".json"], parser = "JSON" }
+toml = { extensions = [".toml"], parser = "TOML" }
+
+# Agnostic strategies (less structure-aware)
+markdown = { extensions = [".md", ".mkd", ".mdx"], method = "RecursiveSplitter" }
+text = { extensions = [".txt", ".rst"], method = "RecursiveSplitter" }
+logs = { extensions = [".log", ".trace"], method = "LineSplitter" }
+small_configs = { extensions = [".cfg", ".ini", ".env"], method = "WholeFile" }
+# Add more rules as needed
+
+# Parameters for specific chunking methods
+[chunking.parameters.RecursiveSplitter]
+chunk_size = 1000
+chunk_overlap = 150
+# separators = ["\n\n", "\n", " ", ""] # Default separators in LangChain
+
+[chunking.parameters.LineSplitter]
+lines_per_chunk = 50
