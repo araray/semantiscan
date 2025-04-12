@@ -109,6 +109,8 @@ rsa==4.9
 safetensors==0.5.3
 scikit-learn==1.6.1
 scipy==1.15.2
+# Editable Git install with no remote (semantiscan==0.0.1)
+-e /av/data/repos/semantiscan
 sentence-transformers==4.0.2
 shellingham==1.5.4
 six==1.17.0
@@ -124,7 +126,6 @@ toml==0.10.2
 torch==2.6.0
 tqdm==4.67.1
 transformers==4.51.2
-tree-sitter==0.24.0
 triton==3.2.0
 typer==0.15.2
 typing-inspection==0.4.0
