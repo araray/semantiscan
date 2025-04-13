@@ -2,9 +2,8 @@ from sentence_transformers import SentenceTransformer
 from typing import List, Optional
 import logging
 import os
-import time # Import time for potential delays
+import time
 
-# Import config models
 from semantiscan.config.models import EmbeddingModelConfig
 
 # --- Provider Client Imports ---
@@ -24,15 +23,20 @@ except ImportError:
     ollama = None
     logging.warning("Ollama library not installed. Ollama embeddings will not be available. Run 'pip install ollama'")
 
+# Tiktoken (for OpenAI token counting)
+try:
+    import tiktoken
+except ImportError:
+    tiktoken = None
+    logging.warning("tiktoken library not installed. OpenAI token counting for batching will not be available. Run 'pip install tiktoken'")
+
+
 # --- Helper Libraries ---
-# Try importing numpy for conversion
 try:
     import numpy as np
 except ImportError:
     np = None
     logging.warning("NumPy library not installed. Some embedding conversions might be less robust.")
-
-# Try importing torch for type checking
 try:
     import torch
 except ImportError:
@@ -43,30 +47,25 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 # --- Constants ---
-# Define a reasonable batch size for OpenAI embedding requests
-# This might need tuning based on typical chunk size and observed token counts
-# ADA-002 has a limit of 8191 tokens per request. If chunks are ~500 tokens, ~16 chunks fit.
-# Let's choose a conservative value.
-OPENAI_EMBEDDING_BATCH_SIZE = 128 # Number of text strings per API call
+# Default batch size if token counting isn't available/configured
+DEFAULT_OPENAI_BATCH_SIZE_COUNT = 128
+# Default token limit if not specified (conservative)
+DEFAULT_OPENAI_MAX_TOKENS = 8000
 
 class EmbeddingManager:
     """Manages loading and using embedding models (SentenceTransformers, OpenAI, Ollama)."""
 
     def __init__(self, config: EmbeddingModelConfig):
-        """
-        Initializes the EmbeddingManager with a specific model configuration.
-
-        Args:
-            config: The configuration for the embedding model to load.
-        """
         self.config = config
         self.model: Optional[SentenceTransformer] = None
         self.openai_client: Optional[OpenAI] = None
-        self.ollama_client: Optional[ollama.Client] = None # Added Ollama client
+        self.ollama_client: Optional[ollama.Client] = None
+        self.tokenizer = None # For token counting
         self._load_model()
+        self._load_tokenizer() # Load tokenizer after model info is known
 
     def _load_model(self):
-        """Loads the appropriate embedding model based on the configuration."""
+        # (Load model logic remains the same)
         provider = self.config.provider
         model_name = self.config.model_name
 
@@ -79,79 +78,86 @@ class EmbeddingManager:
             except Exception as e:
                 logger.error(f"Failed to load sentence-transformer model '{model_name}': {e}", exc_info=True)
                 raise RuntimeError(f"Could not load embedding model: {model_name}") from e
-
         elif provider == "openai":
-            if OpenAI is None:
-                 raise RuntimeError("OpenAI provider selected, but 'openai' library is not installed.")
+            if OpenAI is None: raise RuntimeError("OpenAI provider selected, but 'openai' library is not installed.")
             api_key_env_var = self.config.api_key_env
-            if not api_key_env_var:
-                 raise ValueError("OpenAI provider requires 'api_key_env' to be set in config.")
+            if not api_key_env_var: raise ValueError("OpenAI provider requires 'api_key_env' to be set in config.")
             api_key = os.getenv(api_key_env_var)
-            if not api_key:
-                 raise ValueError(f"Environment variable '{api_key_env_var}' for OpenAI API key not found.")
-
+            if not api_key: raise ValueError(f"Environment variable '{api_key_env_var}' for OpenAI API key not found.")
             logger.info(f"Initializing OpenAI client for embedding model: '{model_name}'")
             try:
-                # Consider adding timeout configuration
                 self.openai_client = OpenAI(api_key=api_key, timeout=30.0)
                 logger.info(f"Successfully initialized OpenAI client.")
             except Exception as e:
                 logger.error(f"Failed to initialize OpenAI client: {e}", exc_info=True)
                 raise RuntimeError("Could not initialize OpenAI client") from e
-
-        elif provider == "ollama": # Added Ollama provider handling
-            if ollama is None:
-                raise RuntimeError("Ollama provider selected, but 'ollama' library is not installed.")
+        elif provider == "ollama":
+            if ollama is None: raise RuntimeError("Ollama provider selected, but 'ollama' library is not installed.")
             base_url = self.config.base_url
             logger.info(f"Initializing Ollama client for embeddings: model='{model_name}', base_url='{base_url}'")
             try:
                 self.ollama_client = ollama.Client(host=base_url)
-                # Verify connection and model existence (optional but recommended)
                 try:
                     self.ollama_client.show(model_name)
                     logger.info(f"Ollama embedding model '{model_name}' found locally via client at {base_url}.")
                 except ollama.ResponseError as e:
                      logger.warning(f"Ollama embedding model '{model_name}' not found or client error (URL: {base_url}, Error: {e}). You may need to run 'ollama pull {model_name}'.")
-                     # Decide if this is fatal or just a warning
-                     # raise RuntimeError(f"Ollama embedding model '{model_name}' not found.") from e
                 logger.info(f"Successfully initialized Ollama client for embeddings.")
             except Exception as e:
                 logger.error(f"Failed to initialize Ollama client for embeddings: {e}", exc_info=True)
                 raise RuntimeError(f"Could not initialize Ollama client for embeddings at {base_url}") from e
-
         else:
             logger.error(f"Unsupported embedding provider: {provider}")
             raise NotImplementedError(f"Provider '{provider}' not implemented yet.")
 
-    def get_embedding(self, text: str) -> List[float]:
-        """
-        Generates embedding for a single piece of text, ensuring output is List[float].
-        """
-        embedding: List[float] = [] # Initialize default return value
+    def _load_tokenizer(self):
+        """Loads tokenizer if needed (currently only for OpenAI)."""
+        if self.config.provider == "openai":
+            if tiktoken is None:
+                logger.warning("tiktoken not installed, cannot perform token-aware batching for OpenAI.")
+                return
+            try:
+                try:
+                    self.tokenizer = tiktoken.encoding_for_model(self.config.model_name)
+                    logger.info(f"Loaded tiktoken tokenizer for model: {self.config.model_name}")
+                except KeyError:
+                    logger.warning(f"No specific tiktoken tokenizer found for model '{self.config.model_name}'. Falling back to 'cl100k_base'.")
+                    self.tokenizer = tiktoken.get_encoding("cl100k_base")
+                    logger.info("Loaded tiktoken tokenizer: cl100k_base")
+            except Exception as e:
+                logger.error(f"Failed to load tiktoken tokenizer: {e}", exc_info=True)
+                self.tokenizer = None
 
-        if self.model: # SentenceTransformer case
+    def _estimate_tokens(self, text: str) -> int:
+        """Estimates token count for a string using the loaded tokenizer."""
+        if self.tokenizer:
+            try:
+                return len(self.tokenizer.encode(text, disallowed_special=()))
+            except Exception as e:
+                logger.warning(f"tiktoken encoding failed for text sample '{text[:50]}...': {e}. Falling back to character count estimate.")
+                return len(text) // 4 + 1
+        else:
+            return len(text) // 4 + 1
+
+    def get_embedding(self, text: str) -> List[float]:
+        # (Single embedding logic remains the same)
+        embedding: List[float] = []
+        if self.model:
             try:
                 embedding_raw = self.model.encode(text, convert_to_numpy=False)
-                # Robust conversion logic
                 if torch and isinstance(embedding_raw, torch.Tensor):
-                    logger.debug("Detected PyTorch Tensor, converting to list via CPU NumPy array.")
                     if embedding_raw.is_cuda: embedding_raw = embedding_raw.cpu()
                     if hasattr(embedding_raw, 'numpy'): embedding_raw = embedding_raw.numpy()
                     else: embedding_raw = embedding_raw.tolist()
-
                 if np and isinstance(embedding_raw, np.ndarray):
-                    logger.debug("Detected NumPy array, converting to list.")
                     embedding = embedding_raw.tolist()
                 elif isinstance(embedding_raw, list):
-                    logger.debug("Embedding is already a list.")
                     embedding = embedding_raw
                 elif isinstance(embedding_raw, list) and embedding_raw and isinstance(embedding_raw[0], list):
-                     logger.warning("Received list of lists for single text embedding, using first element.")
                      embedding = embedding_raw[0]
                 else:
                     logger.error(f"Unexpected embedding type received from sentence-transformer: {type(embedding_raw)}")
                     return []
-
                 if not isinstance(embedding, list) or (embedding and not isinstance(embedding[0], (float, int))):
                     logger.error(f"Conversion resulted in unexpected type: Expected List[float], got {type(embedding)} or list of {type(embedding[0]) if embedding else 'N/A'}")
                     return []
@@ -159,19 +165,13 @@ class EmbeddingManager:
             except Exception as e:
                 logger.error(f"Failed to generate sentence-transformer embedding: {e}", exc_info=True)
                 return []
-
-        elif self.openai_client: # OpenAI case
+        elif self.openai_client:
              try:
-                 # Use get_embeddings for consistency, even for a single item
                  results = self.get_embeddings([text])
                  return results[0] if results else []
-             except Exception as e:
-                 # Error logging is handled within get_embeddings
-                 return []
-
-        elif self.ollama_client: # Ollama case
+             except Exception: return []
+        elif self.ollama_client:
             try:
-                logger.debug(f"Generating Ollama embedding for text using model {self.config.model_name}")
                 response = self.ollama_client.embeddings(model=self.config.model_name, prompt=text)
                 if response and 'embedding' in response and isinstance(response['embedding'], list):
                     embedding = response['embedding']
@@ -188,7 +188,6 @@ class EmbeddingManager:
             except Exception as e:
                 logger.error(f"Unexpected error during Ollama embedding generation: {e}", exc_info=True)
                 return []
-
         else:
             logger.error("Embedding model/client is not loaded.")
             return []
@@ -197,118 +196,128 @@ class EmbeddingManager:
     def get_embeddings(self, texts: List[str]) -> List[List[float]]:
             """
             Generates embeddings for a list of texts in batch, ensuring output is List[List[float]].
-            Handles batching for providers like OpenAI that have token limits per request.
+            Handles batching based on token limits for providers like OpenAI.
+            Skips individual texts that exceed the token limit.
             """
-            if not texts:
-                return []
+            if not texts: return []
+            all_embeddings: List[List[float]] = []
+            skipped_count = 0 # Keep track of skipped chunks
 
-            embeddings_list: List[List[float]] = []
-
-            if self.model: # SentenceTransformer case (usually handles large batches internally)
+            if self.model: # SentenceTransformer case
+                # (Logic remains the same)
                 if not self.model: raise RuntimeError("SentenceTransformer model not loaded.")
                 logger.info(f"Generating sentence-transformer embeddings for {len(texts)} texts...")
                 try:
                     embeddings_raw = self.model.encode(texts, show_progress_bar=False)
-                    # Robust batch conversion logic
                     if torch and isinstance(embeddings_raw, torch.Tensor):
-                        logger.debug("Detected PyTorch Tensor batch, converting to list of lists via CPU NumPy array.")
                         if embeddings_raw.is_cuda: embeddings_raw = embeddings_raw.cpu()
                         if hasattr(embeddings_raw, 'numpy'): embeddings_raw = embeddings_raw.numpy()
                         else: embeddings_raw = embeddings_raw.tolist()
-
                     if np and isinstance(embeddings_raw, np.ndarray):
-                         logger.debug("Detected NumPy array batch, converting to list of lists.")
                          embeddings_list = embeddings_raw.tolist()
                     elif isinstance(embeddings_raw, list) and embeddings_raw and isinstance(embeddings_raw[0], list):
-                         logger.debug("Embedding batch is already a list of lists.")
                          embeddings_list = embeddings_raw
                     elif isinstance(embeddings_raw, list) and embeddings_raw and hasattr(embeddings_raw[0], 'tolist'):
-                         logger.debug("Detected list of Tensors/ndarrays, converting each to list.")
                          embeddings_list = [item.tolist() for item in embeddings_raw]
                     else:
                          logger.error(f"Unexpected batch embedding type received from sentence-transformer: {type(embeddings_raw)}")
                          return []
-
                     if not isinstance(embeddings_list, list) or \
                        (embeddings_list and not isinstance(embeddings_list[0], list)) or \
                        (embeddings_list and embeddings_list[0] and not isinstance(embeddings_list[0][0], (float, int))):
                         logger.error(f"Batch conversion resulted in unexpected type: Expected List[List[float]], got structure like {type(embeddings_list)} containing {type(embeddings_list[0]) if embeddings_list else 'N/A'} containing {type(embeddings_list[0][0]) if embeddings_list and embeddings_list[0] else 'N/A'}")
                         return []
-
                     logger.info(f"Finished generating {len(embeddings_list)} sentence-transformer embeddings.")
                     return embeddings_list
                 except Exception as e:
                     logger.error(f"Failed to generate batch sentence-transformer embeddings: {e}", exc_info=True)
                     return []
 
-            elif self.openai_client: # OpenAI case - Needs explicit batching
+            elif self.openai_client: # OpenAI case - Implement token-aware batching with skip
                  if not self.openai_client: raise RuntimeError("OpenAI client not loaded.")
-                 logger.info(f"Generating OpenAI embeddings for {len(texts)} texts (batch size: {OPENAI_EMBEDDING_BATCH_SIZE})...")
-                 all_embeddings: List[List[float]] = []
-                 try:
-                     # Iterate through the texts in batches
-                     for i in range(0, len(texts), OPENAI_EMBEDDING_BATCH_SIZE):
-                         batch_texts = texts[i : i + OPENAI_EMBEDDING_BATCH_SIZE]
-                         if not batch_texts: continue # Skip empty batch
 
-                         logger.debug(f"Processing OpenAI embedding batch {i // OPENAI_EMBEDDING_BATCH_SIZE + 1} ({len(batch_texts)} texts)")
+                 max_req_tokens = self.config.max_request_tokens or DEFAULT_OPENAI_MAX_TOKENS
+                 # Ensure tokenizer is loaded before checking use_token_limit
+                 use_token_limit = self.tokenizer and max_req_tokens > 0
 
-                         # --- Add retry logic for potential rate limits ---
-                         max_retries = 3
-                         retry_delay = 5 # seconds
-                         for attempt in range(max_retries):
-                             try:
-                                 response = self.openai_client.embeddings.create(
-                                     input=batch_texts,
-                                     model=self.config.model_name
-                                 )
-                                 if response.data and len(response.data) == len(batch_texts):
-                                     batch_embeddings = [item.embedding for item in response.data]
-                                     all_embeddings.extend(batch_embeddings)
-                                     logger.debug(f"Successfully processed batch, got {len(batch_embeddings)} embeddings.")
-                                     break # Success, exit retry loop
-                                 else:
-                                     # This case indicates an API issue or unexpected response format
-                                     logger.error(f"OpenAI embedding response mismatch or missing data in batch starting at index {i}. Expected {len(batch_texts)}, got {len(response.data) if response.data else 0}.")
-                                     # Decide whether to break or continue with next batch
-                                     break # Break retry loop on unexpected response
+                 logger.info(f"Generating OpenAI embeddings for {len(texts)} texts.")
+                 if use_token_limit:
+                     logger.info(f"Using token-aware batching with limit: {max_req_tokens} tokens per request.")
+                 else:
+                     logger.info(f"Using count-based batching (size: {DEFAULT_OPENAI_BATCH_SIZE_COUNT}) - tiktoken unavailable or limit not set.")
 
-                             except RateLimitError as rle:
-                                 logger.warning(f"OpenAI rate limit encountered (attempt {attempt + 1}/{max_retries}). Retrying in {retry_delay}s... Error: {rle}")
-                                 if attempt + 1 == max_retries:
-                                     logger.error("Max retries reached for OpenAI rate limit.")
-                                     raise # Re-raise the last RateLimitError
-                                 time.sleep(retry_delay)
-                                 retry_delay *= 2 # Exponential backoff
-                             except OpenAIError as oai_err:
-                                 # Handle other OpenAI specific errors (e.g., auth, server errors)
-                                 logger.error(f"OpenAI API error during batch embedding (index {i}): {oai_err}", exc_info=True)
-                                 # Decide whether to stop or continue - stopping is safer
-                                 raise # Re-raise the error to stop the process
-                             except Exception as batch_e:
-                                 # Handle unexpected errors during the batch call
-                                 logger.error(f"Unexpected error during OpenAI batch embedding (index {i}): {batch_e}", exc_info=True)
-                                 raise # Re-raise the error
+                 current_batch_texts: List[str] = []
+                 current_batch_tokens: int = 0
 
-                         # Optional: Add a small delay between batches even if no rate limit error occurred
-                         # time.sleep(0.1)
+                 for idx, text in enumerate(texts):
+                     if use_token_limit:
+                         try:
+                             token_count = self._estimate_tokens(text)
 
-                     logger.info(f"Finished generating {len(all_embeddings)} OpenAI embeddings for {len(texts)} texts.")
-                     return all_embeddings
+                             # --- FIX 3: Check if SINGLE chunk is too large ---
+                             if token_count > max_req_tokens:
+                                 logger.warning(f"Skipping text index {idx} ({token_count} tokens) because it exceeds the max request limit ({max_req_tokens}). Text sample: '{text[:100]}...'")
+                                 skipped_count += 1
+                                 continue # Skip this text entirely
+                             # --- END FIX 3 ---
 
-                 except Exception as e:
-                     # Catch errors raised from the retry loop or other parts
-                     logger.error(f"Failed during OpenAI batch embedding process: {e}", exc_info=True)
-                     # Return whatever was collected so far, or empty list
-                     return all_embeddings # Might be partially filled
+                         except Exception as e:
+                             logger.warning(f"Token estimation failed for text index {idx}, falling back to count batching for this text. Error: {e}")
+                             token_count = 1 # Treat as 1 item
+                             # Check count limit if token estimation fails
+                             if len(current_batch_texts) >= DEFAULT_OPENAI_BATCH_SIZE_COUNT:
+                                 if current_batch_texts:
+                                     batch_embeddings = self._send_openai_batch(current_batch_texts)
+                                     if batch_embeddings: all_embeddings.extend(batch_embeddings)
+                                     else: logger.warning(f"Failed to process OpenAI batch ending before text index {idx}")
+                                 current_batch_texts = [text]
+                                 current_batch_tokens = 0 # Reset (not used in count path)
+                             else:
+                                 current_batch_texts.append(text)
+                             continue # Skip normal token limit check
+
+                         # Check if adding this text exceeds the token limit for the BATCH
+                         if current_batch_texts and (current_batch_tokens + token_count > max_req_tokens):
+                             logger.debug(f"Token limit ({max_req_tokens}) reached. Sending batch of {len(current_batch_texts)} texts ({current_batch_tokens} tokens).")
+                             batch_embeddings = self._send_openai_batch(current_batch_texts)
+                             if batch_embeddings: all_embeddings.extend(batch_embeddings)
+                             else: logger.warning(f"Failed to process OpenAI batch ending before text index {idx}")
+                             # Start new batch (already checked that current text is not too large by itself)
+                             current_batch_texts = [text]
+                             current_batch_tokens = token_count
+                         else:
+                             # Add to current batch
+                             current_batch_texts.append(text)
+                             current_batch_tokens += token_count
+                     else:
+                         # Fallback: Batch by count
+                         if len(current_batch_texts) >= DEFAULT_OPENAI_BATCH_SIZE_COUNT:
+                             logger.debug(f"Count limit ({DEFAULT_OPENAI_BATCH_SIZE_COUNT}) reached. Sending batch.")
+                             batch_embeddings = self._send_openai_batch(current_batch_texts)
+                             if batch_embeddings: all_embeddings.extend(batch_embeddings)
+                             else: logger.warning(f"Failed to process OpenAI batch ending before text index {idx}")
+                             current_batch_texts = [text] # Start new batch
+                         else:
+                             current_batch_texts.append(text)
+
+                 # Send any remaining texts in the last batch
+                 if current_batch_texts:
+                     logger.debug(f"Sending final batch of {len(current_batch_texts)} texts ({current_batch_tokens if use_token_limit else 'N/A'} tokens).")
+                     batch_embeddings = self._send_openai_batch(current_batch_texts)
+                     if batch_embeddings: all_embeddings.extend(batch_embeddings)
+                     else: logger.warning("Failed to process final OpenAI batch.")
+
+                 logger.info(f"Finished generating {len(all_embeddings)} OpenAI embeddings for {len(texts)} texts ({skipped_count} skipped due to size).")
+                 return all_embeddings
+
 
             elif self.ollama_client: # Ollama batch case (looping)
+                 # (Logic remains the same - Ollama processes one by one)
                  if not self.ollama_client: raise RuntimeError("Ollama client not loaded.")
                  logger.info(f"Generating Ollama embeddings for {len(texts)} texts (using loop)...")
                  embeddings_list = []
                  try:
                      for i, text in enumerate(texts):
-                         # if i > 0 and i % 10 == 0: time.sleep(0.1) # Optional delay
                          response = self.ollama_client.embeddings(model=self.config.model_name, prompt=text)
                          if response and 'embedding' in response and isinstance(response['embedding'], list):
                              embedding = response['embedding']
@@ -330,3 +339,44 @@ class EmbeddingManager:
 
             else:
                 raise RuntimeError("Embedding model/client is not loaded.")
+
+    def _send_openai_batch(self, batch_texts: List[str]) -> Optional[List[List[float]]]:
+        """Helper function to send a single batch to OpenAI with retries."""
+        if not self.openai_client or not batch_texts:
+            return None
+
+        max_retries = 3
+        retry_delay = 5 # seconds
+        for attempt in range(max_retries):
+            try:
+                logger.debug(f"Sending batch of {len(batch_texts)} texts to OpenAI embeddings API (attempt {attempt+1}).")
+                response = self.openai_client.embeddings.create(
+                    input=batch_texts,
+                    model=self.config.model_name
+                )
+                if response.data and len(response.data) == len(batch_texts):
+                    batch_embeddings = [item.embedding for item in response.data]
+                    logger.debug(f"Successfully processed batch, got {len(batch_embeddings)} embeddings.")
+                    return batch_embeddings
+                else:
+                    logger.error(f"OpenAI embedding response mismatch/missing data. Expected {len(batch_texts)}, got {len(response.data) if response.data else 0}.")
+                    return None # Don't retry on unexpected response format
+
+            except RateLimitError as rle:
+                logger.warning(f"OpenAI rate limit encountered (attempt {attempt + 1}/{max_retries}). Retrying in {retry_delay}s... Error: {rle}")
+                if attempt + 1 == max_retries:
+                    logger.error("Max retries reached for OpenAI rate limit.")
+                    return None # Failed after retries
+                time.sleep(retry_delay)
+                retry_delay *= 2 # Exponential backoff
+            except OpenAIError as oai_err:
+                 # Check specifically for context length error, even though we try to prevent it
+                 if hasattr(oai_err, 'code') and oai_err.code == 'context_length_exceeded':
+                      logger.error(f"OpenAI context length error hit *despite* batching attempt: {oai_err}. Batch size: {len(batch_texts)}", exc_info=True)
+                 else:
+                      logger.error(f"OpenAI API error during batch send: {oai_err}", exc_info=True)
+                 return None # Don't retry on other API errors
+            except Exception as batch_e:
+                logger.error(f"Unexpected error during OpenAI batch send: {batch_e}", exc_info=True)
+                return None # Don't retry on unexpected errors
+        return None # Should not be reached if retries fail, but included for safety

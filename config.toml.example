@@ -1,134 +1,115 @@
 # Database Configuration
 [database]
 type = "chromadb"
-# path = "./semantiscan_db" # Default path, relative to execution dir
-path = "/tmp/semantiscan_db" # Use /tmp for easier cleanup during dev
+path = "/tmp/semantiscan_db"
 collection_name = "codebase_default"
 
 # Embedding Model Configuration
 [embeddings]
-# Select the default model definition key to use
-default_model = "local_default" # Use local model by default
+default_model = "local_default"
 
-# Define available models
 [embeddings.models.local_default]
 provider = "sentence-transformers"
-model_name = "all-MiniLM-L6-v2" # Common small/medium model
-# model_name = "paraphrase-MiniLM-L3-v2" # Another small common model
-device = "cpu" # Options: "cpu", "cuda", "mps" (auto-detection could be added)
+model_name = "all-MiniLM-L6-v2"
+device = "cpu"
 
 [embeddings.models.openai_ada]
 provider = "openai"
 model_name = "text-embedding-ada-002"
-api_key_env = "OPENAI_API_KEY" # Name of the environment variable holding the key
+api_key_env = "OPENAI_API_KEY"
+max_request_tokens = 8000 # Optional: Limit tokens per OpenAI API request
 
 [embeddings.models.openai_large]
 provider = "openai"
 model_name = "text-embedding-3-large"
 api_key_env = "OPENAI_API_KEY"
+max_request_tokens = 8000 # Optional: Limit tokens per OpenAI API request
 
-# --- Added Ollama Embedding Example ---
 [embeddings.models.ollama_nomic]
 provider = "ollama"
-model_name = "nomic-embed-text" # Make sure you have pulled this: `ollama pull nomic-embed-text`
-base_url = "http://localhost:11434" # Optional: Override if Ollama runs elsewhere
+model_name = "nomic-embed-text"
+base_url = "http://localhost:11434"
+# max_request_tokens is less relevant for Ollama embeddings via loop
 
 
 # --- Chunking Configuration ---
 [chunking]
-# Default strategy if no specific rule matches or file type is unknown
-# Must be one of the keys in [chunking.strategies.agnostic] or a built-in like "RecursiveSplitter"
 default_strategy = "RecursiveSplitter"
-
-# Define strategies based on file extensions or logical names
-# Keys here (e.g., "python_code", "yaml_config") are arbitrary names for the strategy rule.
 [chunking.strategies]
-
-  # ANTLR based strategies (Phase 3+)
-  # Requires generated parsers in semantiscan/core/chunking/antlr_parsers/
   [chunking.strategies.python_code]
   extensions = [".py", ".pyw"]
-  grammar = "Python3" # Must match the generated parser name (e.g., Python3 from Python3.g4)
-  entry_points = ["classDef", "functionDef", "decorated"] # Parser rule names to capture as chunks
-
+  grammar = "Python3"
+  entry_points = ["classDef", "functionDef", "decorated"]
   [chunking.strategies.java_code]
   extensions = [".java"]
-  grammar = "Java" # Must match the generated parser name (e.g., Java from Java.g4)
+  grammar = "Java"
   entry_points = ["classDeclaration", "methodDeclaration", "interfaceDeclaration", "enumDeclaration", "constructorDeclaration"]
-
-  # Format-specific strategies (using dedicated parsers)
   [chunking.strategies.yaml_config]
   extensions = [".yaml", ".yml"]
-  parser = "PyYAML" # Maps to format_strategy.chunk_yaml
-
+  parser = "PyYAML"
   [chunking.strategies.json_data]
   extensions = [".json"]
-  parser = "JSON" # Maps to format_strategy.chunk_json
-
+  parser = "JSON"
   [chunking.strategies.toml_config]
   extensions = [".toml"]
-  parser = "TOML" # Maps to format_strategy.chunk_toml
-
-  # Agnostic strategies (less structure-aware)
+  parser = "TOML"
   [chunking.strategies.markdown_docs]
   extensions = [".md", ".mkd", ".mdx"]
-  method = "RecursiveSplitter" # Maps to agnostic_strategy.chunk_with_recursive_splitter
-
+  method = "RecursiveSplitter"
   [chunking.strategies.plain_text]
   extensions = [".txt", ".rst"]
   method = "RecursiveSplitter"
-
   [chunking.strategies.log_files]
   extensions = [".log", ".trace"]
-  method = "LineSplitter" # Maps to agnostic_strategy.chunk_with_line_splitter
-
+  method = "LineSplitter"
   [chunking.strategies.small_files]
-  extensions = [".cfg", ".ini", ".env", ".gitignore", ".properties"] # Example small config/metadata files
-  method = "WholeFile" # Maps to agnostic_strategy.chunk_as_whole_file
-
-# Parameters for specific chunking METHODS (not strategies)
+  extensions = [".cfg", ".ini", ".env", ".gitignore", ".properties"]
+  method = "WholeFile"
 [chunking.parameters]
-
   [chunking.parameters.RecursiveSplitter]
   chunk_size = 800
   chunk_overlap = 100
-  # separators = ["\n\n", "\n", " ", ""] # Default separators in LangChain
-
   [chunking.parameters.LineSplitter]
   lines_per_chunk = 50
 
 # --- LLM Configuration (Phase 4) ---
 [llm]
-# Select the default provider definition key to use
-default_provider = "ollama_default" # Use local Ollama by default
+default_provider = "ollama_default"
 
-# Define available providers/models
 [llm.providers.ollama_default]
 provider = "ollama"
-base_url = "http://localhost:11434" # Default Ollama API endpoint
-model_name = "llama3:8b" # Make sure you have pulled this model: `ollama pull llama3:8b`
-parameters = { temperature = 0.5, num_ctx = 4096 } # Example parameters
+base_url = "http://localhost:11434"
+model_name = "llama3:8b"
+parameters = { temperature = 0.5, num_ctx = 4096 } # num_ctx defines context window
+tokenizer_name = None # Use fallback estimation for Ollama
+context_buffer = 250 # Leave some buffer below num_ctx
 
 [llm.providers.ollama_mistral]
 provider = "ollama"
 base_url = "http://localhost:11434"
-model_name = "mistral:latest" # Make sure you have pulled this model
-parameters = { temperature = 0.7 }
+model_name = "mistral:latest"
+parameters = { temperature = 0.7, num_ctx = 8192 }
+tokenizer_name = None
+context_buffer = 300
 
 [llm.providers.openai_gpt4o]
 provider = "openai"
 model_name = "gpt-4o"
-api_key_env = "OPENAI_API_KEY" # Name of the environment variable holding the key
-parameters = { temperature = 0.3, max_tokens = 4096 } # Example parameters
+api_key_env = "OPENAI_API_KEY"
+parameters = { temperature = 0.3, max_tokens = 4096 } # max_tokens is for *output*
+tokenizer_name = "cl100k_base" # Specify tokenizer for context estimation
+context_buffer = 500 # Leave buffer below model's context limit (e.g., 128k)
 
 [llm.providers.openai_gpt35]
 provider = "openai"
 model_name = "gpt-3.5-turbo"
 api_key_env = "OPENAI_API_KEY"
 parameters = { temperature = 0.7, max_tokens = 4096 }
+tokenizer_name = "cl100k_base"
+context_buffer = 200 # Leave buffer below model's context limit (e.g., 4k or 16k)
 
 
 # --- Retrieval Configuration (Phase 4/5) ---
 [retrieval]
-top_k = 7 # Number of chunks to retrieve for context
-# enable_hybrid_search = false # Default to false, requires rank-bm25 (Phase 5)
+top_k = 7 # Max chunks to *retrieve* initially
+# enable_hybrid_search = false
