@@ -15,7 +15,7 @@ next/
 !examples/config.yaml
 tree.txt
 .auto
-dev-docs/
+#dev-docs/
 grammars/*
 semantiscan/core/chunking/antlr_parsers/*/
 

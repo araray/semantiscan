@@ -12,24 +12,29 @@ default_model = "local_default"
 provider = "sentence-transformers"
 model_name = "all-MiniLM-L6-v2"
 device = "cpu"
+max_request_tokens = 30000 # SBERT models usually have high limits, but set one just in case
+tokenizer_name = None # Not needed for SBERT
 
 [embeddings.models.openai_ada]
 provider = "openai"
 model_name = "text-embedding-ada-002"
 api_key_env = "OPENAI_API_KEY"
-max_request_tokens = 8000 # Optional: Limit tokens per OpenAI API request
+max_request_tokens = 8000 # Limit tokens per OpenAI API request batch
+tokenizer_name = "cl100k_base" # Specify tokenizer for accurate counting
 
 [embeddings.models.openai_large]
 provider = "openai"
 model_name = "text-embedding-3-large"
 api_key_env = "OPENAI_API_KEY"
-max_request_tokens = 8000 # Optional: Limit tokens per OpenAI API request
+max_request_tokens = 8000 # Limit tokens per OpenAI API request batch
+tokenizer_name = "cl100k_base"
 
 [embeddings.models.ollama_nomic]
 provider = "ollama"
 model_name = "nomic-embed-text"
 base_url = "http://localhost:11434"
-# max_request_tokens is less relevant for Ollama embeddings via loop
+max_request_tokens = 2048 # Nomic has a smaller context window, set limit for sub-chunking
+tokenizer_name = None # Use fallback estimation
 
 
 # --- Chunking Configuration ---
@@ -71,6 +76,11 @@ default_strategy = "RecursiveSplitter"
   chunk_overlap = 100
   [chunking.parameters.LineSplitter]
   lines_per_chunk = 50
+  # Parameters for the secondary chunker used for oversized chunks
+  [chunking.parameters.SubChunker]
+  chunk_size = 500   # Should be smaller than embedding max_request_tokens
+  chunk_overlap = 50
+
 
 # --- LLM Configuration (Phase 4) ---
 [llm]
@@ -96,9 +106,9 @@ context_buffer = 300
 provider = "openai"
 model_name = "gpt-4o"
 api_key_env = "OPENAI_API_KEY"
-parameters = { temperature = 0.3, max_tokens = 4096 } # max_tokens is for *output*
+parameters = { temperature = 0.3, max_tokens = 4096 } # max_tokens for *output*
 tokenizer_name = "cl100k_base" # Specify tokenizer for context estimation
-context_buffer = 500 # Leave buffer below model's context limit (e.g., 128k)
+context_buffer = 500 # Safety margin below model's large context limit (e.g., 128k)
 
 [llm.providers.openai_gpt35]
 provider = "openai"

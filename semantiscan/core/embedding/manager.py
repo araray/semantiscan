@@ -4,6 +4,7 @@ import logging
 import os
 import time
 
+# Import config models
 from semantiscan.config.models import EmbeddingModelConfig
 
 # --- Provider Client Imports ---
@@ -13,10 +14,10 @@ try:
 except ImportError:
     OpenAI = None
     OpenAIError = None
-    RateLimitError = None # Add RateLimitError
+    RateLimitError = None
     logging.warning("OpenAI library not installed. OpenAI embeddings will not be available. Run 'pip install openai'")
 
-# Ollama (Added)
+# Ollama
 try:
     import ollama
 except ImportError:
@@ -28,8 +29,8 @@ try:
     import tiktoken
 except ImportError:
     tiktoken = None
-    logging.warning("tiktoken library not installed. OpenAI token counting for batching will not be available. Run 'pip install tiktoken'")
-
+    # Warning logged in IngestionPipeline if needed for sub-chunking
+    # Warning logged here if needed for OpenAI batching
 
 # --- Helper Libraries ---
 try:
@@ -47,9 +48,9 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 # --- Constants ---
-# Default batch size if token counting isn't available/configured
+# Default batch size used ONLY if token counting isn't available/configured for OpenAI
 DEFAULT_OPENAI_BATCH_SIZE_COUNT = 128
-# Default token limit if not specified (conservative)
+# Default token limit if not specified in config (conservative)
 DEFAULT_OPENAI_MAX_TOKENS = 8000
 
 class EmbeddingManager:
@@ -60,9 +61,9 @@ class EmbeddingManager:
         self.model: Optional[SentenceTransformer] = None
         self.openai_client: Optional[OpenAI] = None
         self.ollama_client: Optional[ollama.Client] = None
-        self.tokenizer = None # For token counting
+        self.tokenizer = None # For token counting (loaded if needed)
         self._load_model()
-        self._load_tokenizer() # Load tokenizer after model info is known
+        # Tokenizer is now loaded on demand if needed by get_embeddings or get_token_estimator
 
     def _load_model(self):
         # (Load model logic remains the same)
@@ -110,37 +111,66 @@ class EmbeddingManager:
             logger.error(f"Unsupported embedding provider: {provider}")
             raise NotImplementedError(f"Provider '{provider}' not implemented yet.")
 
-    def _load_tokenizer(self):
-        """Loads tokenizer if needed (currently only for OpenAI)."""
-        if self.config.provider == "openai":
+    def _load_tokenizer_if_needed(self):
+        """Loads tokenizer on demand if not already loaded."""
+        if self.tokenizer: return # Already loaded
+
+        tokenizer_name = self.config.tokenizer_name # Check config
+        provider = self.config.provider
+        model_name = self.config.model_name
+
+        # Currently, only load for OpenAI or if explicitly specified
+        if provider == "openai" or tokenizer_name:
             if tiktoken is None:
-                logger.warning("tiktoken not installed, cannot perform token-aware batching for OpenAI.")
+                logger.warning("tiktoken not installed, cannot perform token estimation.")
                 return
             try:
-                try:
-                    self.tokenizer = tiktoken.encoding_for_model(self.config.model_name)
-                    logger.info(f"Loaded tiktoken tokenizer for model: {self.config.model_name}")
-                except KeyError:
-                    logger.warning(f"No specific tiktoken tokenizer found for model '{self.config.model_name}'. Falling back to 'cl100k_base'.")
-                    self.tokenizer = tiktoken.get_encoding("cl100k_base")
-                    logger.info("Loaded tiktoken tokenizer: cl100k_base")
+                resolved_tokenizer_name = tokenizer_name # Prioritize config
+                if not resolved_tokenizer_name and provider == "openai":
+                     # Try inference for OpenAI if not specified
+                     try:
+                         # This might raise KeyError, handled below
+                         encoding = tiktoken.encoding_for_model(model_name)
+                         self.tokenizer = encoding
+                         logger.info(f"Loaded tiktoken tokenizer inferred for model: {model_name}")
+                         return
+                     except KeyError:
+                         logger.warning(f"No specific tiktoken tokenizer found for model '{model_name}'. Trying 'cl100k_base'.")
+                         resolved_tokenizer_name = "cl100k_base" # Fallback for OpenAI
+                     except Exception as e:
+                          logger.error(f"Error loading tiktoken tokenizer for model '{model_name}': {e}", exc_info=True)
+                          resolved_tokenizer_name = "cl100k_base" # Fallback
+
+                # If name specified or fell back to cl100k_base
+                if resolved_tokenizer_name:
+                    try:
+                        self.tokenizer = tiktoken.get_encoding(resolved_tokenizer_name)
+                        logger.info(f"Loaded tiktoken tokenizer: {resolved_tokenizer_name}")
+                    except Exception as e:
+                         logger.error(f"Failed to load specified tiktoken tokenizer '{resolved_tokenizer_name}': {e}", exc_info=True)
+                         self.tokenizer = None # Ensure None on failure
+                else:
+                     # Should only happen if provider isn't OpenAI and no name specified
+                     logger.debug("No tokenizer specified or needed for provider '{provider}'.")
+
+
             except Exception as e:
                 logger.error(f"Failed to load tiktoken tokenizer: {e}", exc_info=True)
                 self.tokenizer = None
 
-    def _estimate_tokens(self, text: str) -> int:
-        """Estimates token count for a string using the loaded tokenizer."""
+    def get_token_estimator(self) -> Callable[[str], int]:
+        """Returns a function to estimate tokens, loading tokenizer if needed."""
+        self._load_tokenizer_if_needed() # Ensure tokenizer is loaded
         if self.tokenizer:
-            try:
-                return len(self.tokenizer.encode(text, disallowed_special=()))
-            except Exception as e:
-                logger.warning(f"tiktoken encoding failed for text sample '{text[:50]}...': {e}. Falling back to character count estimate.")
-                return len(text) // 4 + 1
+            # Return the function using the loaded tokenizer
+            return lambda text: len(self.tokenizer.encode(text, disallowed_special=()))
         else:
-            return len(text) // 4 + 1
+            # Return fallback estimator
+            logger.debug("Using fallback token estimator (char count / 4).")
+            return lambda text: len(text) // 4 + 1
 
     def get_embedding(self, text: str) -> List[float]:
-        # (Single embedding logic remains the same)
+        # (Single embedding logic remains largely the same, relies on get_embeddings)
         embedding: List[float] = []
         if self.model:
             try:
@@ -167,9 +197,10 @@ class EmbeddingManager:
                 return []
         elif self.openai_client:
              try:
-                 results = self.get_embeddings([text])
+                 # NOTE: OpenAI recommends sending batches even for single items if possible
+                 results = self.get_embeddings([text]) # Use batch method
                  return results[0] if results else []
-             except Exception: return []
+             except Exception: return [] # Error logged in get_embeddings
         elif self.ollama_client:
             try:
                 response = self.ollama_client.embeddings(model=self.config.model_name, prompt=text)
@@ -197,18 +228,19 @@ class EmbeddingManager:
             """
             Generates embeddings for a list of texts in batch, ensuring output is List[List[float]].
             Handles batching based on token limits for providers like OpenAI.
-            Skips individual texts that exceed the token limit.
+            NOTE: Assumes input texts have already been filtered/sub-chunked by the pipeline
+                  to fit within single-item token limits. This method focuses on batching API calls.
             """
             if not texts: return []
             all_embeddings: List[List[float]] = []
-            skipped_count = 0 # Keep track of skipped chunks
 
             if self.model: # SentenceTransformer case
-                # (Logic remains the same)
+                # (Logic remains the same - assumes SBERT handles internal limits/batching)
                 if not self.model: raise RuntimeError("SentenceTransformer model not loaded.")
                 logger.info(f"Generating sentence-transformer embeddings for {len(texts)} texts...")
                 try:
                     embeddings_raw = self.model.encode(texts, show_progress_bar=False)
+                    # (Robust conversion logic remains the same)
                     if torch and isinstance(embeddings_raw, torch.Tensor):
                         if embeddings_raw.is_cuda: embeddings_raw = embeddings_raw.cpu()
                         if hasattr(embeddings_raw, 'numpy'): embeddings_raw = embeddings_raw.numpy()
@@ -233,48 +265,39 @@ class EmbeddingManager:
                     logger.error(f"Failed to generate batch sentence-transformer embeddings: {e}", exc_info=True)
                     return []
 
-            elif self.openai_client: # OpenAI case - Implement token-aware batching with skip
+            elif self.openai_client: # OpenAI case - Implement token-aware batching for API calls
                  if not self.openai_client: raise RuntimeError("OpenAI client not loaded.")
 
+                 # Load tokenizer only if needed for batching logic
+                 self._load_tokenizer_if_needed()
                  max_req_tokens = self.config.max_request_tokens or DEFAULT_OPENAI_MAX_TOKENS
-                 # Ensure tokenizer is loaded before checking use_token_limit
                  use_token_limit = self.tokenizer and max_req_tokens > 0
 
                  logger.info(f"Generating OpenAI embeddings for {len(texts)} texts.")
                  if use_token_limit:
-                     logger.info(f"Using token-aware batching with limit: {max_req_tokens} tokens per request.")
+                     logger.info(f"Using token-aware batching for API calls with limit: {max_req_tokens} tokens per request.")
                  else:
-                     logger.info(f"Using count-based batching (size: {DEFAULT_OPENAI_BATCH_SIZE_COUNT}) - tiktoken unavailable or limit not set.")
+                     logger.info(f"Using count-based batching for API calls (size: {DEFAULT_OPENAI_BATCH_SIZE_COUNT}) - tiktoken unavailable or limit not set.")
 
                  current_batch_texts: List[str] = []
                  current_batch_tokens: int = 0
 
                  for idx, text in enumerate(texts):
+                     # The check for single oversized chunks is now done in IngestionPipeline
+                     # This loop focuses on batching for the API call
+
                      if use_token_limit:
                          try:
+                             # Estimate tokens for the current text
                              token_count = self._estimate_tokens(text)
-
-                             # --- FIX 3: Check if SINGLE chunk is too large ---
+                             # This should not happen if pipeline pre-filters, but check defensively
                              if token_count > max_req_tokens:
-                                 logger.warning(f"Skipping text index {idx} ({token_count} tokens) because it exceeds the max request limit ({max_req_tokens}). Text sample: '{text[:100]}...'")
-                                 skipped_count += 1
-                                 continue # Skip this text entirely
-                             # --- END FIX 3 ---
+                                 logger.error(f"INTERNAL ERROR: Text index {idx} ({token_count} tokens) exceeds max request limit ({max_req_tokens}) but should have been pre-filtered/sub-chunked. Skipping.")
+                                 continue
 
                          except Exception as e:
-                             logger.warning(f"Token estimation failed for text index {idx}, falling back to count batching for this text. Error: {e}")
-                             token_count = 1 # Treat as 1 item
-                             # Check count limit if token estimation fails
-                             if len(current_batch_texts) >= DEFAULT_OPENAI_BATCH_SIZE_COUNT:
-                                 if current_batch_texts:
-                                     batch_embeddings = self._send_openai_batch(current_batch_texts)
-                                     if batch_embeddings: all_embeddings.extend(batch_embeddings)
-                                     else: logger.warning(f"Failed to process OpenAI batch ending before text index {idx}")
-                                 current_batch_texts = [text]
-                                 current_batch_tokens = 0 # Reset (not used in count path)
-                             else:
-                                 current_batch_texts.append(text)
-                             continue # Skip normal token limit check
+                             logger.warning(f"Token estimation failed for text index {idx}, using count=1 for batching. Error: {e}")
+                             token_count = 1 # Treat as 1 item if estimation fails
 
                          # Check if adding this text exceeds the token limit for the BATCH
                          if current_batch_texts and (current_batch_tokens + token_count > max_req_tokens):
@@ -282,7 +305,7 @@ class EmbeddingManager:
                              batch_embeddings = self._send_openai_batch(current_batch_texts)
                              if batch_embeddings: all_embeddings.extend(batch_embeddings)
                              else: logger.warning(f"Failed to process OpenAI batch ending before text index {idx}")
-                             # Start new batch (already checked that current text is not too large by itself)
+                             # Start new batch
                              current_batch_texts = [text]
                              current_batch_tokens = token_count
                          else:
@@ -307,7 +330,7 @@ class EmbeddingManager:
                      if batch_embeddings: all_embeddings.extend(batch_embeddings)
                      else: logger.warning("Failed to process final OpenAI batch.")
 
-                 logger.info(f"Finished generating {len(all_embeddings)} OpenAI embeddings for {len(texts)} texts ({skipped_count} skipped due to size).")
+                 logger.info(f"Finished generating {len(all_embeddings)} OpenAI embeddings for {len(texts)} texts.")
                  return all_embeddings
 
 
@@ -342,41 +365,36 @@ class EmbeddingManager:
 
     def _send_openai_batch(self, batch_texts: List[str]) -> Optional[List[List[float]]]:
         """Helper function to send a single batch to OpenAI with retries."""
+        # (Logic remains the same as previous version)
         if not self.openai_client or not batch_texts:
             return None
-
         max_retries = 3
-        retry_delay = 5 # seconds
+        retry_delay = 5
         for attempt in range(max_retries):
             try:
                 logger.debug(f"Sending batch of {len(batch_texts)} texts to OpenAI embeddings API (attempt {attempt+1}).")
-                response = self.openai_client.embeddings.create(
-                    input=batch_texts,
-                    model=self.config.model_name
-                )
+                response = self.openai_client.embeddings.create(input=batch_texts, model=self.config.model_name)
                 if response.data and len(response.data) == len(batch_texts):
                     batch_embeddings = [item.embedding for item in response.data]
                     logger.debug(f"Successfully processed batch, got {len(batch_embeddings)} embeddings.")
                     return batch_embeddings
                 else:
                     logger.error(f"OpenAI embedding response mismatch/missing data. Expected {len(batch_texts)}, got {len(response.data) if response.data else 0}.")
-                    return None # Don't retry on unexpected response format
-
+                    return None
             except RateLimitError as rle:
                 logger.warning(f"OpenAI rate limit encountered (attempt {attempt + 1}/{max_retries}). Retrying in {retry_delay}s... Error: {rle}")
                 if attempt + 1 == max_retries:
                     logger.error("Max retries reached for OpenAI rate limit.")
-                    return None # Failed after retries
+                    return None
                 time.sleep(retry_delay)
-                retry_delay *= 2 # Exponential backoff
+                retry_delay *= 2
             except OpenAIError as oai_err:
-                 # Check specifically for context length error, even though we try to prevent it
                  if hasattr(oai_err, 'code') and oai_err.code == 'context_length_exceeded':
                       logger.error(f"OpenAI context length error hit *despite* batching attempt: {oai_err}. Batch size: {len(batch_texts)}", exc_info=True)
                  else:
                       logger.error(f"OpenAI API error during batch send: {oai_err}", exc_info=True)
-                 return None # Don't retry on other API errors
+                 return None
             except Exception as batch_e:
                 logger.error(f"Unexpected error during OpenAI batch send: {batch_e}", exc_info=True)
-                return None # Don't retry on unexpected errors
-        return None # Should not be reached if retries fail, but included for safety
+                return None
+        return None
