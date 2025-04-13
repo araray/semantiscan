@@ -6,6 +6,8 @@ from typing import List, Dict, Any
 
 # Import base data model
 from semantiscan.data_models import Chunk
+# Import fallback strategy
+from .agnostic_strategy import chunk_as_whole_file
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +48,11 @@ def chunk_yaml(content: str, file_path: str, params: Dict[str, Any]) -> List[Chu
         logger.debug(f"Created {len(chunks)} chunks using PyYAML for {file_path}")
         return chunks
     except yaml.YAMLError as e:
-        logger.error(f"Error parsing YAML file {file_path}: {e}", exc_info=True)
-        # Fallback: treat as whole file? Or return empty?
+        # Log the specific YAML error
+        logger.error(f"Error parsing YAML file {file_path}: {e}", exc_info=False) # Keep traceback concise
+        # Fallback: treat as whole file
         logger.warning(f"Falling back to WholeFile chunking for invalid YAML: {file_path}")
-        from .agnostic_strategy import chunk_as_whole_file # Avoid circular import if possible
-        return chunk_as_whole_file(content, file_path, {})
+        return chunk_as_whole_file(content, file_path, {}) # Use imported fallback
     except Exception as e:
          logger.error(f"Unexpected error chunking YAML {file_path}: {e}", exc_info=True)
          return []
@@ -59,12 +61,12 @@ def chunk_yaml(content: str, file_path: str, params: Dict[str, Any]) -> List[Chu
 def chunk_json(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]:
     """
     Chunks a JSON file. Current strategy: treat the whole file as one chunk.
-    Alternative: could chunk arrays or top-level objects if needed.
+    Includes fallback for JSONDecodeError.
     """
     logger.debug(f"Applying JSON parser to {file_path}")
     try:
         # Validate JSON first
-        json_data = json.loads(content)
+        json_data = json.loads(content) # This is where the original error occurred
         # For now, treat the whole valid JSON as one chunk
         # Re-serialize for consistent formatting in the chunk content
         chunk_content = json.dumps(json_data, indent=2) # Pretty print
@@ -80,10 +82,11 @@ def chunk_json(content: str, file_path: str, params: Dict[str, Any]) -> List[Chu
         return [chunk]
 
     except json.JSONDecodeError as e:
-        logger.error(f"Error parsing JSON file {file_path}: {e}", exc_info=True)
+        # Log the specific JSON error
+        logger.error(f"Error parsing JSON file {file_path}: {e}", exc_info=False) # Keep traceback concise
+        # Fallback: treat as whole file
         logger.warning(f"Falling back to WholeFile chunking for invalid JSON: {file_path}")
-        from .agnostic_strategy import chunk_as_whole_file
-        return chunk_as_whole_file(content, file_path, {})
+        return chunk_as_whole_file(content, file_path, {}) # Use imported fallback
     except Exception as e:
          logger.error(f"Unexpected error chunking JSON {file_path}: {e}", exc_info=True)
          return []
@@ -92,6 +95,7 @@ def chunk_json(content: str, file_path: str, params: Dict[str, Any]) -> List[Chu
 def chunk_toml(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]:
     """
     Chunks a TOML file. Current strategy: treat the whole file as one chunk.
+    Includes fallback for TomlDecodeError.
     """
     logger.debug(f"Applying TOML parser to {file_path}")
     try:
@@ -110,10 +114,11 @@ def chunk_toml(content: str, file_path: str, params: Dict[str, Any]) -> List[Chu
         return [chunk]
 
     except toml.TomlDecodeError as e:
-        logger.error(f"Error parsing TOML file {file_path}: {e}", exc_info=True)
+        # Log the specific TOML error
+        logger.error(f"Error parsing TOML file {file_path}: {e}", exc_info=False) # Keep traceback concise
+        # Fallback: treat as whole file
         logger.warning(f"Falling back to WholeFile chunking for invalid TOML: {file_path}")
-        from .agnostic_strategy import chunk_as_whole_file
-        return chunk_as_whole_file(content, file_path, {})
+        return chunk_as_whole_file(content, file_path, {}) # Use imported fallback
     except Exception as e:
          logger.error(f"Unexpected error chunking TOML {file_path}: {e}", exc_info=True)
          return []
