@@ -9,6 +9,11 @@ path = "/path/to/your/persistent/semantiscan_db" # Example: ./data/vector_store
 # Name of the collection within ChromaDB for this project
 collection_name = "my_project_code"
 
+[discovery]
+use_gitignore = true  # Or false to disable it by default
+# excluded_dirs = ["custom_exclude_dir"] # Optional: override default excludes
+# excluded_files = ["custom_exclude_file.log"] # Optional: override default excludes
+
 # --- Embedding Model Configuration ---
 [embeddings]
 # Key of the embedding model configuration to use by default (must match a key under [embeddings.models])

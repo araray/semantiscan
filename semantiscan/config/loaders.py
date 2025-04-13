@@ -4,16 +4,17 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 from dotenv import load_dotenv
 import logging
+from copy import deepcopy # For deep copying defaults
 
-# Import the Pydantic models
+# Import the Pydantic models (Phase 5 structure)
 from semantiscan.config.models import (
     AppConfig, DatabaseConfig, EmbeddingsConfig, ChunkingConfig,
-    LLMConfig, RetrievalConfig, LoggingConfig # Added LoggingConfig
+    LLMConfig, RetrievalConfig, LoggingConfig, DiscoveryConfig
 )
 
 logger = logging.getLogger(__name__)
 
-# Default configuration values (expanded for Phase 4 + Logging)
+# Default configuration values (reflecting Phase 5 structure)
 DEFAULT_CONFIG: Dict[str, Any] = {
     "database": {
         "type": "chromadb",
@@ -21,92 +22,101 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "collection_name": "codebase_default",
     },
     "embeddings": {
-        "default_model": "local_default",
+        "default_model": "local_minilm", # Changed default key slightly
         "models": {
-            "local_default": {
+            "local_minilm": { # Matches new default key
                 "provider": "sentence-transformers",
                 "model_name": "all-MiniLM-L6-v2",
                 "device": "cpu",
-                "max_request_tokens": 30000, # Example high limit for local model
+                "max_request_tokens": 30000,
+                "api_key_env": None,
+                "base_url": None,
+                "tokenizer_name": None,
             }
+            # Add examples for openai, ollama if desired in defaults
         },
     },
     "chunking": {
         "default_strategy": "RecursiveSplitter",
         "strategies": {
-            # Add python/java/etc. strategies here if desired as defaults
-             "python": {"extensions": [".py"], "grammar": "Python3", "entry_points": ["functionDef", "classDef"]},
+             "python": {"extensions": [".py", ".pyw"], "grammar": "Python3", "entry_points": ["functionDef", "classDef", "decorated"]},
+             "java": {"extensions": [".java"], "grammar": "Java", "entry_points": ["classDeclaration", "methodDeclaration", "interfaceDeclaration", "enumDeclaration", "constructorDeclaration"]},
              "yaml": {"extensions": [".yaml", ".yml"], "parser": "PyYAML"},
              "json": {"extensions": [".json"], "parser": "JSON"},
              "toml": {"extensions": [".toml"], "parser": "TOML"},
-             "markdown": {"extensions": [".md", ".mkd"], "method": "RecursiveSplitter"},
-             "text": {"extensions": [".txt"], "method": "RecursiveSplitter"},
-             "logs": {"extensions": [".log"], "method": "LineSplitter"},
+             "markdown": {"extensions": [".md", ".mkd", ".mdx"], "method": "RecursiveSplitter"},
+             "text": {"extensions": [".txt", ".rst", ".log"], "method": "LineSplitter"},
+             "config_files": {"extensions": [".cfg", ".ini", ".env", ".gitignore", ".properties", ".xml", ".html", ".css", ".js"], "method": "WholeFile"}
         },
         "parameters": {
-            "RecursiveSplitter": {"chunk_size": 1000, "chunk_overlap": 150},
+            "RecursiveSplitter": {"chunk_size": 800, "chunk_overlap": 100},
             "LineSplitter": {"lines_per_chunk": 50},
             "SubChunker": {"chunk_size": 500, "chunk_overlap": 50}
         },
     },
     "llm": {
-        "default_provider": "ollama_default",
+        "default_provider": "ollama_llama3", # Changed default key
         "providers": {
-            "ollama_default": {
+            "ollama_llama3": { # Matches new default key
                 "provider": "ollama",
                 "model_name": "llama3:8b",
                 "base_url": "http://localhost:11434",
                 "parameters": {"temperature": 0.5, "num_ctx": 4096},
                 "context_buffer": 250,
+                "api_key_env": None,
+                "tokenizer_name": None,
             }
+            # Add examples for openai if desired in defaults
         }
     },
     "retrieval": {
-        "top_k": 5,
+        "top_k": 7,
+        "enable_hybrid_search": False, # Default is False
     },
-    # Added Logging defaults
     "logging": {
         "log_level_console": "INFO",
         "log_file_enabled": True,
         "log_directory": "./semantiscan_logs",
         "log_filename_template": "semantiscan_run_{timestamp:%Y%m%d_%H%M%S}.log",
         "log_level_file": "DEBUG",
-        "log_format": "%(asctime)s - %(name)-25s - %(levelname)-8s - %(message)s"
+        "log_format": "%(asctime)s [%(levelname)-8s] %(name)-25s - %(message)s (%(filename)s:%(lineno)d)"
+    },
+    "discovery": { # Added Discovery defaults (Phase 5)
+        "use_gitignore": True, # Default is True
+        "excluded_dirs": ['__pycache__', 'node_modules', 'build', 'dist', 'venv', '.venv'],
+        "excluded_files": []
     }
 }
 
 def merge_configs(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
-    """Recursively merge override dict into base dict."""
+    """
+    Recursively merge override dictionary into base dictionary.
+    Handles nested dictionaries like 'models', 'providers', 'strategies', 'parameters' correctly.
+    """
+    merged = deepcopy(base) # Start with a deep copy of the base
     for key, value in override.items():
-        if isinstance(value, dict) and key in base and isinstance(base[key], dict):
-            # Special handling for 'models', 'providers', 'strategies', 'parameters' dicts: merge them instead of replacing
-            if key in ['models', 'providers', 'strategies', 'parameters']:
-                 merged_sub_dict = base[key].copy()
-                 # Recursively merge nested dicts within these special keys too
-                 for sub_key, sub_value in value.items():
-                     if sub_key in merged_sub_dict and isinstance(sub_value, dict) and isinstance(merged_sub_dict[sub_key], dict):
-                         merged_sub_dict[sub_key] = merge_configs(merged_sub_dict[sub_key], sub_value)
-                     else:
-                         merged_sub_dict[sub_key] = sub_value
-                 base[key] = merged_sub_dict
-            else:
-                 base[key] = merge_configs(base[key], value)
+        if isinstance(value, dict) and key in merged and isinstance(merged[key], dict):
+            # If the key corresponds to a nested dictionary, recurse
+            merged[key] = merge_configs(merged[key], value)
         else:
-            base[key] = value
-    return base
+            # Otherwise, override the value directly
+            merged[key] = value
+    return merged
 
 def load_config(
     config_path: Optional[str] = None,
-    # CLI Overrides
+    # CLI Overrides (Phase 5 - ensure all relevant overrides are included)
     db_path_override: Optional[str] = None,
     embedding_model_override: Optional[str] = None,
     llm_provider_override: Optional[str] = None,
     top_k_override: Optional[int] = None,
-    # Logging CLI Overrides (add more as needed)
-    log_file_override: Optional[str] = None,
+    hybrid_search_override: Optional[bool] = None, # Phase 5
+    log_dir_override: Optional[str] = None, # Phase 5
+    log_filename_override: Optional[str] = None, # Phase 5
     log_level_file_override: Optional[str] = None,
     log_format_override: Optional[str] = None,
     log_file_enabled_override: Optional[bool] = None,
+    use_gitignore_override: Optional[bool] = None, # Phase 5
 
 ) -> AppConfig:
     """
@@ -116,8 +126,8 @@ def load_config(
     3. Environment variables
     4. CLI arguments (passed as overrides)
     """
-    # 1. Start with defaults
-    config_data = DEFAULT_CONFIG.copy()
+    # 1. Start with defaults (use deepcopy to avoid modifying the global default)
+    config_data = deepcopy(DEFAULT_CONFIG)
 
     # 2. Load from config file if specified or found in default locations
     loaded_from_file = False
@@ -128,7 +138,7 @@ def load_config(
                 file_config = toml.load(file_path)
                 config_data = merge_configs(config_data, file_config)
                 loaded_from_file = True
-                logger.info(f"Loaded configuration from: {file_path}")
+                logger.info(f"Loaded configuration from specified file: {file_path}")
             except Exception as e:
                 logger.warning(f"Could not load or parse config file {file_path}: {e}")
         else:
@@ -153,77 +163,76 @@ def load_config(
     # 3. Load from environment variables
     load_dotenv() # Load .env file if present
 
+    # Helper function to get env var with type casting
+    def get_env_var(var_name: str, default: Any, cast_type: type = str) -> Any:
+        value = os.getenv(var_name)
+        if value is None:
+            return default
+        try:
+            if cast_type == bool:
+                return value.lower() in ['true', '1', 'yes', 'y']
+            elif cast_type == int:
+                return int(value)
+            elif cast_type == list: # Expect comma-separated list for env vars
+                 return [item.strip() for item in value.split(',') if item.strip()]
+            else:
+                return cast_type(value)
+        except ValueError as e:
+            logger.warning(f"Could not cast environment variable {var_name}='{value}' to {cast_type}. Using default. Error: {e}")
+            return default
+
+    # Apply environment variables using the helper
     # Database
-    config_data["database"]["path"] = os.getenv("SEMANTISCAN_DATABASE_PATH", config_data["database"]["path"])
-    config_data["database"]["collection_name"] = os.getenv("SEMANTISCAN_DB_COLLECTION_NAME", config_data["database"]["collection_name"])
+    config_data["database"]["path"] = get_env_var("SEMANTISCAN_DATABASE_PATH", config_data["database"]["path"])
+    config_data["database"]["collection_name"] = get_env_var("SEMANTISCAN_DB_COLLECTION_NAME", config_data["database"]["collection_name"])
 
     # Embeddings
-    config_data["embeddings"]["default_model"] = os.getenv("SEMANTISCAN_EMBEDDING_MODEL", config_data["embeddings"]["default_model"])
+    config_data["embeddings"]["default_model"] = get_env_var("SEMANTISCAN_EMBEDDING_MODEL", config_data["embeddings"]["default_model"])
 
     # LLM
-    config_data["llm"]["default_provider"] = os.getenv("SEMANTISCAN_LLM_PROVIDER", config_data["llm"]["default_provider"])
+    config_data["llm"]["default_provider"] = get_env_var("SEMANTISCAN_LLM_PROVIDER", config_data["llm"]["default_provider"])
 
     # Retrieval
-    config_data["retrieval"]["top_k"] = int(os.getenv("SEMANTISCAN_RETRIEVAL_TOP_K", config_data["retrieval"]["top_k"]))
+    config_data["retrieval"]["top_k"] = get_env_var("SEMANTISCAN_RETRIEVAL_TOP_K", config_data["retrieval"]["top_k"], int)
+    config_data["retrieval"]["enable_hybrid_search"] = get_env_var("SEMANTISCAN_ENABLE_HYBRID_SEARCH", config_data["retrieval"]["enable_hybrid_search"], bool)
 
-    # Logging (add environment variable overrides)
-    config_data["logging"]["log_file_enabled"] = os.getenv("SEMANTISCAN_LOG_FILE_ENABLED", str(config_data["logging"]["log_file_enabled"])).lower() == 'true'
-    config_data["logging"]["log_directory"] = os.getenv("SEMANTISCAN_LOG_DIRECTORY", config_data["logging"]["log_directory"])
-    config_data["logging"]["log_filename_template"] = os.getenv("SEMANTISCAN_LOG_FILENAME_TEMPLATE", config_data["logging"]["log_filename_template"])
-    config_data["logging"]["log_level_file"] = os.getenv("SEMANTISCAN_LOG_LEVEL_FILE", config_data["logging"]["log_level_file"]).upper()
-    config_data["logging"]["log_format"] = os.getenv("SEMANTISCAN_LOG_FORMAT", config_data["logging"]["log_format"])
-    # Console level primarily set by CLI flag, but env var could be a fallback if needed
-    # config_data["logging"]["log_level_console"] = os.getenv("SEMANTISCAN_LOG_LEVEL_CONSOLE", config_data["logging"]["log_level_console"]).upper()
+    # Logging
+    config_data["logging"]["log_file_enabled"] = get_env_var("SEMANTISCAN_LOG_FILE_ENABLED", config_data["logging"]["log_file_enabled"], bool)
+    config_data["logging"]["log_directory"] = get_env_var("SEMANTISCAN_LOG_DIRECTORY", config_data["logging"]["log_directory"])
+    config_data["logging"]["log_filename_template"] = get_env_var("SEMANTISCAN_LOG_FILENAME_TEMPLATE", config_data["logging"]["log_filename_template"])
+    config_data["logging"]["log_level_file"] = get_env_var("SEMANTISCAN_LOG_LEVEL_FILE", config_data["logging"]["log_level_file"]).upper()
+    config_data["logging"]["log_format"] = get_env_var("SEMANTISCAN_LOG_FORMAT", config_data["logging"]["log_format"])
+
+    # Discovery (Phase 5)
+    config_data["discovery"]["use_gitignore"] = get_env_var("SEMANTISCAN_USE_GITIGNORE", config_data["discovery"]["use_gitignore"], bool)
+    config_data["discovery"]["excluded_dirs"] = get_env_var("SEMANTISCAN_EXCLUDED_DIRS", config_data["discovery"]["excluded_dirs"], list)
+    config_data["discovery"]["excluded_files"] = get_env_var("SEMANTISCAN_EXCLUDED_FILES", config_data["discovery"]["excluded_files"], list)
 
 
     # 4. Apply CLI overrides (highest precedence)
-    if db_path_override:
-        config_data["database"]["path"] = db_path_override
-    if embedding_model_override:
-        if embedding_model_override in config_data.get("embeddings", {}).get("models", {}):
-            config_data["embeddings"]["default_model"] = embedding_model_override
-        else:
-             logger.warning(f"Embedding model override '{embedding_model_override}' not found in configuration models. Using default.")
-    if llm_provider_override:
-        if llm_provider_override in config_data.get("llm", {}).get("providers", {}):
-            config_data["llm"]["default_provider"] = llm_provider_override
-        else:
-            logger.warning(f"LLM provider override '{llm_provider_override}' not found in configuration providers. Using default.")
-    if top_k_override is not None:
-        config_data["retrieval"]["top_k"] = top_k_override
+    # Core
+    if db_path_override is not None: config_data["database"]["path"] = db_path_override
+    if embedding_model_override is not None: config_data["embeddings"]["default_model"] = embedding_model_override
+    if llm_provider_override is not None: config_data["llm"]["default_provider"] = llm_provider_override
+    if top_k_override is not None: config_data["retrieval"]["top_k"] = top_k_override
+    if hybrid_search_override is not None: config_data["retrieval"]["enable_hybrid_search"] = hybrid_search_override
+    # Logging
+    if log_dir_override is not None: config_data["logging"]["log_directory"] = log_dir_override
+    if log_filename_override is not None: config_data["logging"]["log_filename_template"] = log_filename_override
+    if log_level_file_override is not None: config_data["logging"]["log_level_file"] = log_level_file_override.upper()
+    if log_format_override is not None: config_data["logging"]["log_format"] = log_format_override
+    if log_file_enabled_override is not None: config_data["logging"]["log_file_enabled"] = log_file_enabled_override
+    # Discovery
+    if use_gitignore_override is not None: config_data["discovery"]["use_gitignore"] = use_gitignore_override
 
-    # Logging CLI Overrides
-    if log_file_override is not None: # Check for None because path could be empty string intentionally?
-        config_data["logging"]["log_filename_template"] = log_file_override # Override template/path
-        # If a direct file path is given, assume log_directory is implicitly handled or not needed
-    if log_level_file_override is not None:
-        config_data["logging"]["log_level_file"] = log_level_file_override.upper()
-    if log_format_override is not None:
-         config_data["logging"]["log_format"] = log_format_override
-    if log_file_enabled_override is not None:
-         config_data["logging"]["log_file_enabled"] = log_file_enabled_override
-
-
-    # Validate and return Pydantic model
+    # 5. Validate and return Pydantic model
     try:
-        # Manually create nested models to handle potential validation issues during direct **kwargs expansion
-        db_conf = DatabaseConfig(**config_data.get("database", {}))
-        emb_conf = EmbeddingsConfig(**config_data.get("embeddings", {}))
-        chk_conf = ChunkingConfig(**config_data.get("chunking", {}))
-        llm_conf = LLMConfig(**config_data.get("llm", {}))
-        ret_conf = RetrievalConfig(**config_data.get("retrieval", {}))
-        log_conf = LoggingConfig(**config_data.get("logging", {})) # Added Logging validation
-
-        app_config = AppConfig(
-            database=db_conf,
-            embeddings=emb_conf,
-            chunking=chk_conf,
-            llm=llm_conf,
-            retrieval=ret_conf,
-            logging=log_conf # Added Logging config
-        )
+        # Validate the final configuration dictionary using the AppConfig model
+        app_config = AppConfig(**config_data)
         logger.info("Configuration loaded and validated successfully.")
         return app_config
     except Exception as e:
         logger.error(f"Configuration validation failed: {e}", exc_info=True)
+        # Optionally log the final config_data that failed validation (careful with secrets)
+        # logger.debug(f"Failed config data: {config_data}")
         raise ValueError(f"Invalid configuration: {e}")

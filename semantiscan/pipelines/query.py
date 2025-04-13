@@ -7,15 +7,14 @@ from semantiscan.config.models import AppConfig, LLMProviderConfig
 from semantiscan.core.embedding.manager import EmbeddingManager
 from semantiscan.core.llm.manager import LLMManager
 from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
-from semantiscan.core.retrieval.retriever import Retriever
+from semantiscan.core.retrieval.retriever import Retriever # Ensure Retriever is imported
 
 # Import tokenizer library (optional)
 try:
     import tiktoken
 except ImportError:
     tiktoken = None
-    logging.warning("tiktoken library not installed. Token counting for LLM context will use fallback estimation. Run 'pip install tiktoken'")
-
+    # Warning logged elsewhere if needed
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +34,7 @@ Question: {question}
 Answer:
 """
 
-# --- Token Estimation ---
-
+# --- Token Estimation --- (Function remains the same)
 def get_tokenizer(tokenizer_name: Optional[str], model_name: Optional[str] = None) -> Optional[Callable[[str], int]]:
     """Gets a tokenizer function based on name or model, falling back to estimation."""
     if not tiktoken:
@@ -118,19 +116,31 @@ class QueryPipeline:
 
     def __init__(self, config: AppConfig):
         self.config = config
-        # (Initialize managers and clients as before)
+        # Initialize Embedding Manager
         default_emb_key = config.embeddings.default_model
         if default_emb_key not in config.embeddings.models: raise ValueError(f"Default embedding model '{default_emb_key}' not defined.")
         emb_config = config.embeddings.models[default_emb_key]
         self.embedding_manager = EmbeddingManager(emb_config)
 
+        # Initialize LLM Manager
         default_llm_key = config.llm.default_provider
         if default_llm_key not in config.llm.providers: raise ValueError(f"Default LLM provider '{default_llm_key}' not defined.")
         self.llm_config = config.llm.providers[default_llm_key] # Store LLM config
         self.llm_manager = LLMManager(self.llm_config)
 
-        self.db_client = ChromaDBClient(path=config.database.path, collection_name=config.database.collection_name)
-        self.retriever = Retriever(self.db_client, self.embedding_manager)
+        # Initialize DB Client
+        self.db_client = ChromaDBClient(
+            path=config.database.path, # Pass Path object is fine here
+            collection_name=config.database.collection_name
+        )
+
+        # --- FIX: Pass enable_hybrid_search to Retriever ---
+        self.retriever = Retriever(
+            db_client=self.db_client,
+            embedding_manager=self.embedding_manager,
+            enable_hybrid_search=config.retrieval.enable_hybrid_search # Pass the value from config
+        )
+        # --- END FIX ---
 
         # Load tokenizer for LLM context estimation
         self.llm_tokenizer = get_tokenizer(self.llm_config.tokenizer_name, self.llm_config.model_name)
@@ -139,6 +149,8 @@ class QueryPipeline:
         logger.info(f"Using Embedding Model: {self.embedding_manager.config.model_name} ({self.embedding_manager.config.provider})")
         logger.info(f"Using LLM Provider: {self.llm_manager.config.model_name} ({self.llm_manager.config.provider})")
         logger.info(f"Retrieval top_k: {self.config.retrieval.top_k}")
+        # Log the state of the retriever's hybrid search setting AFTER initialization
+        logger.info(f"Retriever Hybrid Search Active: {self.retriever.enable_hybrid_search}")
 
 
     def run(self, query: str, output_format: str = "text") -> Optional[str]:
@@ -149,6 +161,7 @@ class QueryPipeline:
         retrieved_chunks = []
         try:
             if top_k > 0:
+                # Retriever now uses its configured hybrid search setting internally
                 retrieved_chunks = self.retriever.retrieve(query, top_k)
             else:
                  logger.warning(f"Retrieval skipped because top_k is {top_k}.")
@@ -169,7 +182,8 @@ class QueryPipeline:
                  logger.warning("No retrieved chunks fit within the LLM context window.")
                  # Optionally, still ask LLM without context, or return specific message
                  no_fit_message = "Retrieved context was too long to fit into the LLM's context window."
-                 return self._format_output(no_fit_message, retrieved_chunks, output_format) # Show sources even if not used
+                 # Pass original retrieved chunks here so user sees what was found, even if not used
+                 return self._format_output(no_fit_message, retrieved_chunks, output_format)
 
         except Exception as e:
             logger.error(f"Error building LLM context: {e}", exc_info=True)
@@ -192,6 +206,8 @@ class QueryPipeline:
         # 5. Format and return response
         return self._format_output(llm_response, used_chunks, output_format) # Show only used sources
 
+    # _build_llm_context, _format_single_chunk_for_prompt, _format_context_simple,
+    # _format_output, _format_error_response methods remain the same as before.
     def _build_llm_context(self, retrieved_chunks: List[Dict[str, Any]], query: str) -> tuple[str, List[Dict[str, Any]]]:
         """Builds the context string for the LLM, respecting token limits."""
         if not self.llm_tokenizer:
@@ -223,7 +239,7 @@ class QueryPipeline:
         current_tokens = 0
         added_chunk_ids = set() # Prevent duplicates if retrieval returns them
 
-        # Assume retrieved_chunks are sorted by relevance (distance ASC)
+        # Assume retrieved_chunks are sorted by relevance (distance ASC or score DESC)
         for chunk in retrieved_chunks:
             chunk_id = chunk.get('id')
             if chunk_id in added_chunk_ids: continue # Skip duplicates
@@ -231,7 +247,11 @@ class QueryPipeline:
             chunk_text = chunk.get('document', '')
             # Format the chunk as it would appear in the context to estimate tokens accurately
             formatted_chunk = self._format_single_chunk_for_prompt(chunk, len(final_context_chunks))
-            chunk_tokens = self.llm_tokenizer(formatted_chunk)
+            try:
+                chunk_tokens = self.llm_tokenizer(formatted_chunk)
+            except Exception as e:
+                 logger.warning(f"Token estimation failed for chunk {chunk_id}. Skipping chunk. Error: {e}")
+                 continue # Skip chunk if token estimation fails
 
             if current_tokens + chunk_tokens <= available_tokens:
                 final_context_chunks.append(chunk)
@@ -254,11 +274,20 @@ class QueryPipeline:
          file_path = metadata.get('file_path', 'Unknown source')
          start_line = metadata.get('start_line')
          chunk_type = metadata.get('chunk_type')
+         # Add score/distance if available
+         score = chunk.get('score') # From RRF fusion
+         distance = chunk.get('distance') # From vector search
 
          header = f"Source {index+1}: {file_path}"
          if start_line: header += f" (Line approx {start_line})"
-         if chunk_type and chunk_type not in ["RecursiveSplitter", "LineSplitter", "WholeFile"]:
+         if chunk_type and chunk_type not in ["RecursiveSplitter", "LineSplitter", "WholeFile", "SubChunker"]:
               header += f" (Type: {chunk_type})"
+         # Add relevance metric to header
+         if score is not None:
+              header += f" (Score: {score:.4f})"
+         elif distance is not None:
+              header += f" (Distance: {distance:.4f})"
+
 
          return f"{header}\n```\n{chunk.get('document', '')}\n```"
 
@@ -268,21 +297,27 @@ class QueryPipeline:
         return "\n\n".join(context_parts)
 
     def _format_output(self, llm_response: str, used_chunks: List[Dict[str, Any]], format: str) -> str:
-        """Formats the final output in text or JSON, showing only used sources."""
+        """Formats the final output in text or JSON, showing used sources with relevance."""
+        sources_data = []
+        for chunk in used_chunks:
+            metadata = chunk.get('metadata', {})
+            source_info = {
+                "id": chunk.get('id'),
+                "file_path": metadata.get('file_path'),
+                "start_line": metadata.get('start_line'),
+                "chunk_type": metadata.get('chunk_type'),
+                "distance": chunk.get('distance'),
+                "score": chunk.get('score'), # Include fused score if available
+                "content_preview": chunk.get('document', '')[:150] + "..."
+            }
+            # Remove None values for cleaner output
+            sources_data.append({k: v for k, v in source_info.items() if v is not None})
+
+
         if format == "json":
             output_data = {
                 "answer": llm_response,
-                "sources": [ # Only include sources that were actually used in the context
-                    {
-                        "id": chunk.get('id'),
-                        "file_path": chunk.get('metadata', {}).get('file_path'),
-                        "start_line": chunk.get('metadata', {}).get('start_line'),
-                        "chunk_type": chunk.get('metadata', {}).get('chunk_type'),
-                        "distance": chunk.get('distance'),
-                        "content_preview": chunk.get('document', '')[:150] + "..."
-                    }
-                    for chunk in used_chunks # Use the filtered list
-                ]
+                "sources": sources_data
             }
             try:
                 return json.dumps(output_data, indent=2)
@@ -291,19 +326,19 @@ class QueryPipeline:
                  return self._format_error_response("Failed to format response as JSON.", "text")
         else: # Default to text format
             response_text = f"Answer:\n{llm_response}\n\n"
-            if used_chunks: # Check if any chunks were actually used
+            if sources_data:
                 response_text += "Sources Used:\n"
-                for i, chunk in enumerate(used_chunks):
-                    metadata = chunk.get('metadata', {})
-                    file_path = metadata.get('file_path', 'Unknown source')
-                    start_line = metadata.get('start_line')
-                    distance = chunk.get('distance')
-                    response_text += f"  {i+1}. {file_path}"
-                    if start_line: response_text += f":{start_line}"
-                    if distance is not None: response_text += f" (distance: {distance:.4f})"
+                for i, source in enumerate(sources_data):
+                    response_text += f"  {i+1}. {source.get('file_path', 'Unknown source')}"
+                    if source.get('start_line'): response_text += f":{source['start_line']}"
+                    # Display score if available (hybrid), otherwise distance
+                    if source.get('score') is not None:
+                         response_text += f" (Score: {source['score']:.4f})"
+                    elif source.get('distance') is not None:
+                         response_text += f" (Distance: {source['distance']:.4f})"
                     response_text += "\n"
             else:
-                # Add sources none only if the answer wasn't a "no context" message
+                 # Add sources none only if the answer wasn't a "no context" message
                  if "Could not find relevant context" not in llm_response and \
                     "context was too long" not in llm_response:
                     response_text += "Sources Used: None\n"
