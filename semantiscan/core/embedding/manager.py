@@ -1,5 +1,5 @@
 from sentence_transformers import SentenceTransformer
-from typing import List, Optional
+from typing import List, Optional, Callable
 import logging
 import os
 import time
