@@ -1,6 +1,27 @@
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Dict, Any, Optional
 
+# --- Logging Config ---
+class LoggingConfig(BaseModel):
+    # Console logging level controlled by CLI verbosity flags primarily
+    log_level_console: str = Field("INFO", description="Default console log level (INFO, DEBUG, WARNING, ERROR, CRITICAL). Overridden by CLI verbosity.")
+    log_file_enabled: bool = Field(True, description="Enable logging to a file.")
+    log_directory: str = Field("./semantiscan_logs", description="Directory to store log files.")
+    # Example template: semantiscan_run_{timestamp:%Y%m%d_%H%M%S}.log
+    log_filename_template: str = Field("semantiscan_run_{timestamp:%Y%m%d_%H%M%S}.log", description="Template for log filenames. Supports {timestamp} with format codes.")
+    log_level_file: str = Field("DEBUG", description="Log level for the file (INFO, DEBUG, WARNING, ERROR, CRITICAL).")
+    # Example format: %(asctime)s - %(name)s - %(levelname)s - %(message)s
+    log_format: str = Field("%(asctime)s - %(name)-25s - %(levelname)-8s - %(message)s", description="Python logging format string for file logs.")
+    # Rich handler manages console format/colors
+
+    @field_validator('log_level_console', 'log_level_file')
+    @classmethod
+    def check_log_level(cls, v):
+        allowed_levels = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+        if v.upper() not in allowed_levels:
+            raise ValueError(f"Invalid log level: {v}. Must be one of {allowed_levels}")
+        return v.upper()
+
 # --- Database Config ---
 class DatabaseConfig(BaseModel):
     type: str = "chromadb"
@@ -48,6 +69,7 @@ class ChunkingStrategyConfig(BaseModel):
     @field_validator('grammar', 'parser', 'method')
     @classmethod
     def check_exclusive_strategy_type(cls, v, info):
+        # Placeholder for potential future validation if needed
         return v
 
 
@@ -101,3 +123,4 @@ class AppConfig(BaseModel):
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig) # Added Logging config

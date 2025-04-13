@@ -1,8 +1,7 @@
 import logging
 from typing import List, Callable, Optional
-from tqdm import tqdm
-from tabulate import tabulate
 from copy import deepcopy # For copying metadata
+from pathlib import Path # Import Path if needed for type hints elsewhere
 
 # Import necessary components
 from semantiscan.config.models import AppConfig, EmbeddingModelConfig
@@ -15,6 +14,12 @@ from semantiscan.data_models import Chunk
 # Import secondary chunker
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+# Import Rich Progress for type hinting and conditional use
+try:
+    from rich.progress import Progress
+except ImportError:
+    Progress = None # Define as None if rich is not installed
+
 # Import tokenizer for checking chunk size (optional)
 try:
     import tiktoken
@@ -24,12 +29,9 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# Helper function to get token estimator (similar to the one in query pipeline)
-# This avoids circular dependency if we moved the helper
+# Helper function to get token estimator (remains the same)
 def get_embedding_token_estimator(emb_config: EmbeddingModelConfig) -> Callable[[str], int]:
     """Gets a tokenizer function for estimating embedding tokens."""
-    # Reuse EmbeddingManager's logic if possible, or duplicate simplified version
-    # For simplicity here, we'll just load based on config name or fallback
     tokenizer = None
     if tiktoken and emb_config.tokenizer_name:
         try:
@@ -48,14 +50,23 @@ def get_embedding_token_estimator(emb_config: EmbeddingModelConfig) -> Callable[
         return lambda text: len(tokenizer.encode(text, disallowed_special=()))
     else:
         logger.debug("Using fallback token estimator (char count / 4) for embedding size check.")
-        return lambda text: len(text) // 4 + 1
+        return lambda text: max(1, len(text) // 4) # Ensure at least 1
 
 
 class IngestionPipeline:
     """Orchestrates the file ingestion process, including sub-chunking."""
 
-    def __init__(self, config: AppConfig):
+    # --- Updated __init__ to accept progress_context ---
+    def __init__(self, config: AppConfig, progress_context: Optional[Progress] = None):
+        """
+        Initializes the IngestionPipeline.
+
+        Args:
+            config: The application configuration.
+            progress_context: An optional rich.progress.Progress context manager.
+        """
         self.config = config
+        self.progress_context = progress_context # Store the progress context
         self.chunking_engine = ChunkingEngine(config.chunking)
 
         # Initialize embedding manager with the default model config
@@ -78,7 +89,7 @@ class IngestionPipeline:
         self.total_initial_chunks = 0
         self.total_final_chunks = 0
         self.sub_chunked_count = 0
-        self.file_chunk_counts = {}
+        self.file_chunk_counts = {} # Stores tuple (initial_count, final_count)
 
         # Initialize the secondary chunker based on config
         sub_chunker_params = config.chunking.parameters.SubChunker
@@ -99,13 +110,23 @@ class IngestionPipeline:
             print("No files found to process.")
             return
 
-        print(f"Found {len(files_to_process)} files to process.")
+        # Use print for initial count if progress bar might not be visible (e.g., silent mode)
+        # The calling command handles overall start/finish messages based on verbosity.
+        logger.info(f"Found {len(files_to_process)} files to process.")
 
         all_final_chunks: List[Chunk] = []
         chunks_requiring_embeddings: List[Chunk] = []
+        embeddings: List[List[float]] = [] # Initialize embeddings list
 
-        # Process files with progress bar
-        for file_path in tqdm(files_to_process, desc="Chunking files", unit="file"):
+        # --- File Chunking Phase ---
+        file_task_id = None
+        files_iterable = files_to_process # Default iterable
+        if self.progress_context:
+            file_task_id = self.progress_context.add_task("[green]Chunking files...", total=len(files_to_process))
+            # Use track to automatically update the progress bar for this task
+            files_iterable = self.progress_context.track(files_to_process, task_id=file_task_id)
+
+        for file_path in files_iterable: # Iterate using original list or tracked sequence
             logger.debug(f"Processing file: {file_path}")
             file_initial_chunks_count = 0
             file_final_chunks_count = 0
@@ -120,15 +141,12 @@ class IngestionPipeline:
                 if not initial_chunks:
                     logger.debug(f"No initial chunks generated for {file_path}.")
                     self.file_chunk_counts[file_path] = (0, 0) # Store (initial, final)
-                    continue
+                    continue # Skip to next file
 
                 # 2. Check for oversized chunks and apply sub-chunking
                 processed_chunks_for_file: List[Chunk] = []
                 for i, chunk in enumerate(initial_chunks):
                     # Estimate token count only if a limit is set
-                    # Note: This check is primarily for API-based models like OpenAI
-                    # Local models often handle large inputs differently (memory limits)
-                    # but applying sub-chunking universally might still be beneficial for consistency.
                     should_check_size = self.max_embedding_request_tokens is not None and self.max_embedding_request_tokens > 0
 
                     token_count = -1 # Default if not checked
@@ -183,56 +201,96 @@ class IngestionPipeline:
                 logger.error(f"Error processing file {file_path}: {e}", exc_info=True)
                 self.file_chunk_counts[file_path] = (file_initial_chunks_count, 0) # Mark as processed but failed
 
-        # 3. Generate Embeddings (only for chunks requiring them)
+        # --- Embedding Phase ---
         if chunks_requiring_embeddings:
-            print(f"\nGenerating embeddings for {len(chunks_requiring_embeddings)} final chunks...")
+            embed_task_id = None
+            if self.progress_context:
+                 # Add a new task for embedding generation (can be indeterminate)
+                 embed_task_id = self.progress_context.add_task("[yellow]Generating embeddings...", total=None)
+
+            logger.info(f"Generating embeddings for {len(chunks_requiring_embeddings)} final chunks...")
             try:
-                # The get_embeddings method now handles API batching (e.g., for OpenAI)
-                # It assumes the chunks passed here are individually small enough
+                # The get_embeddings method handles API batching (e.g., for OpenAI)
                 embeddings = self.embedding_manager.get_embeddings(
                     [chunk.content for chunk in chunks_requiring_embeddings]
                 )
-
-                if len(embeddings) == len(chunks_requiring_embeddings):
-                    # 4. Store chunks and embeddings in DB
-                    print(f"Adding {len(chunks_requiring_embeddings)} chunks with embeddings to the database...")
-                    # Consider batching adds to DB if total number is very large
-                    db_batch_size = 500 # Example batch size for ChromaDB add
-                    for i in tqdm(range(0, len(chunks_requiring_embeddings), db_batch_size), desc="Storing chunks", unit="batch"):
-                         batch_chunks = chunks_requiring_embeddings[i:i + db_batch_size]
-                         batch_embeddings = embeddings[i:i + db_batch_size]
-                         self.db_client.add_chunks(batch_chunks, batch_embeddings)
-                    logger.info("Chunk storage complete.")
-                else:
-                    logger.error(f"Mismatch in final chunks ({len(chunks_requiring_embeddings)}) and generated embeddings ({len(embeddings)}). Aborting storage.")
-                    print("\nERROR: Embedding generation failed. Check logs. No data stored.")
-                    return # Stop pipeline if embeddings fail critically
-
             except Exception as e:
-                logger.critical(f"Failed during embedding generation or storage: {e}", exc_info=True)
-                print(f"\nERROR: Failed during embedding/storage. Check logs.")
-                return # Stop pipeline on error
+                 logger.critical(f"Failed during embedding generation: {e}", exc_info=True)
+                 print(f"\nERROR: Failed during embedding generation. Check logs.")
+                 # Stop progress bar if it was started
+                 if self.progress_context and embed_task_id is not None:
+                     self.progress_context.stop_task(embed_task_id)
+                     self.progress_context.update(embed_task_id, visible=False)
+                 return # Stop pipeline on critical error
+            finally:
+                 # Ensure embedding task is stopped/removed from display
+                 if self.progress_context and embed_task_id is not None:
+                     self.progress_context.stop_task(embed_task_id)
+                     self.progress_context.update(embed_task_id, visible=False) # Hide when done
+
+            # --- Storage Phase ---
+            if len(embeddings) == len(chunks_requiring_embeddings):
+                logger.info(f"Adding {len(chunks_requiring_embeddings)} chunks with embeddings to the database...")
+                db_batch_size = 500 # Example batch size for ChromaDB add
+                num_batches = (len(chunks_requiring_embeddings) + db_batch_size - 1) // db_batch_size
+
+                db_task_id = None
+                db_iterable = range(0, len(chunks_requiring_embeddings), db_batch_size) # Default iterable
+                if self.progress_context:
+                    db_task_id = self.progress_context.add_task("[blue]Storing chunks...", total=num_batches)
+                    # Track the iteration over batches
+                    db_iterable = self.progress_context.track(db_iterable, task_id=db_task_id)
+
+                try:
+                    for i in db_iterable: # Iterate batches using original range or tracked sequence
+                        batch_chunks = chunks_requiring_embeddings[i:i + db_batch_size]
+                        batch_embeddings = embeddings[i:i + db_batch_size]
+                        self.db_client.add_chunks(batch_chunks, batch_embeddings)
+                    logger.info("Chunk storage complete.")
+                except Exception as e:
+                     logger.critical(f"Failed during database storage: {e}", exc_info=True)
+                     print(f"\nERROR: Failed during database storage. Check logs.")
+                     # Stop progress bar if it was started
+                     if self.progress_context and db_task_id is not None:
+                         self.progress_context.stop_task(db_task_id)
+                         self.progress_context.update(db_task_id, visible=False)
+                     return # Stop pipeline on critical error
+                finally:
+                     # Ensure storage task is stopped/removed from display
+                     if self.progress_context and db_task_id is not None:
+                         self.progress_context.stop_task(db_task_id)
+                         self.progress_context.update(db_task_id, visible=False)
+
+            else: # Mismatch between chunks and embeddings
+                logger.error(f"Mismatch in final chunks ({len(chunks_requiring_embeddings)}) and generated embeddings ({len(embeddings)}). Aborting storage.")
+                print("\nERROR: Embedding generation failed or produced incorrect count. Check logs. No data stored.")
+                return # Stop pipeline if embeddings fail critically
         else:
              logger.info("No processable chunks found after initial chunking and sub-chunking.")
 
 
-        # 5. Report Summary
+        # 5. Report Summary (using logger, print for final user output)
         logger.info("Ingestion process completed.")
-        print("\nIngestion Summary:")
+        print("\n--- Ingestion Summary ---")
         summary_data = [
             ["Files Scanned", len(files_to_process)],
             ["Files Processed Successfully", self.processed_files],
             ["Initial Chunks Generated", self.total_initial_chunks],
             ["Oversized Chunks Sub-Chunked", self.sub_chunked_count],
             ["Final Chunks (after sub-chunking)", self.total_final_chunks],
-            ["Chunks Added to DB", len(all_embeddings) if 'all_embeddings' in locals() else 0], # Count successful embeddings
+            ["Chunks Added to DB", len(embeddings)], # Use actual count of embeddings generated/stored
             ["Database Path", self.config.database.path],
             ["Collection Name", self.config.database.collection_name],
             ["Embedding Model", f"{self.embedding_config.model_name} ({self.embedding_config.provider})"]
         ]
-        print(tabulate(summary_data, headers=["Metric", "Value"], tablefmt="grid"))
+        # Use Rich Table for summary if available? Or stick to tabulate? Tabulate is simpler dependency.
+        try:
+            from tabulate import tabulate
+            print(tabulate(summary_data, headers=["Metric", "Value"], tablefmt="grid"))
+        except ImportError:
+            for item in summary_data: print(f"{item[0]}: {item[1]}") # Fallback print
 
-        # Optional: Verbose per-file counts
-        # verbose_counts = [ [fp, counts[0], counts[1]] for fp, counts in self.file_chunk_counts.items()]
-        # print("\nChunks per File (Initial -> Final):")
-        # print(tabulate(verbose_counts, headers=["File Path", "Initial", "Final"], tablefmt="grid", maxcolwidths=[None, 10, 10]))
+        # Optional: Verbose per-file counts (log instead of print?)
+        # logger.debug("--- Chunks per File (Initial -> Final) ---")
+        # for fp, counts in self.file_chunk_counts.items():
+        #      logger.debug(f"{fp}: {counts[0]} -> {counts[1]}")
