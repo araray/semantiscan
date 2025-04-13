@@ -1,6 +1,7 @@
 import click
 import logging
 import json
+import sys
 
 from typing import List, Optional, Tuple, Dict, Any
 
@@ -26,12 +27,10 @@ def ask_cmd(ctx, query_string: str, format: str, top_k: Optional[int]):
     augmented with context retrieved from the vector database.
     """
     # Access the config object from the GlobalContext stored in ctx.obj
-    # --- FIX: Use attribute access ---
     if not hasattr(ctx.obj, 'config') or ctx.obj.config is None:
          click.echo("Error: Configuration not found in context.", err=True)
          ctx.exit(1)
     config: AppConfig = ctx.obj.config
-    # --- End FIX ---
 
     # Use Rich progress if available and not silent
     progress = ctx.obj.progress if hasattr(ctx.obj, 'progress') else None
@@ -43,36 +42,35 @@ def ask_cmd(ctx, query_string: str, format: str, top_k: Optional[int]):
     # Apply CLI override for top_k if provided
     if top_k is not None:
         logger.info(f"Overriding retrieval top_k with CLI value: {top_k}")
-        # Create a mutable copy or handle immutability appropriately if needed
-        # For simple overrides like this, direct modification might be okay,
-        # but beware if config object is shared and modified elsewhere unexpectedly.
-        # Let's assume direct modification is acceptable for CLI overrides for now.
         config.retrieval.top_k = top_k
     else:
-        # Ensure top_k from config is used if not overridden
         top_k = config.retrieval.top_k # Use the value from config
 
     if top_k <= 0:
         click.echo("Warning: top_k is set to 0 or less. No context will be retrieved.", err=True)
-        # Allow proceeding, but LLM will likely have no context
 
     query_task_id = None
+    result = None # Initialize result outside try/finally
+
     try:
-        # Start progress bar if available
+        pipeline = QueryPipeline(config) # Initialize pipeline outside 'with'
+
         if progress:
-            query_task_id = progress.add_task("[cyan]Processing query...", total=None) # Indeterminate task
-            progress.start()
+            # --- FIX: Use progress as context manager ---
+            with progress:
+                query_task_id = progress.add_task("[cyan]Processing query...", total=None) # Indeterminate task
+                # Run the pipeline *inside* the context manager
+                result = pipeline.run(query_string, output_format=format)
+                # Task stopping can remain here or be moved outside 'with' if needed
+                if query_task_id is not None:
+                    progress.stop_task(query_task_id)
+                    progress.update(query_task_id, completed=True, visible=False) # Hide completed task
+            # --- End FIX ---
+        else:
+            # Run without progress bar
+            result = pipeline.run(query_string, output_format=format)
 
-        # Initialize and run the query pipeline
-        pipeline = QueryPipeline(config) # Pass the config object
-        result = pipeline.run(query_string, output_format=format)
-
-        # Stop progress bar before printing result
-        if progress and query_task_id is not None:
-             progress.stop_task(query_task_id)
-             progress.update(query_task_id, completed=True, visible=False) # Hide completed task
-             # progress.stop() # Stop the whole progress display? Maybe not yet if other tasks running?
-
+        # Process the result after the 'with' block (or non-progress run) completes
         if result:
             if verbosity != 'silent':
                 click.echo("\n--- Response ---")
@@ -80,20 +78,15 @@ def ask_cmd(ctx, query_string: str, format: str, top_k: Optional[int]):
                 click.echo("--- End Response ---")
         else:
             click.echo("Failed to get a response.", err=True)
-            ctx.exit(1)
+            # Decide if this should be an error exit code
+            # ctx.exit(1) # Maybe only exit on exceptions?
 
     except Exception as e:
         logger.critical(f"Query pipeline failed: {e}", exc_info=True)
-        click.echo(f"Error during query processing: {e}", err=True)
+        click.echo(f"\nError during query processing: {e}", err=True)
         # Try to format error nicely
         error_output = {"error": str(e)}
         if format == 'json':
              click.echo(json.dumps(error_output, indent=2), err=True)
-        ctx.exit(1) # Exit with error code
-    finally:
-        # Ensure progress bar is stopped even on error
-        if progress and query_task_id is not None and not progress.tasks[query_task_id].finished:
-            progress.stop_task(query_task_id)
-            progress.update(query_task_id, completed=True, visible=False)
-        # Consider stopping the main progress bar here if it's the end of the command
-        # if progress: progress.stop()
+        ctx.exit(1) # Exit with error code on exception
+    # 'finally' block is no longer needed for stopping progress if 'with' is used
