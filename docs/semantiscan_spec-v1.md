@@ -513,47 +513,47 @@ semantiscan/
 
 **Phase 1: Core Setup & Configuration**
 
-- [ ] Set up project structure (using Poetry or PDM).
-- [ ] Implement configuration loading logic (Defaults, File, Env, CLI) using Pydantic models.
-- [ ] Define initial data models (Chunk, RetrievalResult, etc.).
-- [ ] Set up basic CLI structure using `click`/`argparse` for `semantiscan`.
-- [ ] Implement basic vector store connection (ChromaDB).
+- [x] Set up project structure (using Poetry or PDM).
+- [x] Implement configuration loading logic (Defaults, File, Env, CLI) using Pydantic models.
+- [x] Define initial data models (Chunk, RetrievalResult, etc.).
+- [x] Set up basic CLI structure using `click`/`argparse` for `semantiscan`.
+- [x] Implement basic vector store connection (ChromaDB).
 - **Goal:** Establish project foundations, load config, basic CLI works.
 
 **Phase 2: Basic Chunking & Embedding**
 
-- [ ] Implement Agnostic chunking strategies (`RecursiveSplitter`, `LineSplitter`, `WholeFile`).
-- [ ] Implement Format-specific parsers (`YAML`, `JSON`, `TOML`).
-- [ ] Implement the main chunking engine dispatcher based on config.
-- [ ] Implement Embedding Manager supporting `sentence-transformers` (local).
-- [ ] Integrate chunking and embedding into a basic `ingest` pipeline (without ANTLR yet).
+- [x] Implement Agnostic chunking strategies (`RecursiveSplitter`, `LineSplitter`, `WholeFile`).
+- [x] Implement Format-specific parsers (`YAML`, `JSON`, `TOML`).
+- [x] Implement the main chunking engine dispatcher based on config.
+- [x] Implement Embedding Manager supporting `sentence-transformers` (local).
+- [x] Integrate chunking and embedding into a basic `ingest` pipeline (without ANTLR yet).
 - **Goal:** Ingest non-ANTLR files, chunk them, embed, and store in DB.
 
 **Phase 3: ANTLR Integration**
 
-- [ ] Set up ANTLR runtime dependency.
-- [ ] Create script (`scripts/build_antlr_parsers.py`) to generate Python parser code from `.g4` files (e.g., for Python, Java).
-- [ ] Implement `AntlrStrategy` within the chunking engine.
-- [ ] Integrate ANTLR strategy selection based on config.
-- [ ] Test ingestion with Python/Java files using ANTLR.
+- [x] Set up ANTLR runtime dependency.
+- [x] Create script (`scripts/build_antlr_parsers.py`) to generate Python parser code from `.g4` files (e.g., for Python, Java).
+- [x] Implement `AntlrStrategy` within the chunking engine.
+- [x] Integrate ANTLR strategy selection based on config.
+- [x] Test ingestion with Python/Java files using ANTLR.
 - **Goal:** Successfully parse and chunk code using ANTLR grammars.
 
 **Phase 4: LLM Integration & Retrieval**
 
-- [ ] Implement LLM Manager supporting Ollama (local).
-- [ ] Implement basic vector retrieval from ChromaDB.
-- [ ] Implement the core `ask` pipeline: query embedding -> retrieval -> basic prompt -> LLM generation.
-- [ ] Add support for remote embedding providers (e.g., OpenAI).
-- [ ] Add support for remote LLM providers (e.g., OpenAI).
+- [x] Implement LLM Manager supporting Ollama (local).
+- [x] Implement basic vector retrieval from ChromaDB.
+- [x] Implement the core `ask` pipeline: query embedding -> retrieval -> basic prompt -> LLM generation.
+- [x] Add support for remote embedding providers (e.g., OpenAI).
+- [x] Add support for remote LLM providers (e.g., OpenAI).
 - **Goal:** Basic RAG query flow working with local models, extendable to remote ones.
 
 **Phase 5: Advanced Features & CLI Polish**
 
-- [ ] Implement hybrid retrieval (BM25 integration, optional).
-- [ ] Refine CLI arguments, output formatting (text/JSON), progress indicators.
-- [ ] Add `.gitignore` handling to file discovery.
-- [ ] Implement robust error handling and logging.
-- [ ] Finalize configuration options and precedence logic.
+- [x] Implement hybrid retrieval (BM25 integration, optional).
+- [x] Refine CLI arguments, output formatting (text/JSON), progress indicators.
+- [x] Add `.gitignore` handling to file discovery.
+- [x] Implement robust error handling and logging.
+- [x] Finalize configuration options and precedence logic.
 - **Goal:** Feature-complete CLI, robust configuration, improved retrieval.
 
 **Phase 6: Testing & Documentation**
