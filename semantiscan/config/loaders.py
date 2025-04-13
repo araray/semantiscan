@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 import logging
 
 # Import the Pydantic models
-from semantiscan.config.models import AppConfig, DatabaseConfig, EmbeddingsConfig, ChunkingConfig, LLMConfig, RetrievalConfig
+from .models import AppConfig, DatabaseConfig, EmbeddingsConfig, ChunkingConfig, LLMConfig, RetrievalConfig
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                 "model_name": "all-MiniLM-L6-v2",
                 "device": "cpu",
             }
+            # Example Ollama embedding config could be added here as default if desired
+            # "ollama_nomic": {
+            #     "provider": "ollama",
+            #     "model_name": "nomic-embed-text",
+            #     "base_url": "http://localhost:11434"
+            # }
         },
     },
     "chunking": {
@@ -131,17 +137,23 @@ def load_config(
 
     # Embeddings
     config_data["embeddings"]["default_model"] = os.getenv("SEMANTISCAN_EMBEDDING_MODEL", config_data["embeddings"]["default_model"])
-    # Example: Override specific model details (more complex parsing needed if nested)
-    # openai_api_key_env = os.getenv("SEMANTISCAN_EMBEDDING_OPENAI_API_KEY_ENV")
-    # if openai_api_key_env and "openai_ada" in config_data["embeddings"]["models"]:
-    #     config_data["embeddings"]["models"]["openai_ada"]["api_key_env"] = openai_api_key_env
+    # Example: Override Ollama embedding URL via env var
+    # ollama_embed_url = os.getenv("SEMANTISCAN_EMBEDDING_OLLAMA_BASE_URL")
+    # if ollama_embed_url:
+    #     for model_key, model_config in config_data.get("embeddings", {}).get("models", {}).items():
+    #         if model_config.get("provider") == "ollama":
+    #             config_data["embeddings"]["models"][model_key]["base_url"] = ollama_embed_url
+
 
     # LLM (Phase 4)
     config_data["llm"]["default_provider"] = os.getenv("SEMANTISCAN_LLM_PROVIDER", config_data["llm"]["default_provider"])
-    # Example: Override Ollama URL
-    # ollama_base_url = os.getenv("SEMANTISCAN_LLM_OLLAMA_BASE_URL")
-    # if ollama_base_url and "ollama_default" in config_data["llm"]["providers"]:
-    #      config_data["llm"]["providers"]["ollama_default"]["base_url"] = ollama_base_url
+    # Example: Override Ollama LLM URL
+    # ollama_llm_url = os.getenv("SEMANTISCAN_LLM_OLLAMA_BASE_URL")
+    # if ollama_llm_url:
+    #     for provider_key, provider_config in config_data.get("llm", {}).get("providers", {}).items():
+    #         if provider_config.get("provider") == "ollama":
+    #             config_data["llm"]["providers"][provider_key]["base_url"] = ollama_llm_url
+
 
     # Retrieval (Phase 4/5)
     config_data["retrieval"]["top_k"] = int(os.getenv("SEMANTISCAN_RETRIEVAL_TOP_K", config_data["retrieval"]["top_k"]))
