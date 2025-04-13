@@ -51,37 +51,22 @@ class EmbeddingsConfig(BaseModel):
             raise ValueError(f"Default embedding model '{default_key}' is not defined in the 'models' dictionary.")
         return v
 
-# --- Chunking Config (Validation Fix) ---
+# --- Chunking Config ---
+# (Chunking related models remain the same after previous fix)
 class ChunkingStrategyConfig(BaseModel):
     extensions: List[str] = Field(default_factory=list, description="File extensions this strategy applies to.")
-    # ANTLR specific
     grammar: Optional[str] = Field(None, description="Name of the ANTLR grammar (must match generated parser package).")
     entry_points: Optional[List[str]] = Field(None, description="ANTLR rule names to treat as chunk boundaries.")
-    # Format specific
     parser: Optional[str] = Field(None, description="Name of the format-specific parser (e.g., 'PyYAML', 'JSON', 'TOML').")
-    # Agnostic specific
     method: Optional[str] = Field(None, description="Name of the agnostic chunking method (e.g., 'RecursiveSplitter', 'LineSplitter', 'WholeFile').")
 
-    # --- Use model_validator for cross-field checks ---
     @model_validator(mode='after')
     def check_strategy_definition(self) -> 'ChunkingStrategyConfig':
-        # Check that only one strategy type is defined
         defined_types = sum(1 for field in [self.grammar, self.parser, self.method] if field is not None)
-        if defined_types == 0:
-             # Allow empty strategy definition? Or raise error?
-             # Assuming an empty strategy might be valid if it's just holding extensions for a default fallback?
-             # If a strategy *must* define one type, raise error here.
-             # raise ValueError("Chunking strategy must define one of: 'grammar', 'parser', or 'method'.")
-             pass # Allow empty for now, maybe default strategy handles it
-        elif defined_types > 1:
+        if defined_types > 1:
             raise ValueError("Chunking strategy must define only one of: 'grammar', 'parser', or 'method'.")
-
-        # Check grammar/entry_points dependency
-        # This check runs *after* grammar and entry_points fields have been individually validated/assigned.
         if self.grammar is not None and not self.entry_points:
-            # Check if entry_points is None or an empty list
             raise ValueError("Chunking strategy with 'grammar' must also specify a non-empty list of 'entry_points'.")
-
         return self
 
 class RecursiveSplitterParams(BaseModel):
@@ -129,11 +114,13 @@ class LLMConfig(BaseModel):
             raise ValueError(f"Default LLM provider '{default_key}' is not defined in the 'providers' dictionary.")
         return v
 
-# --- Retrieval Config ---
-# (RetrievalConfig remains the same)
+# --- Retrieval Config (BM25 Params Added) ---
 class RetrievalConfig(BaseModel):
-    top_k: int = Field(5, gt=0, description="Max number of chunks to retrieve.")
+    top_k: int = Field(7, gt=0, description="Max number of chunks to retrieve.") # Default changed back to 7
     enable_hybrid_search: bool = Field(False, description="Enable hybrid search (Vector + BM25). Requires 'rank-bm25'.")
+    # --- Add BM25 parameters ---
+    bm25_k1: float = Field(1.5, gt=0, description="BM25 parameter k1 (controls term frequency saturation).")
+    bm25_b: float = Field(0.75, ge=0, le=1, description="BM25 parameter b (controls document length normalization).")
 
 # --- File Discovery Config ---
 # (DiscoveryConfig remains the same)

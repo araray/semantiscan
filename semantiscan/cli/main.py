@@ -149,28 +149,31 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
     return progress_context
 
 
-# --- CLI Definition ---
+# --- CLI Definition (Add BM25 options) ---
 @click.group(context_settings=dict(help_option_names=['-h', '--help']))
 @click.option('--config', '-c', 'config_path', type=click.Path(exists=True, dir_okay=False), help='Path to the TOML configuration file.')
-# Verbosity Options (CLI Polish - Phase 5)
 @click.option('--verbosity', type=click.Choice(['debug', 'verbose', 'normal', 'silent'], case_sensitive=False), default='normal', help='Set console output verbosity.')
-# Core Overrides (Config Finalization - Phase 5)
+# Core Overrides
 @click.option('--db-path', type=click.Path(), help='Override database path.')
 @click.option('--embedding-model', help='Override default embedding model key.')
 @click.option('--llm-provider', help='Override default LLM provider key.')
 @click.option('--top-k', type=int, help='Override retrieval top_k.')
 @click.option('--hybrid-search/--no-hybrid-search', default=None, help='Enable/disable hybrid search (overrides config).')
-# Logging File Overrides (Config Finalization - Phase 5)
+# --- Add BM25 CLI overrides ---
+@click.option('--bm25-k1', type=float, help='Override BM25 k1 parameter.')
+@click.option('--bm25-b', type=float, help='Override BM25 b parameter.')
+# ---
+# Logging File Overrides
 @click.option('--log-dir', type=click.Path(), help='Override log directory.')
 @click.option('--log-filename', help='Override log filename template.')
 @click.option('--log-level-file', type=click.Choice(['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], case_sensitive=False), help='Override file logging level.')
 @click.option('--log-format', help='Override log format string for file.')
 @click.option('--no-log-file', is_flag=True, default=None, help='Disable logging to file.')
-# Gitignore Option (Phase 5)
+# Gitignore Option
 @click.option('--use-gitignore/--no-gitignore', 'use_gitignore_flag', default=None, help='Explicitly enable/disable .gitignore processing.')
-@click.version_option(version='0.5.0', package_name='semantiscan') # Update version for Phase 5
-@pass_global_context # Use the custom context object
-def cli(gctx: GlobalContext, config_path: Optional[str], verbosity: str, db_path: Optional[str], embedding_model: Optional[str], llm_provider: Optional[str], top_k: Optional[int], hybrid_search: Optional[bool], log_dir: Optional[str], log_filename: Optional[str], log_level_file: Optional[str], log_format: Optional[str], no_log_file: Optional[bool], use_gitignore_flag: Optional[bool]):
+@click.version_option(version='0.5.1', package_name='semantiscan') # Increment version
+@pass_global_context
+def cli(gctx: GlobalContext, config_path: Optional[str], verbosity: str, db_path: Optional[str], embedding_model: Optional[str], llm_provider: Optional[str], top_k: Optional[int], hybrid_search: Optional[bool], bm25_k1: Optional[float], bm25_b: Optional[float], log_dir: Optional[str], log_filename: Optional[str], log_level_file: Optional[str], log_format: Optional[str], no_log_file: Optional[bool], use_gitignore_flag: Optional[bool]):
     """
     Semantiscan: Query your codebase using RAG.
 
@@ -178,10 +181,11 @@ def cli(gctx: GlobalContext, config_path: Optional[str], verbosity: str, db_path
     Control output with --verbosity [debug|verbose|normal|silent].
     Configure file logging via config or --log-* options.
     Enable/disable hybrid search and gitignore processing.
+    Tune BM25 parameters k1 and b.
     """
-    gctx.verbosity = verbosity # Store verbosity for subcommands if needed
+    gctx.verbosity = verbosity # Store verbosity
 
-    # Load configuration, applying all overrides (Config Finalization - Phase 5)
+    # Load configuration, applying all overrides
     try:
         app_config = load_config(
             config_path=config_path,
@@ -191,43 +195,44 @@ def cli(gctx: GlobalContext, config_path: Optional[str], verbosity: str, db_path
             llm_provider_override=llm_provider,
             top_k_override=top_k,
             hybrid_search_override=hybrid_search,
+            bm25_k1_override=bm25_k1, # Pass BM25 overrides
+            bm25_b_override=bm25_b,   # Pass BM25 overrides
             # Logging overrides
             log_dir_override=log_dir,
             log_filename_override=log_filename,
             log_level_file_override=log_level_file,
             log_format_override=log_format,
-            log_file_enabled_override=False if no_log_file else None, # Disable if flag is set
+            log_file_enabled_override=False if no_log_file else None,
             # Gitignore override
             use_gitignore_override=use_gitignore_flag
         )
         gctx.config = app_config # Store config in global context
 
     except Exception as e:
-        # Use basic logging/print before full setup if config fails
         logging.critical(f"Failed to load configuration: {e}", exc_info=True)
         print(f"CRITICAL ERROR loading configuration: {e}", file=sys.stderr)
         print("Please check your config file path, syntax, and environment variables.", file=sys.stderr)
-        sys.exit(1) # Exit if config fails
+        sys.exit(1)
 
-    # Setup logging system based *after* config is loaded (Robust Logging - Phase 5)
+    # Setup logging system
     try:
         progress_context = setup_logging(app_config.logging, verbosity)
         gctx.progress = progress_context # Store progress context manager
-        logger = logging.getLogger(__name__) # Get logger after setup
+        logger = logging.getLogger(__name__)
         logger.info("Logging initialized.")
-        # Log key config settings at INFO level for easier debugging
         logger.info(f"Database Path: {app_config.database.path}")
         logger.info(f"Collection Name: {app_config.database.collection_name}")
         logger.info(f"Embedding Model: {app_config.embeddings.default_model}")
         logger.info(f"LLM Provider: {app_config.llm.default_provider}")
         logger.info(f"Retrieval Top K: {app_config.retrieval.top_k}")
         logger.info(f"Hybrid Search Enabled: {app_config.retrieval.enable_hybrid_search}")
+        if app_config.retrieval.enable_hybrid_search: # Log BM25 params only if enabled
+                logger.info(f"BM25 k1: {app_config.retrieval.bm25_k1}")
+                logger.info(f"BM25 b: {app_config.retrieval.bm25_b}")
         logger.info(f"Use Gitignore: {app_config.discovery.use_gitignore}")
-        # Log full config only in debug
         logger.debug(f"Loaded AppConfig: {app_config.model_dump_json(indent=2)}")
     except Exception as e:
         print(f"CRITICAL ERROR setting up logging: {e}", file=sys.stderr)
-        # Continue without advanced logging if setup fails? Or exit? Exiting is safer.
         sys.exit(1)
 
     logger.info("Semantiscan CLI started.")
@@ -239,17 +244,13 @@ cli.add_command(ingest_cmd)
 cli.add_command(ask_cmd)
 
 if __name__ == '__main__':
-    # Wrap the CLI execution in a try/except block for uncaught exceptions
-    # (Error Handling - Phase 5)
     try:
         cli()
     except Exception as main_e:
-        # Log the exception if logging was initialized, otherwise print basic error
         try:
             logger = logging.getLogger(__name__)
             logger.critical(f"Unhandled exception occurred: {main_e}", exc_info=True)
-        except Exception: # If logging itself fails
+        except Exception:
                 print(f"FATAL UNHANDLED ERROR: {main_e}", file=sys.stderr)
-        # Optionally print a user-friendly message regardless of logging state
         print("\nAn unexpected error occurred. Please check the logs for more details.", file=sys.stderr)
-        sys.exit(1) # Ensure non-zero exit code on unhandled error
+        sys.exit(1)

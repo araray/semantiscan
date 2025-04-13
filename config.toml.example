@@ -160,7 +160,16 @@ default_provider = "ollama_llama3"
 [retrieval]
 # Max number of chunks to retrieve from the vector database to build context
 top_k = 7
-# enable_hybrid_search = false # Future option for BM25
+
+# Enable hybrid search (Vector + BM25). Requires 'rank-bm25' library to be installed.
+# If true, the BM25 index will be built in memory on startup from all documents in the DB.
+enable_hybrid_search = false # Default to false, enable if needed
+
+# BM25 tuning parameters (only used if enable_hybrid_search is true)
+# k1 controls term frequency saturation. Higher values mean TF matters more. (Default: 1.5)
+bm25_k1 = 1.5
+# b controls document length normalization (0.0 to 1.0). Higher values penalize longer documents more. (Default: 0.75)
+bm25_b = 0.75
 
 
 # --- Logging Configuration ---
