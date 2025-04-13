@@ -197,18 +197,31 @@ The main entry point is the `semantiscan` command.
 ```bash
 semantiscan [OPTIONS] COMMAND [ARGS]...
 Global Options:--config PATH, -c PATH: Path to the TOML configuration file.--db-path PATH: Override the database path.--embedding-model TEXT: Override the default embedding model key.--llm-provider TEXT: Override the default LLM provider key.--top-k INTEGER: Override the default retrieval top_k value.--version: Show the version and exit.--help: Show help message and exit.Commands:ingest: Ingests files into the vector database.semantiscan ingest <directory_path>
-<directory_path>: The path to the directory containing the codebase/files to ingest.Example:# Ingest using defaults defined in config file or environment variables
-semantiscan ingest ./my_project/src
+<directory_path>: The path to the directory containing the codebase/files to ingest.
+```
+### **Examples:** 
 
-# Ingest using a specific config file and overriding the DB path
+### Ingest using defaults defined in config file or environment variables
+`semantiscan ingest ./my_project/src`
+
+### Ingest using a specific config file and overriding the DB path
+```bash
 semantiscan --config ./project.toml --db-path /data/project_db ingest ./my_project/src
-The command will scan the directory, chunk files according to the configured strategies, generate embeddings using the default embedding model, and store them in the configured ChromaDB collection.ask: Asks a question about the ingested data.semantiscan ask [OPTIONS] <query_string>
+```
+
+The command will scan the directory, chunk files according to the configured strategies, generate embeddings using the default embedding model, and store them in the configured ChromaDB
+collection.ask: Asks a question about the ingested data.semantiscan ask [OPTIONS] <query_string>
 <query_string>: The natural language question you want to ask.--format [text|json]: Output format (default: text).--top-k INTEGER: Override the number of chunks retrieved for this specific query.Example:# Ask a question using default settings
 semantiscan ask "Explain the main function in cli/main.py"
 
-# Ask using a specific LLM provider and get JSON output
+### Ask using a specific LLM provider and get JSON output
+```bash
 semantiscan --llm-provider openai_gpt4o ask --format json "What are the parameters for the RecursiveSplitter chunking strategy?"
+```
 
-# Ask, retrieving more context chunks for this query
+### Ask, retrieving more context chunks for this query
+```bash
 semantiscan ask --top-k 15 "List all defined ANTLR strategies"
+```
+
 The command generates an embedding for the query, retrieves the most relevant chunks (top_k) from the database, constructs a prompt including the context and query (respecting LLM context limits), sends it to the configured LLM, and displays the answer along with the sources used.TroubleshootingDimension Mismatch Error (InvalidArgumentError: Collection expecting embedding with dimension X, got Y): This means you ingested data with one embedding model (dimension X) and are now querying with a different model (dimension Y). You must either delete the database (database.path) and re-ingest with the new model, or use a different database.path / collection_name for the new model.Token Limit Errors (OpenAI / LLM):If you get errors about exceeding token limits during embedding (openai.BadRequestError mentioning context length), ensure max_request_tokens is set appropriately in the embedding model config, or reduce the complexity/size of files being ingested.If you get errors about context length during asking (from OpenAI or Ollama), the prompt (including retrieved context) is too long for the LLM. The pipeline tries to truncate context automatically based on num_ctx or inferred limits, but very long queries or extremely dense retrieved chunks might still cause issues. Try reducing retrieval.top_k in the config or using --top-k on the command line. Ensure num_ctx (for Ollama) or tokenizer_name/context_buffer (for OpenAI) are configured correctly.Model Not Found (Ollama): Ensure the model name in your config (model_name for embeddings or LLM) exactly matches a model you have pulled using ollama list / ollama pull <model_name>.API Key Errors (OpenAI): Ensure the environment variable specified in api_key_env (e.g., OPENAI_API_KEY) is correctly set with your valid API key.ANTLR Parser Generation Fails: Ensure Java is installed and the path provided to --antlr-jar in the build_antlr_parsers.py script is correct. Check the script's output for errors.DevelopmentRunning Tests: (TODO: Add instructions once tests are implemented)Building ANTLR Parsers: See Installation Step 4.LicenseThis project is licensed under the MIT License - see the LICENSE file for details (TODO: Add LICENSE file).ContributingContributions are welcome! Please follow standard
