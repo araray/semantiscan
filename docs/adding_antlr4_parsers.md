@@ -52,24 +52,26 @@ Place the obtained .g4 files into the ./grammars/ directory within your semantis
   * Place these required Python files (.py) alongside the preprocessing script (e.g., in ./scripts/Go/).  
   * The scripts/build\_antlr\_parsers.py script needs to be aware of these base classes to copy them into the correct output directory alongside the generated parser code. Currently, it only does this automatically for "Python3". You would need to modify the generate\_parser\_for\_language function in build\_antlr\_parsers.py to copy the corresponding base files for your new language.
 
-### **4\. Generate the Python Parser Code**
+### **4. Generate the Python Parser Code**
 
-* Run the scripts/build\_antlr\_parsers.py script, providing the path to your downloaded ANTLR JAR file.  
-  python scripts/build\_antlr\_parsers.py \--antlr-jar /path/to/your/antlr-4.x.y-complete.jar
+* Run the `scripts/build_antlr_parsers.py` script, providing the path to your downloaded ANTLR JAR file.  
+```bash
+python scripts/build_antlr_parsers.py --antlr-jar /path/to/your/antlr-4.x.y-complete.jar
+```
 
 * **What it Does:**  
   * Detects the .g4 files in ./grammars/.  
-  * Groups them by language name (derived from the filename, e.g., GoLexer.g4 \-\> Go).  
+  * Groups them by language name (derived from the filename, e.g., GoLexer.g4 -> Go).  
   * For each language:  
     * Creates a temporary directory.  
     * Copies the relevant .g4 files.  
     * **Special Case (Python3):** Runs the transformGrammar.py script automatically. (Needs modification for other languages requiring preprocessing).  
-    * Invokes the ANTLR tool (java \-jar ...) to generate Python (-Dlanguage=Python3) lexer, parser, listener, and visitor classes.  
-    * Specifies the output directory (-o) as ./semantiscan/core/chunking/antlr\_parsers/\<LanguageName\>/.  
-    * Sets the Python package (-package) for the generated code (e.g., semantiscan.core.chunking.antlr\_parsers.Go).  
-    * **Special Case (Python3):** Copies the Python3LexerBase.py and Python3ParserBase.py files into the output directory. (Needs modification for other languages requiring base classes).  
-    * Generates an \_\_init\_\_.py file within the output directory to make the generated classes easily importable.  
-* **Output Location:** The generated Python files will be placed in a new subdirectory under `./semantiscan/core/chunking/antlr\_parsers/`.
+    * Invokes the ANTLR tool (`java -jar ...`) to generate Python 3 (`-Dlanguage=Python3`) lexer, parser, listener, and visitor classes.  
+    * Specifies the output directory (`-o`) as `./semantiscan/core/chunking/antlr_parsers/<LanguageName>/`.
+    * Sets the Python package (`-package`) for the generated code (e.g., `semantiscan.core.chunking.antlr_parsers.Go`).
+    * **Special Case (Python3):** Copies the `Python3LexerBase.py` and `Python3ParserBase.py` files into the output directory. (Needs modification for other languages requiring base classes).  
+    * Generates an `__init__.py` file within the output directory to make the generated classes easily importable.  
+* **Output Location:** The generated Python files will be placed in a new subdirectory under `./semantiscan/core/chunking/antlr_parsers/`.
 
 ```bash
   semantiscan/  
@@ -83,14 +85,15 @@ Place the obtained .g4 files into the ./grammars/ directory within your semantis
   │   │   │   │   ├── GoParser.py  
   │   │   │   │   ├── GoParserListener.py  
   │   │   │   │   ├── GoParserVisitor.py  
-  │   │   │   │   └── GoLexerBase.py # <-- Copied if base classes were needed & handled   │   │   │   ├── Java/  
+  │   │   │   │   └── GoLexerBase.py # <-- Copied if base classes were needed & handled
+  │   │   │   ├── Java/
   │   │   │   └── Python3/  
   │   │   └── ...  
   │   └── ...  
   └── ...
 ```
 
-### **5\. Configure Semantiscan to Use the New Parser**
+### **5. Configure Semantiscan to Use the New Parser**
 
 * Edit your config.toml file (or config.toml.example as a template).  
 * Add a new strategy definition under the \[chunking.strategies\] section.
@@ -114,8 +117,8 @@ Place the obtained .g4 files into the ./grammars/ directory within your semantis
 
     # --- ADD YOUR NEW STRATEGY HERE ---  
     [chunking.strategies.go_code] # Give it a descriptive name  
-    extensions = [".go"]     # List the file extensions for this language  
-    grammar = "Go"          # *** CRITICAL: Must match the generated package name (Go) ***
+    extensions = [".go"] # List the file extensions for this language  
+    grammar = "Go"       # *** CRITICAL: Must match the generated package name (Go) ***
     # Define which grammar rules constitute a chunk boundary.  
     # Consult the GoParser.g4 file to find appropriate rule names.  
     # Example (hypothetical, check the actual grammar):  
@@ -128,22 +131,22 @@ Place the obtained .g4 files into the ./grammars/ directory within your semantis
     # ...
 
   # Parameters for the different chunking methods  
-  [chunking.parameters\]
+  [chunking.parameters]
     # ...
 ```
 
 * **Key Fields:**  
-  * **\[chunking.strategies.\<your\_strategy\_name\>\]**: A unique name for your strategy rule (e.g., go\_code).  
-  * **extensions**: A list of file extensions (including the dot, e.g., \[".go"\]) that should use this parser.  
-  * **grammar**: The name of the language parser. **This must exactly match the name of the directory created in Step 4** (e.g., "Go" for ./semantiscan/core/chunking/antlr\_parsers/Go/). This is used by semantiscan to dynamically load the correct parser module.  
-  * **entry\_points**: A list of strings representing the ANTLR parser rule names (from the `.g4` file) that define the boundaries of a code chunk (e.g., function definitions, class definitions). You **must** consult the *LanguageParser.g4* file to identify the correct rule names for the language constructs you want to capture as chunks.
+  * **[chunking.strategies.<your_strategy\_name>]**: A unique name for your strategy rule (e.g., go_code).  
+  * **extensions**: A list of file extensions (including the dot, e.g., [".go"]) that should use this parser.  
+  * **grammar**: The name of the language parser. **This must exactly match the name of the directory created in Step 4** (e.g., "Go" for `./semantiscan/core/chunking/antlr_parsers/Go/`). This is used by semantiscan to dynamically load the correct parser module.  
+  * **entry_points**: A list of strings representing the ANTLR parser rule names (from the `.g4` file) that define the boundaries of a code chunk (e.g., function definitions, class definitions). You **must** consult the *LanguageParser.g4* file to identify the correct rule names for the language constructs you want to capture as chunks.
 
-### **6\. Potential Tweaks and Verification**
+### **6. Potential Tweaks and Verification**
 
 * **Generated Code:** Occasionally, the Python code generated by ANTLR might require minor tweaks to work seamlessly, especially if the grammar uses advanced features or actions. This is less common but possible. If semantiscan throws errors during chunking related to the new parser, you might need to inspect the generated files in `./semantiscan/core/chunking/antlr_parsers/<LanguageName>/`. 
-* **Scope Tracking:** The AntlrChunkExtractor in antlr\_strategy.py uses specific methods like enterClassDef, exitClassDef, enterFunctionDef, etc., to track the parent scope of a chunk (e.g., Class\<MyClass\>.Function\<my\_method\>). You might need to add corresponding enterRuleName/exitRuleName methods to AntlrChunkExtractor for the key scoping constructs (classes, functions, methods, interfaces, etc.) of your new language to get accurate parent\_scope metadata in the chunks. Use the rule names from the .g4 file.  
-* **Testing:** After adding the parser and configuration, run the semantiscan ingest command on a directory containing files of the new language. Check the logs (DEBUG level recommended) to ensure:  
-  * The correct ANTLR strategy is being selected for the files.  
-  * The parser runs without syntax errors (or handles them gracefully).  
-  * Chunks are being generated based on your configured entry\_points.  
-  * Run semantiscan ask with queries related to the new language files to verify retrieval and generation work as expected.
+* **Scope Tracking:** The `AntlrChunkExtractor` in `antlr\_strategy.py` uses specific methods like `enterClassDef`, `exitClassDef`, `enterFunctionDef`, etc., to track the parent scope of a chunk (e.g., `Class<MyClass>.Function<my_method>`). You might need to add corresponding `enterRuleName`/`exitRuleName` methods to `AntlrChunkExtractor` for the key scoping constructs (classes, functions, methods, interfaces, etc.) of your new language to get accurate parent\_scope metadata in the chunks. Use the rule names from the `.g4` file.  
+* **Testing:** After adding the parser and configuration, run the semantiscan ingest command on a directory containing files of the new language. Check the logs (**DEBUG** level recommended) to ensure:  
+  * The correct ANTLR strategy is being selected for the files.
+  * The parser runs without syntax errors (or handles them gracefully).
+  * Chunks are being generated based on your configured entry\_points.
+  * Run `semantiscan ask` with queries related to the new language files to verify retrieval and generation work as expected.
