@@ -1,19 +1,34 @@
 import os
 from pathlib import Path
 import logging
-from typing import List, Generator, Optional
+from typing import List, Generator, Optional, Callable
+import fnmatch # Import fnmatch for glob pattern matching
 
-# Import for .gitignore handling (Phase 5)
+# --- Use gitignore-parser library ---
 try:
-    import gitignorefile
-    GITIGNORE_AVAILABLE = True
+    # --- FIX: Import the correct function name directly ---
+    from gitignore_parser import parse_gitignore
+    GITIGNORE_PARSER_AVAILABLE = True
 except ImportError:
-    gitignorefile = None
-    GITIGNORE_AVAILABLE = False
-    logging.warning("gitignorefile library not installed. .gitignore files will not be processed. Run 'pip install gitignorefile'")
+    parse_gitignore = None
+    GITIGNORE_PARSER_AVAILABLE = False
+    logging.warning("gitignore-parser library not installed. .gitignore files will not be processed. Run 'pip install gitignore-parser'")
+# --- End import ---
 
 
 logger = logging.getLogger(__name__)
+
+# --- Helper function for glob matching ---
+def _matches_any_glob(name: str, patterns: List[str]) -> bool:
+    """Checks if a name matches any glob pattern in a list."""
+    if not patterns:
+        return False
+    for pattern in patterns:
+        if fnmatch.fnmatch(name, pattern):
+            return True
+    return False
+# --- End helper ---
+
 
 def discover_files(
     start_path: str,
@@ -23,109 +38,136 @@ def discover_files(
 ) -> Generator[str, None, None]:
     """
     Recursively discovers files in a directory, optionally excluding some
-    and respecting .gitignore rules (Phase 5).
+    (using glob patterns for excluded_dirs/excluded_files) and respecting
+    .gitignore rules using the gitignore-parser library.
 
     Args:
         start_path: The directory path to start scanning from.
-        excluded_dirs: A list of directory names to explicitly exclude (in addition to gitignore).
-        excluded_files: A list of file names to explicitly exclude (in addition to gitignore).
-        use_gitignore: Whether to respect .gitignore files found in the directory structure.
+        excluded_dirs: A list of directory name glob patterns to explicitly exclude.
+        excluded_files: A list of file name glob patterns to explicitly exclude.
+        use_gitignore: Whether to respect .gitignore files found.
 
     Yields:
         Absolute paths to discovered files that are not excluded or ignored.
     """
     if excluded_dirs is None:
-        # Keep common non-repo excludes, .git is handled by gitignorefile
-        excluded_dirs = ['__pycache__', 'node_modules', 'build', 'dist', 'venv', '.venv']
+        # Default non-glob excludes + .git
+        excluded_dirs = ['__pycache__', 'node_modules', 'build', 'dist', 'venv', '.venv', '.git']
     if excluded_files is None:
-        excluded_files = []
+        excluded_files = [] # Default to empty list
 
-    start_path_obj = Path(start_path).resolve() # Ensure absolute path
+    start_path_obj = Path(start_path).resolve()
 
     if not start_path_obj.is_dir():
         logger.error(f"Provided path is not a directory: {start_path}")
         return
 
-    logger.info(f"Starting file discovery in: {start_path_obj} (use_gitignore={use_gitignore and GITIGNORE_AVAILABLE})")
+    # --- Load gitignore using gitignore-parser ---
+    gitignore_matches: Optional[Callable[[str], bool]] = None
+    should_check_gitignore = use_gitignore and GITIGNORE_PARSER_AVAILABLE
+    if should_check_gitignore:
+        root_gitignore_path = start_path_obj / ".gitignore"
+        if root_gitignore_path.is_file():
+            try:
+                logger.info(f"Loading .gitignore patterns from: {root_gitignore_path}")
+                # --- FIX: Use imported parse_gitignore and pass path ---
+                gitignore_matches = parse_gitignore(str(root_gitignore_path))
+                logger.info("Successfully parsed root .gitignore file.")
+            except Exception as e:
+                logger.error(f"Failed to parse .gitignore file {root_gitignore_path}: {e}", exc_info=True)
+                should_check_gitignore = False
+        else:
+            logger.info(f"No .gitignore file found at root: {start_path_obj}. Skipping gitignore checks.")
+            should_check_gitignore = False
+    # --- End gitignore loading ---
 
-    # --- .gitignore Handling (Phase 5) ---
-    gitignore_matcher = None
-    if use_gitignore and GITIGNORE_AVAILABLE:
-        try:
-            # gitignorefile matches relative to the directory containing the .gitignore
-            # We need a way to check absolute paths against the rules found starting from start_path
-            # The library might require iterating and checking per directory, or using a root .gitignore
-            # Let's try matching against the root .gitignore first if it exists.
-            # A more robust implementation might involve finding all .gitignore files and applying rules hierarchically.
-
-            # For simplicity, let's use the library's match function directly within the loop
-            # We will call gitignorefile.matches within the loop for each file/dir relative to start_path
-            gitignore_matcher = gitignorefile.matches(start_path_obj) # Pass the root path
-            logger.info(f"Initialized gitignorefile matcher for root: {start_path_obj}")
-        except Exception as e:
-            logger.warning(f"Failed to initialize gitignorefile matcher: {e}. Proceeding without gitignore checks.")
-            gitignore_matcher = None
-    # --- End .gitignore Handling ---
+    logger.info(f"Starting file discovery in: {start_path_obj} (use_gitignore={should_check_gitignore})")
 
 
     for root, dirs, files in os.walk(start_path_obj, topdown=True):
         current_dir_path = Path(root)
+        logger.debug(f"Scanning directory: {current_dir_path}")
 
-        # --- Exclusion Logic ---
-        # 1. Explicitly excluded dirs
-        dirs[:] = [d for d in dirs if d not in excluded_dirs]
+        # --- Directory Exclusion Logic ---
+        original_dirs = dirs[:]
+        dirs_to_keep = []
+        ignored_log_entries = []
 
-        # 2. Hidden dirs (usually excluded by gitignore anyway, but good safety check)
-        dirs[:] = [d for d in dirs if not d.startswith('.')]
+        for d in original_dirs:
+            # 1. Explicitly excluded dirs (using glob)
+            if _matches_any_glob(d, excluded_dirs):
+                ignored_log_entries.append(f"{d} (matches excluded_dirs pattern)")
+                continue
+            # 2. Hidden dirs (by name)
+            if d.startswith('.'):
+                ignored_log_entries.append(f"{d} (hidden)")
+                continue
+            # 3. .gitignore check using gitignore-parser (on absolute path)
+            if should_check_gitignore and gitignore_matches:
+                dir_path_abs_str = str(current_dir_path / d)
+                if gitignore_matches(dir_path_abs_str):
+                    ignored_log_entries.append(f"{d} (matches .gitignore)")
+                    continue
+            # If not excluded, keep it
+            dirs_to_keep.append(d)
 
-        # 3. .gitignore check for directories
-        if gitignore_matcher:
-            original_dirs = dirs[:] # Copy before modifying
-            dirs[:] = [d for d in original_dirs if not gitignore_matcher(current_dir_path / d)]
-            ignored_dirs = set(original_dirs) - set(dirs)
-            if ignored_dirs:
-                 logger.debug(f"Ignoring directories due to .gitignore: {ignored_dirs} in {current_dir_path}")
-        # --- End Exclusion Logic ---
+        # Update dirs[:] with the filtered list
+        dirs[:] = dirs_to_keep
+
+        # Log ignored directories
+        if ignored_log_entries:
+            try:
+                 log_rel_path = current_dir_path.relative_to(start_path_obj)
+            except ValueError:
+                 log_rel_path = current_dir_path
+            logger.debug(f"Ignoring directories in {log_rel_path}: {'; '.join(ignored_log_entries)}")
+        # --- End Directory Exclusion ---
 
 
+        # --- File Processing ---
         for filename in files:
-            file_path = current_dir_path / filename
+            file_path_abs = current_dir_path / filename
+            try:
+                file_rel_path_str = str(file_path_abs.relative_to(start_path_obj))
+            except ValueError:
+                 file_rel_path_str = str(file_path_abs)
 
-            # --- Exclusion Logic for Files ---
-            # 1. Explicitly excluded files
-            if filename in excluded_files:
+            # --- File Exclusion Logic ---
+            # 1. Explicitly excluded files (using glob)
+            if _matches_any_glob(filename, excluded_files):
+                logger.debug(f"Excluding file by pattern: {file_rel_path_str} (matches excluded_files)")
                 continue
 
             # 2. Hidden files
             if filename.startswith('.'):
+                logger.debug(f"Excluding hidden file: {file_rel_path_str}")
                 continue
 
-            # 3. .gitignore check for files
-            if gitignore_matcher and gitignore_matcher(file_path):
-                logger.debug(f"Ignoring file due to .gitignore: {file_path}")
-                continue
-            # --- End Exclusion Logic ---
-
-            # Check for binary files (same as before)
-            try:
-                # Ensure it's actually a file before trying to open
-                if not file_path.is_file():
-                    logger.debug(f"Skipping non-file item encountered: {file_path}")
+            # 3. .gitignore check using gitignore-parser (on absolute path)
+            if should_check_gitignore and gitignore_matches:
+                 if gitignore_matches(str(file_path_abs)):
+                    logger.debug(f"Ignoring file due to .gitignore: {file_rel_path_str}")
                     continue
 
-                with open(file_path, 'rb') as f:
+            # --- End File Exclusion Logic ---
+
+            # Check for binary files
+            try:
+                if not file_path_abs.is_file():
+                    logger.debug(f"Skipping non-file item encountered: {file_rel_path_str}")
+                    continue
+
+                with open(file_path_abs, 'rb') as f:
                     chunk = f.read(1024)
-                    # More robust binary check: check for a significant proportion of non-text bytes?
-                    # Simple null byte check is often sufficient.
                     if b'\x00' in chunk:
-                        logger.debug(f"Skipping likely binary file: {file_path}")
+                        logger.debug(f"Skipping likely binary file: {file_rel_path_str}")
                         continue
-            except OSError as e: # Catch specific OS errors like permission denied
-                logger.warning(f"Could not read file {file_path} (check permissions or if it's a special file like symlink): {e}")
+            except OSError as e:
+                logger.warning(f"Could not read file {file_rel_path_str} (check permissions or if it's a special file like symlink): {e}")
                 continue
             except Exception as e:
-                logger.warning(f"Could not read file {file_path} to check for binary: {e}")
-                continue # Skip files we can't read
+                logger.warning(f"Could not read file {file_rel_path_str} to check for binary: {e}")
+                continue
 
 
-            yield str(file_path) # Yield absolute path string
+            yield str(file_path_abs) # Yield absolute path string
