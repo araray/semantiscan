@@ -1,70 +1,95 @@
-# Semantiscan Configuration Example
+# Semantiscan v2 Configuration Example
 
-# --- Database Configuration ---
+# --- Database Configuration (Vector Store) ---
 [database]
 # Type of vector database (only chromadb supported currently)
 type = "chromadb"
 # Path to the directory where ChromaDB stores its data. MUST BE SET.
-path = "/path/to/your/persistent/semantiscan_db" # Example: ./data/vector_store
+path = "/path/to/your/persistent/semantiscan_vector_db" # Example: ./data/vector_store
 # Name of the collection within ChromaDB for this project
-collection_name = "my_project_code"
+collection_name = "multi_repo_project"
 
+# --- External Metadata Store (Optional but Recommended for Rich Git Data) ---
+[metadata_store]
+# Enable this store for richer metadata (commit messages, authors, etc.)
+enable = true # Set to true to use it
+# Type of external store ('sqlite' or 'postgresql' - pgsql future)
+type = "sqlite"
+# Path to the SQLite database file (REQUIRED if type is sqlite and enable is true)
+path = "/path/to/your/persistent/semantiscan_metadata.sqlite" # Example: ./data/metadata.sqlite
+# Connection string for PostgreSQL (REQUIRED if type is postgresql and enable is true)
+# connection_string = "postgresql://user:pass@host:port/dbname"
+# Name of the table within the store
+table_name = "chunk_metadata"
+
+# --- File Discovery ---
 [discovery]
-use_gitignore = true  # Or false to disable it by default
-# excluded_dirs = ["custom_exclude_dir"] # Optional: override default excludes
-# excluded_files = ["custom_exclude_file.log"] # Optional: override default excludes
+# Respect .gitignore files found during scanning? Requires 'gitignorefile' library.
+use_gitignore = true
+# List of directory *names* to always exclude (case-sensitive). .git is crucial here.
+excluded_dirs = ["__pycache__", "node_modules", "build", "dist", "venv", ".venv", "target", ".git"]
+# List of file *names* to always exclude (case-sensitive).
+excluded_files = [".DS_Store", "*.lock", "*.bkp"]
+
+# --- Ingestion Settings ---
+[ingestion]
+  [ingestion.git]
+  # Default Git reference (branch, tag, commit) to ingest if --git-ref is not used.
+  default_ref = "main"
+  # List of regex patterns. Commit messages matching any pattern will be skipped
+  # during LLM analysis (if enabled) and potentially stored differently.
+  # Example: Filter out merge commits
+  commit_message_filter_regex = ['^Merge pull request #\d+ from .*', '^Merge branch .* into .*']
+  # Enable LLM analysis (e.g., summarization, tagging) of commit messages?
+  # Requires setting 'commit_llm_provider_key' below if true. Can be slow/costly.
+  enable_commit_llm_analysis = false
+  # Key of the LLM provider (from [llm.providers]) to use for commit analysis.
+  # commit_llm_provider_key = "openai_gpt35_for_commits" # Example
 
 # --- Embedding Model Configuration ---
 [embeddings]
-# Key of the embedding model configuration to use by default (must match a key under [embeddings.models])
+# Key of the embedding model configuration to use by default
 default_model = "local_minilm"
 
-# Define available embedding models here
 [embeddings.models]
-  # Example: Local Sentence Transformer (default)
   [embeddings.models.local_minilm]
   provider = "sentence-transformers"
-  model_name = "all-MiniLM-L6-v2" # Ensure this model is downloaded by the library
-  device = "cpu" # Options: "cpu", "cuda", "mps" (auto-detection might be added later)
-  max_request_tokens = 30000 # High limit for local model, mainly for sub-chunking consistency
+  model_name = "all-MiniLM-L6-v2"
+  device = "cpu" # Options: "cpu", "cuda", "mps"
+  max_request_tokens = 30000
+  # E5/BGE models require prefixes - example below (uncomment if using)
+  # uses_doc_query_prefixes = false
+  # query_prefix = "query: "
+  # document_prefix = "passage: "
 
   # Example: OpenAI Ada v2
-  [embeddings.models.openai_ada]
-  provider = "openai"
-  model_name = "text-embedding-ada-002"
-  api_key_env = "OPENAI_API_KEY" # Name of the environment variable holding the API key
-  max_request_tokens = 8000 # OpenAI's limit for this model per request
-  tokenizer_name = "cl100k_base" # Specify tokenizer for accurate token counting
-
-  # Example: OpenAI Embedding 3 Large
-  [embeddings.models.openai_large]
-  provider = "openai"
-  model_name = "text-embedding-3-large"
-  api_key_env = "OPENAI_API_KEY"
-  max_request_tokens = 8000 # Limit tokens per OpenAI API request batch
-  tokenizer_name = "cl100k_base"
+  # [embeddings.models.openai_ada]
+  # provider = "openai"
+  # model_name = "text-embedding-ada-002"
+  # api_key_env = "OPENAI_API_KEY"
+  # max_request_tokens = 8000
+  # tokenizer_name = "cl100k_base"
 
   # Example: Ollama Nomic Embed Text
-  [embeddings.models.ollama_nomic]
-  provider = "ollama"
-  model_name = "nomic-embed-text" # Ensure pulled: `ollama pull nomic-embed-text`
-  base_url = "http://localhost:11434" # URL of your running Ollama instance
-  max_request_tokens = 2048 # Nomic has a smaller context window, important for sub-chunking
-  tokenizer_name = None # Use fallback estimation for token counting
+  # [embeddings.models.ollama_nomic]
+  # provider = "ollama"
+  # model_name = "nomic-embed-text" # Ensure pulled: `ollama pull nomic-embed-text`
+  # base_url = "http://localhost:11434"
+  # max_request_tokens = 2048 # Nomic has a smaller context window
+  # tokenizer_name = None
 
 
 # --- Chunking Configuration ---
 [chunking]
-# Default strategy method name (must be an agnostic method) to use if no specific rule matches a file extension.
+# Default strategy method name (must be an agnostic method) if no specific rule matches.
 default_strategy = "RecursiveSplitter"
 
-# Define chunking strategies based on file types/extensions
 [chunking.strategies]
-  # --- ANTLR-based strategies (require generated parsers) ---
+  # --- ANTLR-based strategies ---
   [chunking.strategies.python_code]
-  extensions = [".py", ".pyw"] # File extensions this strategy applies to
-  grammar = "Python3" # Name of the ANTLR grammar (must match generated parser package)
-  entry_points = ["classDef", "functionDef", "decorated"] # ANTLR rule names to treat as chunk boundaries
+  extensions = [".py", ".pyw"]
+  grammar = "Python3"
+  entry_points = ["classDef", "functionDef", "decorated"]
 
   [chunking.strategies.java_code]
   extensions = [".java"]
@@ -74,115 +99,100 @@ default_strategy = "RecursiveSplitter"
   # --- Format-specific strategies ---
   [chunking.strategies.yaml_config]
   extensions = [".yaml", ".yml"]
-  parser = "PyYAML" # Use the PyYAML library (chunks by document)
+  parser = "PyYAML"
 
   [chunking.strategies.json_data]
   extensions = [".json"]
-  parser = "JSON" # Use Python's built-in json library (chunks whole file)
+  parser = "JSON"
 
   [chunking.strategies.toml_config]
   extensions = [".toml"]
-  parser = "TOML" # Use the toml library (chunks whole file)
+  parser = "TOML"
 
-  # --- Agnostic strategies (fallback methods) ---
+  # --- Agnostic strategies ---
   [chunking.strategies.markdown_docs]
   extensions = [".md", ".mkd", ".mdx"]
-  method = "RecursiveSplitter" # Use the recursive character splitter
+  method = "RecursiveSplitter"
 
   [chunking.strategies.plain_text]
-  extensions = [".txt", ".rst", ".log"] # Can group multiple extensions
-  method = "LineSplitter" # Split by lines
+  extensions = [".txt", ".rst", ".log"]
+  method = "LineSplitter"
 
   [chunking.strategies.small_files]
-  extensions = [".cfg", ".ini", ".env", ".gitignore", ".properties", ".xml", ".html", ".css", ".js"] # Example for files often treated whole
-  method = "WholeFile" # Treat the entire file as one chunk
+  extensions = [".cfg", ".ini", ".env", ".gitignore", ".properties", ".xml", ".html", ".css", ".js"]
+  method = "WholeFile"
 
-# Parameters for the different chunking methods
 [chunking.parameters]
-  # Parameters for the RecursiveCharacterTextSplitter
   [chunking.parameters.RecursiveSplitter]
   chunk_size = 800
   chunk_overlap = 100
-
-  # Parameters for the simple LineSplitter
   [chunking.parameters.LineSplitter]
   lines_per_chunk = 50
-
-  # Parameters for the secondary chunker used for oversized chunks (from any method)
   [chunking.parameters.SubChunker]
-  chunk_size = 500   # Should be smaller than embedding max_request_tokens
+  chunk_size = 500
   chunk_overlap = 50
 
 
 # --- LLM Configuration ---
 [llm]
-# Key of the LLM provider configuration to use by default
+# Key of the LLM provider configuration to use by default for answering questions.
 default_provider = "ollama_llama3"
+# Path to the system prompt template file used for RAG.
+# prompt_template_path = "./prompt_templates/git_aware_rag.tmpl" # Example path
 
-# Define available LLM providers
+# Enable query rewriting using an LLM before retrieval?
+# enable_query_rewriting = false
+# Key of the LLM provider (from [llm.providers]) to use for query rewriting.
+# query_rewrite_provider_key = "openai_gpt35_rewrite" # Example
+
 [llm.providers]
   [llm.providers.ollama_llama3]
   provider = "ollama"
   base_url = "http://localhost:11434"
-  model_name = "llama3:8b" # Ensure pulled: `ollama pull llama3:8b`
-  # Parameters passed to the Ollama API (e.g., temperature, context window)
-  parameters = { temperature = 0.5, num_ctx = 4096 } # num_ctx defines context window size
-  tokenizer_name = None # Use fallback estimation for context management
-  context_buffer = 250 # Leave safety margin below num_ctx
-
-  [llm.providers.ollama_mistral]
-  provider = "ollama"
-  base_url = "http://localhost:11434"
-  model_name = "mistral:latest" # Ensure pulled: `ollama pull mistral`
-  parameters = { temperature = 0.7, num_ctx = 8192 }
+  model_name = "llama3:8b"
+  parameters = { temperature = 0.5, num_ctx = 4096 }
   tokenizer_name = None
-  context_buffer = 300
+  context_buffer = 250
 
-  [llm.providers.openai_gpt4o]
-  provider = "openai"
-  model_name = "gpt-4o"
-  api_key_env = "OPENAI_API_KEY"
-  # Parameters passed to the OpenAI API (e.g., temperature, max output tokens)
-  parameters = { temperature = 0.3, max_tokens = 4096 } # max_tokens for *output* length
-  tokenizer_name = "cl100k_base" # Specify tokenizer for accurate context estimation
-  context_buffer = 500 # Safety margin below model's large context limit (e.g., 128k)
+  # Example: OpenAI GPT-4o for answers
+  # [llm.providers.openai_gpt4o]
+  # provider = "openai"
+  # model_name = "gpt-4o"
+  # api_key_env = "OPENAI_API_KEY"
+  # parameters = { temperature = 0.1, max_tokens = 4096 }
+  # tokenizer_name = "cl100k_base"
+  # context_buffer = 500
 
-  [llm.providers.openai_gpt35]
-  provider = "openai"
-  model_name = "gpt-3.5-turbo"
-  api_key_env = "OPENAI_API_KEY"
-  parameters = { temperature = 0.7, max_tokens = 4096 }
-  tokenizer_name = "cl100k_base"
-  context_buffer = 200 # Leave buffer below model's context limit (e.g., 4k or 16k)
+  # Example: OpenAI GPT-3.5 for query rewriting or commit analysis
+  # [llm.providers.openai_gpt35_rewrite]
+  # provider = "openai"
+  # model_name = "gpt-3.5-turbo-instruct"
+  # api_key_env = "OPENAI_API_KEY"
+  # parameters = { temperature = 0.0, max_tokens = 150 }
+  # tokenizer_name = "cl100k_base" # Use appropriate tokenizer
 
 
 # --- Retrieval Configuration ---
 [retrieval]
-# Max number of chunks to retrieve from the vector database to build context
-top_k = 7
-
-# Enable hybrid search (Vector + BM25). Requires 'rank-bm25' library to be installed.
-# If true, the BM25 index will be built in memory on startup from all documents in the DB.
-enable_hybrid_search = false # Default to false, enable if needed
-
+# Max number of chunks to retrieve from the vector database *before* context window filtering.
+top_k = 10 # Increase default for potentially better context with filtering/enrichment
+# Enable hybrid search (Vector + BM25). Requires 'rank-bm25' library.
+enable_hybrid_search = false
 # BM25 tuning parameters (only used if enable_hybrid_search is true)
-# k1 controls term frequency saturation. Higher values mean TF matters more. (Default: 1.5)
 bm25_k1 = 1.5
-# b controls document length normalization (0.0 to 1.0). Higher values penalize longer documents more. (Default: 0.75)
 bm25_b = 0.75
+# Fetch rich metadata from external store (if enabled) to provide more context to the LLM?
+# Requires [metadata_store].enable = true
+enrich_with_external_metadata = true
 
 
 # --- Logging Configuration ---
 [logging]
-# Console log level is primarily controlled by --verbosity flag. This is a fallback default.
-# log_level_console = "INFO" # Options: DEBUG, INFO, WARNING, ERROR, CRITICAL
-
+# Console log level is primarily controlled by --verbosity flag. This is a fallback.
+# log_level_console = "INFO"
 # File Logging Settings
-log_file_enabled = true # Set to false to disable logging to file entirely
-log_directory = "./semantiscan_logs" # Directory where log files will be created
-# Filename template. Use {timestamp} for insertion. Python strftime codes allowed after ':'.
+log_file_enabled = true
+log_directory = "./semantiscan_logs"
 log_filename_template = "semantiscan_run_{timestamp:%Y-%m-%d_%H-%M-%S}.log"
-# Log level for the file handler. Captures more detail than console by default.
-log_level_file = "DEBUG" # Options: DEBUG, INFO, WARNING, ERROR, CRITICAL
-# Python logging format string for the file logs.
-log_format = "%(asctime)s [%(levelname)-8s] %(name)-25s - %(message)s (%(filename)s:%(lineno)d)"
+log_level_file = "DEBUG"
+log_format = "%(asctime)s [%(levelname)-8s] %(name)-30s - %(message)s (%(filename)s:%(lineno)d)"

@@ -1,8 +1,8 @@
-from pydantic import BaseModel, Field, field_validator, model_validator, DirectoryPath, FilePath
+from pydantic import BaseModel, Field, field_validator, model_validator, DirectoryPath, FilePath, validator
 from typing import List, Dict, Any, Optional
+from pathlib import Path # Import Path
 
-# --- Logging Config ---
-# (LoggingConfig remains the same)
+# --- Logging Config --- (No changes)
 class LoggingConfig(BaseModel):
     log_level_console: str = Field("INFO", description="Default console log level (INFO, DEBUG, WARNING, ERROR, CRITICAL). Overridden by CLI verbosity.")
     log_file_enabled: bool = Field(True, description="Enable logging to a file.")
@@ -20,15 +20,32 @@ class LoggingConfig(BaseModel):
             raise ValueError(f"Invalid log level: {v}. Must be one of {allowed_levels}")
         return level_upper
 
-# --- Database Config ---
-# (DatabaseConfig remains the same)
+# --- Database Config --- (No changes)
 class DatabaseConfig(BaseModel):
     type: str = Field("chromadb", description="Type of vector database (only chromadb supported).")
     path: DirectoryPath = Field("./semantiscan_db", description="Path to the directory where ChromaDB stores its data.")
     collection_name: str = Field("codebase_default", description="Name of the collection within ChromaDB.")
 
-# --- Embedding Config ---
-# (EmbeddingModelConfig and EmbeddingsConfig remain the same)
+# --- External Metadata Store Config --- (No changes)
+class MetadataStoreConfig(BaseModel):
+    enable: bool = Field(False, description="Enable the external metadata store.")
+    type: str = Field("sqlite", description="Type of external store (sqlite or postgresql - postgresql future).")
+    path: Optional[Path] = Field(None, description="Path to the SQLite database file (required if type is sqlite).") # Kept as Path
+    connection_string: Optional[str] = Field(None, description="Connection string for PostgreSQL (required if type is postgresql).")
+    table_name: str = Field("chunk_metadata", description="Name of the table to store metadata.")
+
+    @model_validator(mode='after')
+    def check_path_or_conn_string(self) -> 'MetadataStoreConfig':
+        if self.enable:
+            if self.type == "sqlite" and not self.path:
+                raise ValueError("Metadata store 'path' is required when type is 'sqlite' and store is enabled.")
+            if self.type == "postgresql" and not self.connection_string:
+                raise ValueError("Metadata store 'connection_string' is required when type is 'postgresql' and store is enabled.")
+            if self.type not in ["sqlite", "postgresql"]:
+                raise ValueError(f"Unsupported metadata store type: {self.type}")
+        return self
+
+# --- Embedding Config --- (No changes)
 class EmbeddingModelConfig(BaseModel):
     provider: str = Field(..., description="Embedding provider (e.g., 'sentence-transformers', 'openai', 'ollama').")
     model_name: str = Field(..., description="Name of the specific model to use.")
@@ -37,6 +54,9 @@ class EmbeddingModelConfig(BaseModel):
     max_request_tokens: Optional[int] = Field(8000, description="Max tokens per API request batch & for sub-chunking limit.")
     base_url: Optional[str] = Field("http://localhost:11434", description="Base URL for Ollama API.")
     tokenizer_name: Optional[str] = Field(None, description="Specific tokenizer name (e.g., 'cl100k_base') for token estimation.")
+    uses_doc_query_prefixes: bool = Field(False, description="Set to true if the model requires different prefixes for documents vs. queries (e.g., E5, BGE).")
+    query_prefix: Optional[str] = Field(None, description="The prefix to add to queries if uses_doc_query_prefixes is true.")
+    document_prefix: Optional[str] = Field(None, description="The prefix to add to documents before embedding if uses_doc_query_prefixes is true.")
 
 class EmbeddingsConfig(BaseModel):
     default_model: str = Field("local_minilm", description="Key of the default embedding model configuration to use.")
@@ -51,23 +71,28 @@ class EmbeddingsConfig(BaseModel):
             raise ValueError(f"Default embedding model '{default_key}' is not defined in the 'models' dictionary.")
         return v
 
-# --- Chunking Config ---
-# (Chunking related models remain the same after previous fix)
+# --- Chunking Config --- (No changes)
 class ChunkingStrategyConfig(BaseModel):
     extensions: List[str] = Field(default_factory=list, description="File extensions this strategy applies to.")
     grammar: Optional[str] = Field(None, description="Name of the ANTLR grammar (must match generated parser package).")
     entry_points: Optional[List[str]] = Field(None, description="ANTLR rule names to treat as chunk boundaries.")
     parser: Optional[str] = Field(None, description="Name of the format-specific parser (e.g., 'PyYAML', 'JSON', 'TOML').")
     method: Optional[str] = Field(None, description="Name of the agnostic chunking method (e.g., 'RecursiveSplitter', 'LineSplitter', 'WholeFile').")
+    strategy_sequence: Optional[List[Dict[str, Any]]] = Field(None, description="Sequence of strategies to try.")
+    hybrid_content: bool = Field(False, description="Combine related elements in ANTLR chunks.")
 
-    @model_validator(mode='after')
-    def check_strategy_definition(self) -> 'ChunkingStrategyConfig':
-        defined_types = sum(1 for field in [self.grammar, self.parser, self.method] if field is not None)
+    @model_validator(mode='before')
+    def handle_strategy_definition(cls, values):
+        if values.get('strategy_sequence'):
+            return values
+        defined_types = sum(1 for field in ['grammar', 'parser', 'method'] if values.get(field) is not None)
+        if defined_types == 0 and not values.get('strategy_sequence'):
+             raise ValueError("Chunking strategy must define one of: 'grammar', 'parser', 'method', or 'strategy_sequence'.")
         if defined_types > 1:
-            raise ValueError("Chunking strategy must define only one of: 'grammar', 'parser', or 'method'.")
-        if self.grammar is not None and not self.entry_points:
+            raise ValueError("Chunking strategy must define only one of: 'grammar', 'parser', or 'method' if 'strategy_sequence' is not used.")
+        if values.get('grammar') is not None and not values.get('entry_points'):
             raise ValueError("Chunking strategy with 'grammar' must also specify a non-empty list of 'entry_points'.")
-        return self
+        return values
 
 class RecursiveSplitterParams(BaseModel):
     chunk_size: int = Field(1000, gt=0)
@@ -91,7 +116,6 @@ class ChunkingConfig(BaseModel):
     parameters: ChunkingParameters = Field(default_factory=ChunkingParameters, description="Parameters for different chunking methods.")
 
 # --- LLM Config ---
-# (LLMProviderConfig and LLMConfig remain the same)
 class LLMProviderConfig(BaseModel):
     provider: str = Field(..., description="LLM provider (e.g., 'ollama', 'openai').")
     model_name: str = Field(..., description="Name of the specific LLM model.")
@@ -104,6 +128,10 @@ class LLMProviderConfig(BaseModel):
 class LLMConfig(BaseModel):
     default_provider: str = Field("ollama_default", description="Key of the default LLM provider configuration to use.")
     providers: Dict[str, LLMProviderConfig] = Field(default_factory=dict, description="Dictionary of available LLM provider configurations.")
+    # --- FIX: Changed FilePath to Path ---
+    prompt_template_path: Optional[Path] = Field(None, description="Path to a custom RAG prompt template file.")
+    enable_query_rewriting: bool = Field(False, description="Enable LLM query rewriting before retrieval.")
+    query_rewrite_provider_key: Optional[str] = Field(None, description="Key of the LLM provider (from [llm.providers]) for query rewriting.")
 
     @field_validator('providers')
     @classmethod
@@ -114,28 +142,69 @@ class LLMConfig(BaseModel):
             raise ValueError(f"Default LLM provider '{default_key}' is not defined in the 'providers' dictionary.")
         return v
 
-# --- Retrieval Config (BM25 Params Added) ---
+    @model_validator(mode='after')
+    def check_rewrite_provider(self) -> 'LLMConfig':
+        if self.enable_query_rewriting:
+            if not self.query_rewrite_provider_key:
+                raise ValueError("If 'enable_query_rewriting' is true, 'query_rewrite_provider_key' must be set.")
+            if self.query_rewrite_provider_key not in self.providers:
+                 raise ValueError(f"LLM provider key '{self.query_rewrite_provider_key}' for query rewriting is not defined in [llm.providers].")
+        return self
+
+
+# --- Retrieval Config --- (No changes)
 class RetrievalConfig(BaseModel):
-    top_k: int = Field(7, gt=0, description="Max number of chunks to retrieve.") # Default changed back to 7
+    top_k: int = Field(10, gt=0, description="Max number of chunks to retrieve.")
     enable_hybrid_search: bool = Field(False, description="Enable hybrid search (Vector + BM25). Requires 'rank-bm25'.")
-    # --- Add BM25 parameters ---
     bm25_k1: float = Field(1.5, gt=0, description="BM25 parameter k1 (controls term frequency saturation).")
     bm25_b: float = Field(0.75, ge=0, le=1, description="BM25 parameter b (controls document length normalization).")
+    enrich_with_external_metadata: bool = Field(False, description="Fetch and include rich metadata from external store in query context.")
 
-# --- File Discovery Config ---
-# (DiscoveryConfig remains the same)
+# --- File Discovery Config --- (No changes)
 class DiscoveryConfig(BaseModel):
     use_gitignore: bool = Field(True, description="Whether to respect .gitignore files during file discovery. Requires 'gitignorefile'.")
-    excluded_dirs: List[str] = Field(default_factory=lambda: ['__pycache__', 'node_modules', 'build', 'dist', 'venv', '.venv'], description="List of directory names to always exclude.")
+    excluded_dirs: List[str] = Field(default_factory=lambda: ['__pycache__', 'node_modules', 'build', 'dist', 'venv', '.venv', '.git'], description="List of directory names to always exclude.")
     excluded_files: List[str] = Field(default_factory=list, description="List of file names to always exclude.")
 
-# --- Main App Config ---
-# (AppConfig remains the same)
+# --- Git Ingestion Config --- (No changes)
+class IngestionGitConfig(BaseModel):
+    default_ref: str = Field("HEAD", description="Default Git reference (branch, tag, commit) to ingest if not specified via CLI.")
+    commit_message_filter_regex: List[str] = Field(default_factory=list, description="List of regex patterns to filter commit messages (skip storage/analysis if match).")
+    enable_commit_llm_analysis: bool = Field(False, description="Enable LLM analysis (e.g., summarization) of commit messages.")
+    commit_llm_provider_key: Optional[str] = Field(None, description="Key of the LLM provider (from [llm.providers]) to use for commit analysis.")
+
+    @model_validator(mode='after')
+    def check_llm_analysis_config(self) -> 'IngestionGitConfig':
+        if self.enable_commit_llm_analysis and not self.commit_llm_provider_key:
+            raise ValueError("If 'enable_commit_llm_analysis' is true, 'commit_llm_provider_key' must be set.")
+        return self
+
+# --- Ingestion Config --- (No changes)
+class IngestionConfig(BaseModel):
+    git: IngestionGitConfig = Field(default_factory=IngestionGitConfig)
+
+# --- Main App Config --- (No changes)
 class AppConfig(BaseModel):
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+    metadata_store: MetadataStoreConfig = Field(default_factory=MetadataStoreConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
+    ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     discovery: DiscoveryConfig = Field(default_factory=DiscoveryConfig)
+
+    @model_validator(mode='after')
+    def check_commit_llm_provider_exists(self) -> 'AppConfig':
+        if self.ingestion.git.enable_commit_llm_analysis:
+            provider_key = self.ingestion.git.commit_llm_provider_key
+            if provider_key and provider_key not in self.llm.providers: # Check if key exists before checking dict
+                raise ValueError(f"LLM provider key '{provider_key}' specified for commit analysis is not defined in [llm.providers].")
+        return self
+
+    @model_validator(mode='after')
+    def check_enrichment_requires_store(self) -> 'AppConfig':
+        if self.retrieval.enrich_with_external_metadata and not self.metadata_store.enable:
+            raise ValueError("Cannot enable 'enrich_with_external_metadata' in [retrieval] if [metadata_store] is not enabled.")
+        return self

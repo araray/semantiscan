@@ -10,7 +10,7 @@ from datetime import datetime
 from semantiscan.config.loaders import load_config, AppConfig
 from semantiscan.config.models import LoggingConfig
 
-# --- Import GlobalContext AND pass_global_context from context.py ---
+# Import GlobalContext AND pass_global_context
 from semantiscan.cli.context import GlobalContext, pass_global_context
 
 # Import commands
@@ -18,7 +18,7 @@ from semantiscan.cli.ingest_cmd import ingest_cmd
 from semantiscan.cli.ask_cmd import ask_cmd
 from semantiscan.cli.config_cmd import config_cmd
 
-# Import Rich (assuming setup_logging remains the same)
+# Import Rich (unchanged)
 try:
     from rich.logging import RichHandler
     from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn, TimeElapsedColumn
@@ -30,13 +30,10 @@ except ImportError:
     logging.basicConfig(level="INFO", format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     print("Warning: 'rich' library not found. Falling back to basic logging and progress. Run 'pip install rich'", file=sys.stderr)
 
-
-# (setup_logging function remains the same as before)
-# ...
+# setup_logging function (unchanged)
 def setup_logging(log_config: LoggingConfig, verbosity: str):
     """Configures logging based on config and verbosity level."""
-
-    # Determine console log level
+    # ... (implementation unchanged) ...
     if verbosity == "silent":
         console_level = logging.CRITICAL + 10 # Effectively disable console logging
         show_progress = False
@@ -129,7 +126,7 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
     for handler in log_handlers:
         root_logger.addHandler(handler)
 
-    # Silence noisy libraries (adjust levels as needed)
+    # Silence noisy libraries (unchanged)
     logging.getLogger("chromadb").setLevel(logging.WARNING)
     logging.getLogger("chromadb.telemetry").setLevel(logging.WARNING)
     logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
@@ -138,8 +135,9 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("openai").setLevel(logging.WARNING)
     logging.getLogger("ollama").setLevel(logging.WARNING)
-    logging.getLogger("gitignorefile").setLevel(logging.INFO) # Allow info from gitignore lib
-    logging.getLogger("yaml").setLevel(logging.WARNING) # Silence PyYAML warnings unless needed
+    logging.getLogger("gitignorefile").setLevel(logging.INFO)
+    logging.getLogger("yaml").setLevel(logging.WARNING)
+    logging.getLogger("sqlite3").setLevel(logging.WARNING)
 
     # Return the progress context manager if created
     return progress_context
@@ -150,11 +148,18 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
 @click.option('--config', '-c', 'config_path', type=click.Path(exists=True, dir_okay=False), help='Path to the TOML configuration file.')
 @click.option('--verbosity', type=click.Choice(['debug', 'verbose', 'normal', 'silent'], case_sensitive=False), default='normal', help='Set console output verbosity.')
 # Core Overrides
-@click.option('--db-path', type=click.Path(), help='Override database path.')
+@click.option('--db-path', type=click.Path(), help='Override vector database path.')
+@click.option('--db-collection-name', type=str, help='Override vector database collection name.') # Added
 @click.option('--embedding-model', help='Override default embedding model key.')
 @click.option('--llm-provider', help='Override default LLM provider key.')
+# Metadata Store Overrides
+@click.option('--metadata-store-enable/--no-metadata-store-enable', 'metadata_store_enable_flag', default=None, help='Enable/disable external metadata store.')
+@click.option('--metadata-store-path', type=click.Path(), help='Override external metadata store path (SQLite).')
+@click.option('--metadata-store-table-name', type=str, help='Override external metadata store table name.') # Added
+# Retrieval Overrides
 @click.option('--top-k', type=int, help='Override retrieval top_k.')
-@click.option('--hybrid-search/--no-hybrid-search', default=None, help='Enable/disable hybrid search (overrides config).')
+@click.option('--hybrid-search/--no-hybrid-search', 'hybrid_search_flag', default=None, help='Enable/disable hybrid search.')
+@click.option('--enrich-metadata/--no-enrich-metadata', 'enrich_metadata_flag', default=None, help='Enable/disable context enrichment with external metadata.')
 @click.option('--bm25-k1', type=float, help='Override BM25 k1 parameter.')
 @click.option('--bm25-b', type=float, help='Override BM25 b parameter.')
 # Logging File Overrides
@@ -163,29 +168,55 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
 @click.option('--log-level-file', type=click.Choice(['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], case_sensitive=False), help='Override file logging level.')
 @click.option('--log-format', help='Override log format string for file.')
 @click.option('--no-log-file', is_flag=True, default=None, help='Disable logging to file.')
-# Gitignore Option
+# Discovery Override
 @click.option('--use-gitignore/--no-gitignore', 'use_gitignore_flag', default=None, help='Explicitly enable/disable .gitignore processing.')
-@click.version_option(package_name='semantiscan') # Auto-detect version from pyproject.toml
-@pass_global_context # Use the imported decorator
-def cli(gctx: GlobalContext, config_path: Optional[str], verbosity: str, db_path: Optional[str], embedding_model: Optional[str], llm_provider: Optional[str], top_k: Optional[int], hybrid_search: Optional[bool], bm25_k1: Optional[float], bm25_b: Optional[float], log_dir: Optional[str], log_filename: Optional[str], log_level_file: Optional[str], log_format: Optional[str], no_log_file: Optional[bool], use_gitignore_flag: Optional[bool]):
+@click.version_option(package_name='semantiscan')
+@pass_global_context
+def cli(
+    gctx: GlobalContext,
+    config_path: Optional[str],
+    verbosity: str,
+    db_path: Optional[str],
+    db_collection_name: Optional[str], # Added
+    embedding_model: Optional[str],
+    llm_provider: Optional[str],
+    metadata_store_enable_flag: Optional[bool],
+    metadata_store_path: Optional[str],
+    metadata_store_table_name: Optional[str], # Added
+    top_k: Optional[int],
+    hybrid_search_flag: Optional[bool],
+    enrich_metadata_flag: Optional[bool],
+    bm25_k1: Optional[float],
+    bm25_b: Optional[float],
+    log_dir: Optional[str],
+    log_filename: Optional[str],
+    log_level_file: Optional[str],
+    log_format: Optional[str],
+    no_log_file: Optional[bool],
+    use_gitignore_flag: Optional[bool]
+):
     """
-    Semantiscan: Query your codebase using RAG.
+    Semantiscan v2: Query your Git codebase using RAG with history awareness.
 
-    Use 'ingest <dir>' to process files, 'ask <query>' to ask questions,
-    and 'config' to inspect or validate settings.
+    Use 'ingest --repo-name <name> <path>' to process repositories,
+    'ask <query>' to ask questions, and 'config' to inspect settings.
     """
-    gctx.verbosity = verbosity # Store verbosity
+    gctx.verbosity = verbosity
 
     # Load configuration, applying all overrides
-    # This now includes the improved error handling from loaders.py
     try:
         app_config = load_config(
             config_path=config_path,
             db_path_override=db_path,
+            db_collection_name_override=db_collection_name, # Pass new override
+            metadata_store_enable_override=metadata_store_enable_flag,
+            metadata_store_path_override=metadata_store_path,
+            metadata_store_table_name_override=metadata_store_table_name, # Pass new override
             embedding_model_override=embedding_model,
             llm_provider_override=llm_provider,
             top_k_override=top_k,
-            hybrid_search_override=hybrid_search,
+            hybrid_search_override=hybrid_search_flag,
+            enrich_metadata_override=enrich_metadata_flag,
             bm25_k1_override=bm25_k1,
             bm25_b_override=bm25_b,
             log_dir_override=log_dir,
@@ -195,25 +226,31 @@ def cli(gctx: GlobalContext, config_path: Optional[str], verbosity: str, db_path
             log_file_enabled_override=False if no_log_file else None,
             use_gitignore_override=use_gitignore_flag
         )
-        gctx.config = app_config # Store config in global context
+        gctx.config = app_config
 
-    except ValueError as e: # Catch the specific ValueError raised by load_config on validation failure
+    except ValueError as e:
         print(f"CRITICAL ERROR loading configuration: {e}", file=sys.stderr)
         print("Please check your settings and try again.", file=sys.stderr)
         sys.exit(1)
-    except Exception as e: # Catch any other unexpected loading errors
-        logging.critical(f"Unexpected error loading configuration: {e}", exc_info=True)
-        print(f"CRITICAL UNEXPECTED ERROR loading configuration: {e}", file=sys.stderr)
+    except Exception as e:
+        # Use basic logging if setup failed, otherwise use logger
+        try:
+            logger = logging.getLogger(__name__)
+            if logger.hasHandlers():
+                 logger.critical(f"Unexpected error loading configuration: {e}", exc_info=True)
+            else:
+                 print(f"CRITICAL UNEXPECTED ERROR loading configuration (logging unavailable): {e}", file=sys.stderr)
+        except Exception:
+             print(f"CRITICAL UNEXPECTED ERROR loading configuration (logging failed): {e}", file=sys.stderr)
         sys.exit(1)
 
-    # Setup logging system (only if config loaded successfully)
+
+    # Setup logging system
     try:
         progress_context = setup_logging(app_config.logging, verbosity)
-        gctx.progress = progress_context # Store progress context manager
+        gctx.progress = progress_context
         logger = logging.getLogger(__name__) # Get logger after setup
         logger.info("Logging initialized.")
-        # Log key settings (optional, can be noisy)
-        # logger.debug(f"Effective AppConfig: {app_config.model_dump_json(indent=2)}")
     except Exception as e:
         print(f"CRITICAL ERROR setting up logging: {e}", file=sys.stderr)
         sys.exit(1)
@@ -221,20 +258,19 @@ def cli(gctx: GlobalContext, config_path: Optional[str], verbosity: str, db_path
     logger.info("Semantiscan CLI started.")
 
 
-# Add commands to the CLI group
+# Add commands to the CLI group (unchanged)
 cli.add_command(ingest_cmd)
 cli.add_command(ask_cmd)
-# --- Add the new config command group ---
 cli.add_command(config_cmd)
 
 if __name__ == '__main__':
+    # Main execution block (unchanged)
     try:
         cli()
     except Exception as main_e:
-        # Attempt to log the error if logging was initialized
         try:
             logger = logging.getLogger(__name__)
-            if logger.hasHandlers(): # Check if logging is set up
+            if logger.hasHandlers():
                  logger.critical(f"Unhandled exception occurred at CLI level: {main_e}", exc_info=True)
             else:
                  print(f"FATAL UNHANDLED ERROR (logging unavailable): {main_e}", file=sys.stderr)
