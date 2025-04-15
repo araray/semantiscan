@@ -1,28 +1,32 @@
 import logging
 import json
 from typing import Optional, Dict, Any, List, Callable
+from datetime import datetime # Import datetime for formatting
+from pathlib import Path # Import Path
 
 # Import necessary components
 from semantiscan.config.models import AppConfig, LLMProviderConfig
 from semantiscan.core.embedding.manager import EmbeddingManager
 from semantiscan.core.llm.manager import LLMManager
 from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
-from semantiscan.core.retrieval.retriever import Retriever # Ensure Retriever is imported
+from semantiscan.core.retrieval.retriever import Retriever
+from semantiscan.core.metadata.store_client import MetadataStoreClient
 
 # Import tokenizer library (optional)
 try:
     import tiktoken
 except ImportError:
     tiktoken = None
-    # Warning logged elsewhere if needed
 
 logger = logging.getLogger(__name__)
 
+# --- Default Prompt Template String ---
 DEFAULT_PROMPT_TEMPLATE = """
 You are an AI assistant specialized in answering questions about codebases based on provided context.
 Use ONLY the following pieces of retrieved context to answer the user's question.
 If the answer is not found in the context, state that you cannot answer based on the provided information.
 Do not make up an answer or use external knowledge. Keep the answer concise and relevant to the question.
+Include relevant source file paths and line numbers if possible, based *only* on the provided context metadata.
 
 Context:
 ---------------------
@@ -34,9 +38,9 @@ Question: {question}
 Answer:
 """
 
-# --- Token Estimation --- (Function remains the same)
+# Tokenizer and context limit functions (remain the same)
 def get_tokenizer(tokenizer_name: Optional[str], model_name: Optional[str] = None) -> Optional[Callable[[str], int]]:
-    """Gets a tokenizer function based on name or model, falling back to estimation."""
+    # ... (implementation unchanged) ...
     if not tiktoken:
         logger.debug("tiktoken not available, using fallback token estimation.")
         return lambda text: len(text) // 4 + 1 # Simple fallback
@@ -69,10 +73,8 @@ def get_tokenizer(tokenizer_name: Optional[str], model_name: Optional[str] = Non
         logger.warning(f"Could not load 'cl100k_base' tokenizer: {e}. Using fallback token estimation.")
         return lambda text: len(text) // 4 + 1
 
-
 def get_llm_context_limit(llm_config: LLMProviderConfig) -> int:
-    """Gets the context limit for the LLM, checking config and defaults."""
-    # (Function remains the same)
+    # ... (implementation unchanged) ...
     if llm_config.parameters and 'num_ctx' in llm_config.parameters:
         limit = int(llm_config.parameters['num_ctx'])
         logger.debug(f"Using num_ctx from config: {limit}")
@@ -105,36 +107,56 @@ class QueryPipeline:
 
     def __init__(self, config: AppConfig):
         self.config = config
-        # Initialize Embedding Manager
+        # Initialize Embedding Manager (unchanged)
         default_emb_key = config.embeddings.default_model
         if default_emb_key not in config.embeddings.models: raise ValueError(f"Default embedding model '{default_emb_key}' not defined.")
         emb_config = config.embeddings.models[default_emb_key]
         self.embedding_manager = EmbeddingManager(emb_config)
 
-        # Initialize LLM Manager
+        # Initialize LLM Manager (unchanged)
         default_llm_key = config.llm.default_provider
         if default_llm_key not in config.llm.providers: raise ValueError(f"Default LLM provider '{default_llm_key}' not defined.")
         self.llm_config = config.llm.providers[default_llm_key]
         self.llm_manager = LLMManager(self.llm_config)
 
-        # Initialize DB Client
+        # Initialize DB Client (unchanged)
         self.db_client = ChromaDBClient(
             path=config.database.path,
             collection_name=config.database.collection_name
         )
 
-        # --- Pass BM25 params to Retriever ---
+        # Initialize Retriever (unchanged)
         self.retriever = Retriever(
             db_client=self.db_client,
             embedding_manager=self.embedding_manager,
             enable_hybrid_search=config.retrieval.enable_hybrid_search,
-            bm25_k1=config.retrieval.bm25_k1, # Pass k1
-            bm25_b=config.retrieval.bm25_b   # Pass b
+            bm25_k1=config.retrieval.bm25_k1,
+            bm25_b=config.retrieval.bm25_b
         )
-        # --- END FIX ---
 
-        # Load tokenizer for LLM context estimation
+        # Initialize Metadata Store Client (unchanged)
+        self.metadata_store_client: Optional[MetadataStoreClient] = None
+        if config.metadata_store.enable and config.retrieval.enrich_with_external_metadata:
+            if config.metadata_store.type == "sqlite" and config.metadata_store.path:
+                try:
+                    self.metadata_store_client = MetadataStoreClient(
+                        db_path=config.metadata_store.path,
+                        table_name=config.metadata_store.table_name
+                    )
+                    logger.info(f"Initialized SQLite metadata store for context enrichment.")
+                except Exception as e:
+                    logger.error(f"Failed to initialize SQLite metadata store for enrichment: {e}", exc_info=True)
+                    logger.warning("Disabling context enrichment due to metadata store error.")
+            else:
+                 logger.warning(f"Metadata enrichment enabled but store type '{config.metadata_store.type}' or required config (path/conn_string) is invalid. Enrichment disabled.")
+        elif config.retrieval.enrich_with_external_metadata and not config.metadata_store.enable:
+             logger.warning("Metadata enrichment requested but external store is disabled in config. Enrichment disabled.")
+
+        # Load tokenizer for LLM context estimation (unchanged)
         self.llm_tokenizer = get_tokenizer(self.llm_config.tokenizer_name, self.llm_config.model_name)
+
+        # --- Load Prompt Template ---
+        self.prompt_template = self._load_prompt_template()
 
         logger.info("Query Pipeline initialized.")
         logger.info(f"Using Embedding Model: {self.embedding_manager.config.model_name} ({self.embedding_manager.config.provider})")
@@ -143,47 +165,97 @@ class QueryPipeline:
         logger.info(f"Retriever Hybrid Search Active: {self.retriever.enable_hybrid_search}")
         if self.retriever.enable_hybrid_search:
                 logger.info(f"Retriever BM25 Params: k1={self.retriever.bm25_k1}, b={self.retriever.bm25_b}")
+        logger.info(f"Context Enrichment Enabled: {self.metadata_store_client is not None}")
+        logger.info(f"Using {'custom' if self.config.llm.prompt_template_path else 'default'} prompt template.")
 
 
-    def run(self, query: str, output_format: str = "text") -> Optional[str]:
-        # (Run method remains the same as previous version)
+    def _load_prompt_template(self) -> str:
+        """Loads the prompt template from file or uses the default."""
+        template_path = self.config.llm.prompt_template_path
+        if template_path:
+            try:
+                template_path_obj = Path(template_path)
+                # Check if file exists before reading
+                if template_path_obj.is_file():
+                    template = template_path_obj.read_text(encoding='utf-8')
+                    logger.info(f"Loaded custom prompt template from: {template_path}")
+                    # Basic validation for placeholders
+                    if "{context}" not in template or "{question}" not in template:
+                         logger.warning(f"Custom prompt template '{template_path}' might be missing '{{context}}' or '{{question}}' placeholders.")
+                    return template
+                else:
+                    logger.warning(f"Custom prompt template file not found at: {template_path}. Using default template.")
+            except Exception as e:
+                logger.error(f"Failed to load custom prompt template from {template_path}: {e}. Using default template.", exc_info=True)
+        # Fallback to default if path is None or loading failed
+        logger.info("Using default prompt template.")
+        return DEFAULT_PROMPT_TEMPLATE
+
+    def run(
+        self,
+        query: str,
+        output_format: str = "text",
+        where_filter: Optional[Dict[str, Any]] = None
+    ) -> Optional[str]:
+        """Executes the query pipeline."""
+        # (Rest of the run method logic remains the same, but uses self.prompt_template)
         logger.info(f"Processing query: '{query}'")
+        if where_filter:
+            logger.info(f"Applying metadata filter: {where_filter}")
 
         # 1. Retrieve relevant chunks
         top_k = self.config.retrieval.top_k
-        retrieved_chunks = []
+        retrieved_chunks_core: List[Dict[str, Any]] = []
         try:
             if top_k > 0:
-                retrieved_chunks = self.retriever.retrieve(query, top_k)
+                retrieved_chunks_core = self.retriever.retrieve(query, top_k, where_filter=where_filter)
             else:
-                    logger.warning(f"Retrieval skipped because top_k is {top_k}.")
+                logger.warning(f"Retrieval skipped because top_k is {top_k}.")
 
-            if not retrieved_chunks:
-                logger.warning("No relevant chunks found for the query.")
-                no_context_message = "Could not find relevant context in the database to answer the query."
-                return self._format_output(no_context_message, [], output_format)
+            if not retrieved_chunks_core:
+                logger.warning("No relevant chunks found for the query (or matching filter).")
+                no_context_message = "Could not find relevant context in the database matching the query"
+                if where_filter: no_context_message += " and filter"
+                no_context_message += "."
+                return self._format_output(no_context_message, [], [], output_format)
 
         except Exception as e:
             logger.error(f"Error during retrieval: {e}", exc_info=True)
             return self._format_error_response("Error during context retrieval.", output_format)
 
-        # 2. Build LLM context (token aware)
+        # 2. Enrich with Rich Metadata
+        enriched_chunks: List[Dict[str, Any]] = retrieved_chunks_core
+        rich_metadata_map: Dict[str, Dict[str, Any]] = {}
+        if self.metadata_store_client:
+            chunk_ids_to_fetch = [chunk['id'] for chunk in retrieved_chunks_core if 'id' in chunk]
+            if chunk_ids_to_fetch:
+                try:
+                    rich_metadata_map = self.metadata_store_client.get_metadata_batch(chunk_ids_to_fetch)
+                    logger.info(f"Fetched rich metadata for {len(rich_metadata_map)} chunks.")
+                    for chunk in enriched_chunks:
+                        chunk_id = chunk.get('id')
+                        if chunk_id in rich_metadata_map:
+                            chunk['rich_metadata'] = rich_metadata_map[chunk_id]
+                except Exception as e:
+                    logger.error(f"Error fetching rich metadata: {e}", exc_info=True)
+                    logger.warning("Proceeding with core metadata only due to enrichment error.")
+
+        # 3. Build LLM context
         try:
-            final_context_str, used_chunks = self._build_llm_context(retrieved_chunks, query)
-            if not used_chunks:
-                    logger.warning("No retrieved chunks fit within the LLM context window.")
-                    no_fit_message = "Retrieved context was too long to fit into the LLM's context window."
-                    return self._format_output(no_fit_message, retrieved_chunks, output_format)
+            final_context_str, used_chunks_enriched = self._build_llm_context(enriched_chunks, query)
+            if not used_chunks_enriched:
+                logger.warning("No retrieved/enriched chunks fit within the LLM context window.")
+                no_fit_message = "Retrieved context was too long to fit into the LLM's context window."
+                return self._format_output(no_fit_message, retrieved_chunks_core, list(rich_metadata_map.values()), output_format)
 
         except Exception as e:
             logger.error(f"Error building LLM context: {e}", exc_info=True)
             return self._format_error_response("Error preparing context for LLM.", output_format)
 
+        # 4. Construct prompt (using loaded template)
+        prompt = self.prompt_template.format(context=final_context_str, question=query)
 
-        # 3. Construct prompt
-        prompt = DEFAULT_PROMPT_TEMPLATE.format(context=final_context_str, question=query)
-
-        # 4. Generate response using LLM
+        # 5. Generate response using LLM
         try:
             llm_response = self.llm_manager.generate(prompt)
             if llm_response is None:
@@ -193,25 +265,31 @@ class QueryPipeline:
             logger.error(f"Error during LLM generation: {e}", exc_info=True)
             return self._format_error_response("Error during LLM generation.", output_format)
 
-        # 5. Format and return response
-        return self._format_output(llm_response, used_chunks, output_format)
+        # 6. Format and return response
+        used_chunks_core = [
+            {k: v for k, v in chunk.items() if k != 'rich_metadata'}
+            for chunk in used_chunks_enriched
+        ]
+        used_rich_metadata = [
+            chunk.get('rich_metadata', {}) for chunk in used_chunks_enriched
+        ]
+        return self._format_output(llm_response, used_chunks_core, used_rich_metadata, output_format)
 
-    # _build_llm_context, _format_single_chunk_for_prompt, _format_context_simple,
-    # _format_output, _format_error_response methods remain the same as before.
-    def _build_llm_context(self, retrieved_chunks: List[Dict[str, Any]], query: str) -> tuple[str, List[Dict[str, Any]]]:
+    # _build_llm_context (Update to use self.prompt_template for base token calculation)
+    def _build_llm_context(self, enriched_chunks: List[Dict[str, Any]], query: str) -> tuple[str, List[Dict[str, Any]]]:
         """Builds the context string for the LLM, respecting token limits."""
         if not self.llm_tokenizer:
                 logger.warning("LLM Tokenizer not available, cannot perform context truncation. Using all retrieved chunks.")
-                context_str = self._format_context_simple(retrieved_chunks)
-                return context_str, retrieved_chunks
+                context_str = self._format_context_simple(enriched_chunks)
+                return context_str, enriched_chunks
 
         context_limit = get_llm_context_limit(self.llm_config)
         buffer = self.llm_config.context_buffer
         target_context_tokens = context_limit - buffer
 
-        base_prompt_template = DEFAULT_PROMPT_TEMPLATE.format(context="{context}", question="{question}")
-        base_template_no_placeholders = base_prompt_template.replace("{context}", "").replace("{question}", "")
-        base_tokens = self.llm_tokenizer(base_template_no_placeholders)
+        # --- Use self.prompt_template for calculation ---
+        base_prompt_template_no_placeholders = self.prompt_template.replace("{context}", "").replace("{question}", "")
+        base_tokens = self.llm_tokenizer(base_prompt_template_no_placeholders)
         query_tokens = self.llm_tokenizer(query)
 
         available_tokens = target_context_tokens - base_tokens - query_tokens
@@ -223,15 +301,16 @@ class QueryPipeline:
                 logger.warning("Query and base prompt exceed LLM context limit even before adding chunks.")
                 return "", []
 
-        final_context_chunks = []
+        # (Rest of context building logic remains the same)
+        final_context_chunks_enriched = []
         current_tokens = 0
         added_chunk_ids = set()
 
-        for chunk in retrieved_chunks:
+        for chunk in enriched_chunks:
             chunk_id = chunk.get('id')
             if chunk_id in added_chunk_ids: continue
 
-            formatted_chunk = self._format_single_chunk_for_prompt(chunk, len(final_context_chunks))
+            formatted_chunk = self._format_single_chunk_for_prompt(chunk, len(final_context_chunks_enriched))
             try:
                 chunk_tokens = self.llm_tokenizer(formatted_chunk)
             except Exception as e:
@@ -239,7 +318,7 @@ class QueryPipeline:
                     continue
 
             if current_tokens + chunk_tokens <= available_tokens:
-                final_context_chunks.append(chunk)
+                final_context_chunks_enriched.append(chunk)
                 current_tokens += chunk_tokens
                 added_chunk_ids.add(chunk_id)
                 logger.debug(f"Added chunk {chunk_id} ({chunk_tokens} tokens). Total context tokens: {current_tokens}/{available_tokens}")
@@ -247,76 +326,102 @@ class QueryPipeline:
                 logger.debug(f"Stopping context building. Chunk {chunk_id} ({chunk_tokens} tokens) exceeds remaining tokens ({available_tokens - current_tokens}).")
                 break
 
-        final_context_str = self._format_context_simple(final_context_chunks)
-        logger.info(f"Built final LLM context with {len(final_context_chunks)} chunks ({current_tokens} tokens).")
-        return final_context_str, final_context_chunks
+        final_context_str = self._format_context_simple(final_context_chunks_enriched)
+        logger.info(f"Built final LLM context with {len(final_context_chunks_enriched)} chunks ({current_tokens} tokens).")
+        return final_context_str, final_context_chunks_enriched
 
 
-    def _format_single_chunk_for_prompt(self, chunk: Dict[str, Any], index: int) -> str:
-            """Formats a single chunk for accurate token estimation and inclusion in prompt."""
-            metadata = chunk.get('metadata', {})
-            file_path = metadata.get('file_path', 'Unknown source')
-            start_line = metadata.get('start_line')
-            chunk_type = metadata.get('chunk_type')
-            score = chunk.get('score')
-            distance = chunk.get('distance')
-
+    # _format_single_chunk_for_prompt (unchanged)
+    def _format_single_chunk_for_prompt(self, chunk_enriched: Dict[str, Any], index: int) -> str:
+            """Formats a single enriched chunk for accurate token estimation and inclusion in prompt."""
+            core_metadata = chunk_enriched.get('metadata', {})
+            rich_metadata = chunk_enriched.get('rich_metadata', {})
+            file_path = core_metadata.get('file_path', 'Unknown source')
+            start_line = core_metadata.get('start_line')
+            chunk_type = core_metadata.get('chunk_type')
+            score = chunk_enriched.get('score')
+            distance = chunk_enriched.get('distance')
+            commit_hash = core_metadata.get('commit_hash')
             header = f"Source {index+1}: {file_path}"
             if start_line: header += f" (Line approx {start_line})"
             if chunk_type and chunk_type not in ["RecursiveSplitter", "LineSplitter", "WholeFile", "SubChunker"]:
                 header += f" (Type: {chunk_type})"
-            if score is not None:
-                header += f" (Score: {score:.4f})"
-            elif distance is not None:
-                header += f" (Distance: {distance:.4f})"
+            if commit_hash: header += f" (Commit: {commit_hash[:7]})"
+            if score is not None: header += f" (Score: {score:.4f})"
+            elif distance is not None: header += f" (Distance: {distance:.4f})"
+            author = rich_metadata.get('author_name')
+            if author: header += f" (Author: {author})"
+            commit_date = rich_metadata.get('commit_date')
+            if commit_date: header += f" (Date: {commit_date.strftime('%Y-%m-%d') if isinstance(commit_date, datetime) else commit_date})"
+            document_content = chunk_enriched.get('document', '')
+            return f"{header}\n```\n{document_content}\n```"
 
-            return f"{header}\n```\n{chunk.get('document', '')}\n```"
-
-    def _format_context_simple(self, chunks: List[Dict[str, Any]]) -> str:
-        """Formats a list of chunks into a string for the LLM context (no token counting)."""
-        context_parts = [self._format_single_chunk_for_prompt(chunk, i) for i, chunk in enumerate(chunks)]
+    # _format_context_simple (unchanged)
+    def _format_context_simple(self, enriched_chunks: List[Dict[str, Any]]) -> str:
+        """Formats a list of enriched chunks into a string for the LLM context."""
+        context_parts = [self._format_single_chunk_for_prompt(chunk, i) for i, chunk in enumerate(enriched_chunks)]
         return "\n\n".join(context_parts)
 
-    def _format_output(self, llm_response: str, used_chunks: List[Dict[str, Any]], format: str) -> str:
-        """Formats the final output in text or JSON, showing used sources with relevance."""
+    # _format_output (unchanged)
+    def _format_output(
+        self,
+        llm_response: str,
+        used_chunks_core: List[Dict[str, Any]],
+        used_rich_metadata: List[Dict[str, Any]],
+        format: str
+    ) -> str:
+        """Formats the final output in text or JSON, including detailed sources."""
         sources_data = []
-        for chunk in used_chunks:
-            metadata = chunk.get('metadata', {})
+        for i, core_chunk in enumerate(used_chunks_core):
+            core_metadata = core_chunk.get('metadata', {})
+            rich_meta = used_rich_metadata[i] if i < len(used_rich_metadata) else {}
             source_info = {
-                "id": chunk.get('id'),
-                "file_path": metadata.get('file_path'),
-                "start_line": metadata.get('start_line'),
-                "chunk_type": metadata.get('chunk_type'),
-                "distance": chunk.get('distance'),
-                "score": chunk.get('score'),
-                "content_preview": chunk.get('document', '')[:150] + "..."
+                "id": core_chunk.get('id'),
+                "repo_name": core_metadata.get('repo_name'),
+                "file_path": core_metadata.get('file_path'),
+                "start_line": core_metadata.get('start_line'),
+                "end_line": core_metadata.get('end_line'),
+                "chunk_type": core_metadata.get('chunk_type'),
+                "commit_hash": core_metadata.get('commit_hash'),
+                "distance": core_chunk.get('distance'),
+                "score": core_chunk.get('score'),
+                "commit_author_name": rich_meta.get('author_name'),
+                "commit_author_email": rich_meta.get('author_email'),
+                "commit_date": rich_meta.get('commit_date').isoformat() if isinstance(rich_meta.get('commit_date'), datetime) else rich_meta.get('commit_date'),
+                "commit_message_preview": (rich_meta.get('commit_message') or '')[:100] + "...",
+                "custom_metadata": rich_meta.get('custom_metadata'),
+                "content_preview": core_chunk.get('document', '')[:150] + "..."
             }
             sources_data.append({k: v for k, v in source_info.items() if v is not None})
 
         if format == "json":
             output_data = {"answer": llm_response, "sources": sources_data}
             try:
-                return json.dumps(output_data, indent=2)
+                return json.dumps(output_data, indent=2, default=str)
             except Exception as e:
-                    logger.error(f"Failed to serialize response to JSON: {e}")
-                    return self._format_error_response("Failed to format response as JSON.", "text")
-        else:
+                logger.error(f"Failed to serialize response to JSON: {e}")
+                return self._format_error_response("Failed to format response as JSON.", "text")
+        else: # Text format
             response_text = f"Answer:\n{llm_response}\n\n"
             if sources_data:
                 response_text += "Sources Used:\n"
                 for i, source in enumerate(sources_data):
-                    response_text += f"  {i+1}. {source.get('file_path', 'Unknown source')}"
-                    if source.get('start_line'): response_text += f":{source['start_line']}"
-                    if source.get('score') is not None:
-                            response_text += f" (Score: {source['score']:.4f})"
-                    elif source.get('distance') is not None:
-                            response_text += f" (Distance: {source['distance']:.4f})"
-                    response_text += "\n"
+                    line = f"  {i+1}. {source.get('repo_name', '')}/{source.get('file_path', 'Unknown source')}"
+                    if source.get('start_line'): line += f":{source['start_line']}"
+                    if source.get('commit_hash'): line += f" (Commit: {source['commit_hash'][:7]})"
+                    if source.get('score') is not None: line += f" (Score: {source['score']:.4f})"
+                    elif source.get('distance') is not None: line += f" (Distance: {source['distance']:.4f})"
+                    response_text += line + "\n"
+                    extra_info = []
+                    if source.get('commit_author_name'): extra_info.append(f"Author: {source['commit_author_name']}")
+                    if source.get('commit_date'): extra_info.append(f"Date: {source['commit_date']}")
+                    if extra_info: response_text += f"     [{', '.join(extra_info)}]\n"
             else:
-                    if "Could not find relevant context" not in llm_response and "context was too long" not in llm_response:
-                        response_text += "Sources Used: None\n"
+                if "Could not find relevant context" not in llm_response and "context was too long" not in llm_response:
+                    response_text += "Sources Used: None\n"
             return response_text
 
+    # _format_error_response (unchanged)
     def _format_error_response(self, error_message: str, format: str) -> str:
         """Formats an error message in text or JSON."""
         if format == "json":
