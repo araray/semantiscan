@@ -149,19 +149,24 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
 @click.option('--verbosity', type=click.Choice(['debug', 'verbose', 'normal', 'silent'], case_sensitive=False), default='normal', help='Set console output verbosity.')
 # Core Overrides
 @click.option('--db-path', type=click.Path(), help='Override vector database path.')
-@click.option('--db-collection-name', type=str, help='Override vector database collection name.') # Added
+@click.option('--db-collection-name', type=str, help='Override vector database collection name.')
 @click.option('--embedding-model', help='Override default embedding model key.')
 @click.option('--llm-provider', help='Override default LLM provider key.')
 # Metadata Store Overrides
 @click.option('--metadata-store-enable/--no-metadata-store-enable', 'metadata_store_enable_flag', default=None, help='Enable/disable external metadata store.')
 @click.option('--metadata-store-path', type=click.Path(), help='Override external metadata store path (SQLite).')
-@click.option('--metadata-store-table-name', type=str, help='Override external metadata store table name.') # Added
+@click.option('--metadata-store-table-name', type=str, help='Override external metadata store table name.')
 # Retrieval Overrides
 @click.option('--top-k', type=int, help='Override retrieval top_k.')
 @click.option('--hybrid-search/--no-hybrid-search', 'hybrid_search_flag', default=None, help='Enable/disable hybrid search.')
 @click.option('--enrich-metadata/--no-enrich-metadata', 'enrich_metadata_flag', default=None, help='Enable/disable context enrichment with external metadata.')
 @click.option('--bm25-k1', type=float, help='Override BM25 k1 parameter.')
 @click.option('--bm25-b', type=float, help='Override BM25 b parameter.')
+# Query/Output Overrides
+@click.option('--rewrite-query/--no-rewrite-query', 'rewrite_query_flag', default=None, help='Enable/disable LLM query rewriting for the ask command.')
+# --- Add Show Sources Flag ---
+@click.option('--show-sources/--no-show-sources', 'show_sources_flag', default=None, help='Show/hide the Sources Used section in text output.')
+# --- End Show Sources Flag ---
 # Logging File Overrides
 @click.option('--log-dir', type=click.Path(), help='Override log directory.')
 @click.option('--log-filename', help='Override log filename template.')
@@ -177,17 +182,19 @@ def cli(
     config_path: Optional[str],
     verbosity: str,
     db_path: Optional[str],
-    db_collection_name: Optional[str], # Added
+    db_collection_name: Optional[str],
     embedding_model: Optional[str],
     llm_provider: Optional[str],
     metadata_store_enable_flag: Optional[bool],
     metadata_store_path: Optional[str],
-    metadata_store_table_name: Optional[str], # Added
+    metadata_store_table_name: Optional[str],
     top_k: Optional[int],
     hybrid_search_flag: Optional[bool],
     enrich_metadata_flag: Optional[bool],
     bm25_k1: Optional[float],
     bm25_b: Optional[float],
+    rewrite_query_flag: Optional[bool],
+    show_sources_flag: Optional[bool], # Added show_sources flag param
     log_dir: Optional[str],
     log_filename: Optional[str],
     log_level_file: Optional[str],
@@ -207,11 +214,12 @@ def cli(
     try:
         app_config = load_config(
             config_path=config_path,
+            # Pass all overrides to the loader
             db_path_override=db_path,
-            db_collection_name_override=db_collection_name, # Pass new override
+            db_collection_name_override=db_collection_name,
             metadata_store_enable_override=metadata_store_enable_flag,
             metadata_store_path_override=metadata_store_path,
-            metadata_store_table_name_override=metadata_store_table_name, # Pass new override
+            metadata_store_table_name_override=metadata_store_table_name,
             embedding_model_override=embedding_model,
             llm_provider_override=llm_provider,
             top_k_override=top_k,
@@ -219,6 +227,8 @@ def cli(
             enrich_metadata_override=enrich_metadata_flag,
             bm25_k1_override=bm25_k1,
             bm25_b_override=bm25_b,
+            rewrite_query_override=rewrite_query_flag,
+            show_sources_override=show_sources_flag, # Pass show_sources override
             log_dir_override=log_dir,
             log_filename_override=log_filename,
             log_level_file_override=log_level_file,

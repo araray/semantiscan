@@ -11,7 +11,7 @@ src
 old-docs/
 .localflow/
 next/
-#config.toml
+config.toml
 !examples/config.yaml
 tree.txt
 .auto
