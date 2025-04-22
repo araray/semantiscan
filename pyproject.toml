@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.7.0"
+version = "0.8.0"
 description = "RAG system for codebase querying"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
