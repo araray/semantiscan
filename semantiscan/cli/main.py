@@ -160,7 +160,8 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
 @click.option('--metadata-store-enable/--no-metadata-store-enable', 'metadata_store_enable_flag', default=None, help='Enable/disable external metadata store.')
 @click.option('--metadata-store-path', type=click.Path(), help='Override external metadata store path (SQLite).')
 @click.option('--metadata-store-table-name', type=str, help='Override external metadata store table name.')
-@click.option('--metadata-log-table-name', type=str, help='Override metadata ingestion log table name.') # New override
+@click.option('--metadata-log-table-name', type=str, help='Override metadata ingestion log table name.')
+@click.option('--metadata-file-history-table-name', type=str, help='Override metadata file history table name.') # New override
 # Retrieval Overrides
 @click.option('--top-k', type=int, help='Override retrieval top_k.')
 @click.option('--hybrid-search/--no-hybrid-search', 'hybrid_search_flag', default=None, help='Enable/disable hybrid search.')
@@ -181,7 +182,7 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
 # --- Git Ingestion Overrides ---
 @click.option(
     '--ingestion-mode',
-    type=click.Choice(['snapshot', 'historical', 'incremental'], case_sensitive=False),
+    type=click.Choice(['snapshot', 'historical', 'historical_delta', 'incremental'], case_sensitive=False), # Added 'historical_delta'
     default=None,
     help="Override default Git ingestion mode."
 )
@@ -191,7 +192,14 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
     default=None,
     help="Override default starting reference for historical ingestion."
 )
-# --- End Git Ingestion Overrides ---
+# --- New Override ---
+@click.option(
+    '--embedding-workers',
+    type=click.IntRange(min=1), # Ensure at least 1 worker
+    default=None,
+    help="Override number of parallel embedding workers."
+)
+# --- End New Override ---
 @click.version_option(package_name='semantiscan')
 @pass_global_context
 def cli(
@@ -206,7 +214,8 @@ def cli(
     metadata_store_enable_flag: Optional[bool],
     metadata_store_path: Optional[str],
     metadata_store_table_name: Optional[str],
-    metadata_log_table_name: Optional[str], # Added parameter
+    metadata_log_table_name: Optional[str],
+    metadata_file_history_table_name: Optional[str], # Added parameter
     top_k: Optional[int],
     hybrid_search_flag: Optional[bool],
     enrich_metadata_flag: Optional[bool],
@@ -221,16 +230,18 @@ def cli(
     no_log_file: Optional[bool],
     use_gitignore_flag: Optional[bool],
     # --- Git Ingestion Override Parameters ---
-    ingestion_mode: Optional[Literal['snapshot', 'historical', 'incremental']],
-    historical_start_ref: Optional[str]
+    ingestion_mode: Optional[Literal['snapshot', 'historical', 'historical_delta', 'incremental']], # Updated Literal
+    historical_start_ref: Optional[str],
+    embedding_workers: Optional[int] # Added parameter
     # --- End Git Ingestion Override Parameters ---
 ):
     """
-    Semantiscan v2: Query your Git codebase using RAG with history awareness.
+    Semantiscan: Query your Git codebase using RAG with history awareness.
 
     Use 'ingest --repo-name <name> <path>' to process repositories,
     'ask <query>' to ask questions, 'config' to inspect settings,
     and 'prompt' to manage prompt templates.
+    Supports parallel processing and delta ingestion modes.
     """
     gctx.verbosity = verbosity
 
@@ -244,7 +255,8 @@ def cli(
             metadata_store_enable_override=metadata_store_enable_flag,
             metadata_store_path_override=metadata_store_path,
             metadata_store_table_name_override=metadata_store_table_name,
-            metadata_store_log_table_name_override=metadata_log_table_name, # Pass override
+            metadata_store_log_table_name_override=metadata_log_table_name,
+            metadata_store_file_history_table_name_override=metadata_file_history_table_name, # Pass override
             embedding_model_override=embedding_model,
             llm_provider_override=llm_provider,
             prompt_template_path_override=prompt_template_path,
@@ -263,7 +275,8 @@ def cli(
             use_gitignore_override=use_gitignore_flag,
             # --- Pass Git Ingestion Overrides ---
             ingestion_mode_override=ingestion_mode,
-            historical_start_ref_override=historical_start_ref
+            historical_start_ref_override=historical_start_ref,
+            embedding_workers_override=embedding_workers # Pass override
             # --- End Pass Git Ingestion Overrides ---
         )
         gctx.config = app_config
