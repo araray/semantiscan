@@ -12,13 +12,21 @@ logger = logging.getLogger(__name__)
 class MetadataStoreClient:
     """
     Client for interacting with an external metadata store (SQLite).
-    Stores richer metadata linked to chunks by their ID and tracks
-    ingestion progress per repository/branch.
+    Stores richer metadata linked to chunks by their ID, tracks
+    ingestion progress per repository/branch, and records file
+    change history per commit.
     """
     DEFAULT_CHUNK_TABLE_NAME = "chunk_metadata"
     DEFAULT_LOG_TABLE_NAME = "ingestion_log"
+    # --- New Default ---
+    DEFAULT_FILE_HISTORY_TABLE_NAME = "file_history"
 
-    def __init__(self, db_path: Path, chunk_table_name: str = DEFAULT_CHUNK_TABLE_NAME, log_table_name: str = DEFAULT_LOG_TABLE_NAME):
+    def __init__(self,
+                 db_path: Path,
+                 chunk_table_name: str = DEFAULT_CHUNK_TABLE_NAME,
+                 log_table_name: str = DEFAULT_LOG_TABLE_NAME,
+                 file_history_table_name: str = DEFAULT_FILE_HISTORY_TABLE_NAME # Added parameter
+                 ):
         """
         Initializes the SQLite client and creates tables if they don't exist.
 
@@ -26,14 +34,18 @@ class MetadataStoreClient:
             db_path: Path to the SQLite database file.
             chunk_table_name: Name of the table to store rich chunk metadata.
             log_table_name: Name of the table to store ingestion progress.
+            file_history_table_name: Name of the table to store file change history.
         """
         self.db_path = db_path
         self.chunk_table_name = chunk_table_name
         self.log_table_name = log_table_name
+        # --- Store new table name ---
+        self.file_history_table_name = file_history_table_name
         self.conn: Optional[sqlite3.Connection] = None
         self._connect()
         self._create_chunk_table()
-        self._create_log_table() # Create the new log table
+        self._create_log_table()
+        self._create_file_history_table() # Create the new history table
 
     def _connect(self):
         """Establishes connection to the SQLite database."""
@@ -69,16 +81,16 @@ class MetadataStoreClient:
             cursor.execute(sql, params)
             # No commit needed due to isolation_level=None (autocommit)
             logger.debug(f"Executed SQL: {sql} with params: {params}")
+            # Return cursor for potential fetching
+            return cursor
         except sqlite3.Error as e:
             logger.error(f"Failed to execute SQL: {sql} with params {params}. Error: {e}", exc_info=True)
             raise
 
     def _create_chunk_table(self):
         """Creates the chunk metadata table if it doesn't exist."""
-        if not self.conn: return # Connection checked in _execute_sql
+        if not self.conn: return
 
-        # Define columns carefully. Use TEXT for flexibility, especially for JSON blobs.
-        # chunk_id is the primary key linking to ChromaDB.
         create_table_sql = f"""
         CREATE TABLE IF NOT EXISTS {self.chunk_table_name} (
             chunk_id TEXT PRIMARY KEY,
@@ -98,14 +110,11 @@ class MetadataStoreClient:
             logger.debug(f"Ensured chunk metadata table '{self.chunk_table_name}' exists.")
         except Exception as e:
             logger.error(f"Failed to ensure chunk metadata table '{self.chunk_table_name}' exists: {e}")
-            # Decide if this is fatal
 
-    # --- New Method: Create Log Table ---
     def _create_log_table(self):
         """Creates the ingestion log table if it doesn't exist."""
-        if not self.conn: return # Connection checked in _execute_sql
+        if not self.conn: return
 
-        # repo_name and branch_name form a composite primary key
         create_table_sql = f"""
         CREATE TABLE IF NOT EXISTS {self.log_table_name} (
             repo_name TEXT NOT NULL,
@@ -120,15 +129,41 @@ class MetadataStoreClient:
             logger.debug(f"Ensured ingestion log table '{self.log_table_name}' exists.")
         except Exception as e:
             logger.error(f"Failed to ensure ingestion log table '{self.log_table_name}' exists: {e}")
+
+    # --- New Method: Create File History Table ---
+    def _create_file_history_table(self):
+        """Creates the file history table if it doesn't exist."""
+        if not self.conn: return
+
+        # repo_name, file_path, commit_hash form the primary key
+        # status: 'A', 'M', 'D', 'R', 'T'
+        create_table_sql = f"""
+        CREATE TABLE IF NOT EXISTS {self.file_history_table_name} (
+            repo_name TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            commit_hash TEXT NOT NULL,
+            status TEXT NOT NULL, -- 'A', 'M', 'D', 'R', 'T'
+            timestamp TIMESTAMP NOT NULL,
+            PRIMARY KEY (repo_name, file_path, commit_hash)
+        );
+        """
+        # Optional: Add indices for faster lookups if needed for future retrieval logic
+        create_index_sql_1 = f"CREATE INDEX IF NOT EXISTS idx_{self.file_history_table_name}_repo_file ON {self.file_history_table_name} (repo_name, file_path);"
+        create_index_sql_2 = f"CREATE INDEX IF NOT EXISTS idx_{self.file_history_table_name}_commit ON {self.file_history_table_name} (commit_hash);"
+
+        try:
+            self._execute_sql(create_table_sql)
+            self._execute_sql(create_index_sql_1)
+            self._execute_sql(create_index_sql_2)
+            logger.debug(f"Ensured file history table '{self.file_history_table_name}' and indices exist.")
+        except Exception as e:
+            logger.error(f"Failed to ensure file history table '{self.file_history_table_name}' exists: {e}")
             # Decide if this is fatal
 
     def add_metadata_batch(self, metadata_list: List[Dict[str, Any]]):
         """
         Adds or updates rich chunk metadata for a batch of chunks.
-
-        Args:
-            metadata_list: A list of dictionaries, where each dictionary
-                           must contain 'chunk_id' and other rich metadata fields.
+        (Implementation remains the same as before)
         """
         if not self.conn:
             logger.error("Cannot add chunk metadata, no database connection.")
@@ -151,31 +186,26 @@ class MetadataStoreClient:
                 logger.warning("Skipping metadata item missing 'chunk_id'.")
                 continue
 
-            # Separate known columns from custom ones
             known_values = {key: item.get(key) for key in expected_keys if key != "chunk_id"}
             custom_values = {key: value for key, value in item.items() if key not in expected_keys and key != "chunk_id"}
 
-            # Serialize custom metadata to JSON string
             custom_metadata_json = None
             if custom_values:
                 try:
-                    # Ensure datetime objects are handled correctly if present in custom data
                     custom_metadata_json = json.dumps(custom_values, default=str)
                 except TypeError as e:
                     logger.warning(f"Could not serialize custom metadata for chunk {chunk_id} to JSON: {e}. Storing as string representation.")
-                    custom_metadata_json = str(custom_values) # Fallback
+                    custom_metadata_json = str(custom_values)
 
-            # Prepare tuple for insertion/replacement
-            # Ensure datetime objects are passed directly, SQLite handles them
             row_tuple = (
                 chunk_id,
                 known_values.get("commit_hash"),
                 known_values.get("author_name"),
                 known_values.get("author_email"),
-                known_values.get("commit_date"), # Pass datetime object directly
+                known_values.get("commit_date"),
                 known_values.get("committer_name"),
                 known_values.get("committer_email"),
-                known_values.get("committer_date"), # Pass datetime object directly
+                known_values.get("committer_date"),
                 known_values.get("commit_message"),
                 custom_metadata_json
             )
@@ -185,7 +215,6 @@ class MetadataStoreClient:
             logger.warning("No valid chunk metadata rows prepared for insertion.")
             return
 
-        # Use INSERT OR REPLACE to handle updates based on primary key (chunk_id)
         insert_sql = f"""
         INSERT OR REPLACE INTO {self.chunk_table_name} (
             chunk_id, commit_hash, author_name, author_email, commit_date,
@@ -199,18 +228,12 @@ class MetadataStoreClient:
             logger.info(f"Successfully added/updated chunk metadata for {len(rows_to_insert)} chunks.")
         except sqlite3.Error as e:
             logger.error(f"Failed to add chunk metadata batch to table '{self.chunk_table_name}': {e}", exc_info=True)
-            # Optionally raise error or handle partial failures
+
 
     def get_metadata_batch(self, chunk_ids: List[str]) -> Dict[str, Dict[str, Any]]:
         """
         Retrieves rich chunk metadata for a list of chunk IDs.
-
-        Args:
-            chunk_ids: A list of chunk IDs to retrieve metadata for.
-
-        Returns:
-            A dictionary mapping chunk IDs to their rich metadata dictionaries.
-            Returns empty dict if connection fails or no IDs provided.
+        (Implementation remains the same as before)
         """
         if not self.conn:
             logger.error("Cannot get chunk metadata, no database connection.")
@@ -220,34 +243,30 @@ class MetadataStoreClient:
 
         logger.debug(f"Retrieving rich chunk metadata for {len(chunk_ids)} chunk IDs...")
         results = {}
-        # Use placeholders for safe query construction
         placeholders = ','.join('?' * len(chunk_ids))
         select_sql = f"SELECT * FROM {self.chunk_table_name} WHERE chunk_id IN ({placeholders});"
 
         try:
-            cursor = self.conn.cursor()
-            cursor.execute(select_sql, chunk_ids)
-            rows = cursor.fetchall() # Fetch all matching rows
+            cursor = self._execute_sql(select_sql, chunk_ids) # Use helper
+            rows = cursor.fetchall()
 
             for row in rows:
-                row_dict = dict(row) # Convert Row object to dict
+                row_dict = dict(row)
                 chunk_id = row_dict.get("chunk_id")
                 if not chunk_id: continue
 
-                # Deserialize custom_metadata if present
                 custom_metadata_json = row_dict.pop("custom_metadata", None)
                 if custom_metadata_json:
                     try:
                         custom_data = json.loads(custom_metadata_json)
-                        # Ensure custom_data is a dict before updating
                         if isinstance(custom_data, dict):
-                            row_dict.update(custom_data) # Merge custom data back
+                            row_dict.update(custom_data)
                         else:
                             logger.warning(f"Decoded custom_metadata for chunk {chunk_id} is not a dictionary, storing under 'custom_metadata_decoded'. Type: {type(custom_data)}")
                             row_dict["custom_metadata_decoded"] = custom_data
                     except json.JSONDecodeError:
                         logger.warning(f"Could not decode custom_metadata JSON for chunk {chunk_id}. Leaving as string.")
-                        row_dict["custom_metadata_raw"] = custom_metadata_json # Store raw if needed
+                        row_dict["custom_metadata_raw"] = custom_metadata_json
 
                 results[chunk_id] = row_dict
 
@@ -258,17 +277,10 @@ class MetadataStoreClient:
             logger.error(f"Failed to retrieve chunk metadata batch from table '{self.chunk_table_name}': {e}", exc_info=True)
             return {}
 
-    # --- New Method: Get Last Ingested Commit ---
     def get_last_ingested_commit(self, repo_name: str, branch_name: str) -> Optional[str]:
         """
         Retrieves the last successfully ingested commit hash for a given repo and branch.
-
-        Args:
-            repo_name: The unique name of the repository.
-            branch_name: The name of the branch.
-
-        Returns:
-            The commit hash as a string, or None if no record is found or an error occurs.
+        (Implementation remains the same as before)
         """
         if not self.conn:
             logger.error("Cannot get last ingested commit, no database connection.")
@@ -280,8 +292,7 @@ class MetadataStoreClient:
         WHERE repo_name = ? AND branch_name = ?;
         """
         try:
-            cursor = self.conn.cursor()
-            cursor.execute(select_sql, (repo_name, branch_name))
+            cursor = self._execute_sql(select_sql, (repo_name, branch_name)) # Use helper
             result = cursor.fetchone()
             if result:
                 commit_hash = result["last_ingested_commit_hash"]
@@ -294,42 +305,107 @@ class MetadataStoreClient:
             logger.error(f"Failed to retrieve last ingested commit for '{repo_name}/{branch_name}': {e}", exc_info=True)
             return None
 
-    # --- New Method: Update Last Ingested Commit ---
     def update_last_ingested_commit(self, repo_name: str, branch_name: str, commit_hash: str):
         """
         Inserts or updates the record for the last ingested commit for a repo/branch.
-
-        Args:
-            repo_name: The unique name of the repository.
-            branch_name: The name of the branch.
-            commit_hash: The hash of the commit that was just successfully processed.
+        (Implementation remains the same as before)
         """
         if not self.conn:
             logger.error("Cannot update last ingested commit, no database connection.")
             return
 
-        timestamp = datetime.now(tz=timezone.utc) # Use timezone-aware UTC timestamp
+        timestamp = datetime.now(tz=timezone.utc)
 
-        # Use INSERT OR REPLACE to handle both initial insertion and updates
         update_sql = f"""
         INSERT OR REPLACE INTO {self.log_table_name} (
             repo_name, branch_name, last_ingested_commit_hash, last_ingested_timestamp
         ) VALUES (?, ?, ?, ?);
         """
         try:
-            self._execute_sql(update_sql, (repo_name, branch_name, commit_hash, timestamp))
+            self._execute_sql(update_sql, (repo_name, branch_name, commit_hash, timestamp)) # Use helper
             logger.info(f"Updated last ingested commit for '{repo_name}/{branch_name}' to {commit_hash[:7]} at {timestamp.isoformat()}")
         except Exception as e:
-            # Error is logged within _execute_sql
-            logger.error(f"Failed to update ingestion log for '{repo_name}/{branch_name}'.")
-            # Decide if this should raise an exception to halt the pipeline
+            logger.error(f"Failed to update ingestion log for '{repo_name}/{branch_name}'. Error: {e}")
+            # Decide if this should raise an exception
+
+    # --- New Method: Add File History Batch ---
+    def add_file_history_batch(self, history_entries: List[Dict[str, Any]]):
+        """
+        Adds file change history records for a batch of changes within a commit.
+
+        Args:
+            history_entries: A list of dictionaries, where each dictionary
+                             must contain 'repo_name', 'file_path', 'commit_hash',
+                             'status', and 'timestamp'.
+        """
+        if not self.conn:
+            logger.error("Cannot add file history, no database connection.")
+            return
+        if not history_entries:
+            logger.debug("Empty file history list provided, nothing to add.")
+            return
+
+        logger.info(f"Adding {len(history_entries)} file history records...")
+
+        rows_to_insert = []
+        required_keys = {"repo_name", "file_path", "commit_hash", "status", "timestamp"}
+
+        for entry in history_entries:
+            if not all(key in entry for key in required_keys):
+                logger.warning(f"Skipping file history entry missing required keys: {entry}")
+                continue
+
+            # Ensure timestamp is datetime object
+            ts = entry["timestamp"]
+            if not isinstance(ts, datetime):
+                 logger.warning(f"Invalid timestamp type ({type(ts)}) for file history entry: {entry}. Skipping.")
+                 continue
+
+            # Ensure status is valid? (Optional check)
+            valid_statuses = {'A', 'M', 'D', 'R', 'T'}
+            if entry["status"] not in valid_statuses:
+                 logger.warning(f"Invalid status '{entry['status']}' for file history entry: {entry}. Skipping.")
+                 continue
+
+            row_tuple = (
+                entry["repo_name"],
+                entry["file_path"],
+                entry["commit_hash"],
+                entry["status"],
+                ts # Pass datetime object directly
+            )
+            rows_to_insert.append(row_tuple)
+
+        if not rows_to_insert:
+            logger.warning("No valid file history rows prepared for insertion.")
+            return
+
+        # Use INSERT OR IGNORE because the primary key (repo, file, commit) should prevent duplicates
+        # If the same commit/file change is somehow processed twice, we just ignore the second attempt.
+        insert_sql = f"""
+        INSERT OR IGNORE INTO {self.file_history_table_name} (
+            repo_name, file_path, commit_hash, status, timestamp
+        ) VALUES (?, ?, ?, ?, ?);
+        """
+
+        try:
+            cursor = self.conn.cursor()
+            cursor.executemany(insert_sql, rows_to_insert)
+            # Check how many rows were actually changed (inserted)
+            changes = self.conn.total_changes
+            logger.info(f"Attempted to add {len(rows_to_insert)} file history records. Rows affected: {cursor.rowcount if cursor.rowcount != -1 else 'N/A'}. Total DB changes: {changes}")
+            if cursor.rowcount != -1 and cursor.rowcount < len(rows_to_insert):
+                 logger.warning(f"Some file history records might have been ignored due to existing primary keys (repo_name, file_path, commit_hash).")
+
+        except sqlite3.Error as e:
+            logger.error(f"Failed to add file history batch to table '{self.file_history_table_name}': {e}", exc_info=True)
+            # Optionally raise error or handle partial failures
+
 
     def close(self):
         """Closes the database connection."""
         if self.conn:
             try:
-                # Optional: Add checkpointing for WAL mode before closing
-                # self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 self.conn.close()
                 logger.info("Closed SQLite metadata store connection.")
             except sqlite3.Error as e:
