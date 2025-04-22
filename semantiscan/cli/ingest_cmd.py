@@ -1,8 +1,10 @@
+# semantiscan/cli/ingest_cmd.py
+
 import click
 import logging
 import sys
-from typing import Optional
-from pathlib import Path # Import Path
+from typing import Optional, Literal # Added Literal
+from pathlib import Path
 
 # Import pipeline and config loading
 from semantiscan.pipelines.ingest import IngestionPipeline
@@ -18,11 +20,10 @@ logger = logging.getLogger(__name__)
 @click.argument(
     'repo_path',
     type=click.Path(exists=True, file_okay=False, dir_okay=True, readable=True, resolve_path=True),
-    # help="Path to the Git repository directory to ingest." # Help moved to option
 )
 @click.option(
     '--repo-name',
-    required=True, # Make repo-name mandatory for v2
+    required=True,
     type=str,
     help="A unique name to identify this repository in the database."
 )
@@ -30,8 +31,22 @@ logger = logging.getLogger(__name__)
     '--git-ref',
     type=str,
     default=None, # Default handled by config loader
-    help="Git reference (branch, tag, commit hash) to ingest. Defaults to config or HEAD."
+    help="Target Git reference (branch, tag, commit hash) to ingest up to. Defaults to config or HEAD."
 )
+# --- New Options ---
+@click.option(
+    '--mode',
+    type=click.Choice(['snapshot', 'historical', 'incremental'], case_sensitive=False),
+    default=None, # Default will be taken from config
+    help="Ingestion mode: 'snapshot' (default), 'historical' (commit-by-commit), 'incremental' (new commits)."
+)
+@click.option(
+    '--from-commit',
+    type=str,
+    default=None,
+    help="Starting commit reference for '--mode historical'. Overrides automatic resume/start-from-beginning."
+)
+# --- End New Options ---
 @click.option(
     '--use-gitignore/--no-gitignore',
     'use_gitignore_override',
@@ -44,17 +59,20 @@ def ingest_cmd(
     repo_path: str,
     repo_name: str,
     git_ref: Optional[str],
+    mode: Optional[Literal['snapshot', 'historical', 'incremental']], # Updated type hint
+    from_commit: Optional[str], # New parameter
     use_gitignore_override: Optional[bool]
 ):
     """
-    Ingests files from a Git repository at a specific reference.
+    Ingests files from a Git repository.
 
-    Checks out the specified Git reference (branch, tag, commit),
-    scans the repository, chunks supported files, extracts Git metadata,
-    generates embeddings, and stores chunks and metadata.
+    Supports different modes:
+    - snapshot (default): Ingests the state at the target --git-ref.
+    - historical: Ingests commit-by-commit from --from-commit (or start/resume) up to --git-ref. Requires metadata store.
+    - incremental: Ingests new commits on the branch specified by --git-ref. Requires metadata store.
     """
     # Access config from global context
-    if not gctx.config: # Check if config exists
+    if not gctx.config:
         click.echo("Error: Configuration not found in context.", err=True)
         sys.exit(1)
     config: AppConfig = gctx.config
@@ -65,39 +83,68 @@ def ingest_cmd(
 
     repo_path_obj = Path(repo_path)
 
-    # --- Basic Git Repository Check ---
+    # Basic Git Repository Check
     if not is_git_repository(repo_path_obj):
         click.echo(f"Error: Path '{repo_path}' is not a valid Git repository.", err=True)
         sys.exit(1)
 
-    # Determine the effective git_ref to use
+    # Determine effective settings, applying CLI overrides over config
+    # Note: Config loader already handled global CLI overrides vs env vs file vs defaults.
+    # Here we apply command-specific overrides.
+    effective_mode = mode if mode is not None else config.ingestion.git.ingestion_mode
     effective_git_ref = git_ref if git_ref is not None else config.ingestion.git.default_ref
+    effective_start_ref = from_commit # Use CLI value if provided, otherwise pipeline handles logic
+
+    # --- Validation for historical/incremental modes ---
+    if effective_mode in ['historical', 'incremental'] and not config.metadata_store.enable:
+        click.echo(f"Error: Ingestion mode '{effective_mode}' requires the external metadata store to be enabled.", err=True)
+        click.echo("Please set 'metadata_store.enable = true' in your configuration.", err=True)
+        sys.exit(1)
+    if effective_mode != 'historical' and from_commit is not None:
+        click.echo("Warning: --from-commit flag is only used with --mode historical. Ignoring.", err=True)
+        effective_start_ref = None # Ensure it's not passed if mode isn't historical
+    # --- End Validation ---
+
+
     if not effective_git_ref: # Should have default from config, but safety check
-         click.echo("Error: No Git reference specified or found in configuration.", err=True)
+         click.echo("Error: No target Git reference specified (--git-ref) or found in configuration (ingestion.git.default_ref).", err=True)
          sys.exit(1)
 
 
     if verbosity != 'silent':
         click.echo(f"Starting ingestion for repository: '{repo_name}' ({repo_path})")
+        click.echo(f"Mode: '{effective_mode}'")
         click.echo(f"Target Git Reference: '{effective_git_ref}'")
+        if effective_mode == 'historical' and effective_start_ref:
+            click.echo(f"Historical Start Reference (override): '{effective_start_ref}'")
 
-    # Apply CLI overrides for this specific ingest run
+
+    # Apply CLI overrides for settings like use_gitignore
     ingest_config = config.model_copy(deep=True)
     if use_gitignore_override is not None:
         logger.info(f"Overriding use_gitignore setting with CLI value: {use_gitignore_override}")
         ingest_config.discovery.use_gitignore = use_gitignore_override
-    # Note: git_ref is passed directly to the pipeline, not via config override here
+    # Override the mode in the config passed to the pipeline
+    ingest_config.ingestion.git.ingestion_mode = effective_mode
+    # Override historical start ref in config (pipeline might use this or the direct arg)
+    ingest_config.ingestion.git.historical_start_ref = effective_start_ref
+
 
     try:
         # Initialize pipeline with potentially modified config and pass progress context
         pipeline = IngestionPipeline(ingest_config, progress_context=progress)
 
-        # Run the pipeline, passing the repo path, name, and ref
+        # --- Updated pipeline call ---
+        # Pass the effective mode and start ref directly as well,
+        # allowing the pipeline to prioritize these direct args if needed.
         pipeline.run(
-            repo_path=repo_path_obj, # Pass Path object
+            repo_path=repo_path_obj,
             repo_name=repo_name,
-            git_ref=effective_git_ref
+            target_ref=effective_git_ref, # Renamed for clarity in pipeline
+            mode=effective_mode,
+            start_ref_override=effective_start_ref # Pass the specific start ref if provided
         )
+        # --- End Updated pipeline call ---
 
         # Summary is printed by the pipeline itself
         if verbosity != 'silent':
@@ -107,6 +154,7 @@ def ingest_cmd(
         # Catch unexpected errors in the command itself
         logger.critical(f"Ingestion command failed unexpectedly: {e}", exc_info=True)
         # Ensure error message is printed even if progress bar was active
-        print(f"\nError: An unexpected error occurred during ingestion: {e}", file=sys.stderr)
-        print("Please check the logs for more details.", file=sys.stderr)
+        # Use click.echo for consistency, print might interfere with rich progress
+        click.echo(f"\nError: An unexpected error occurred during ingestion: {e}", err=True)
+        click.echo("Please check the logs for more details.", err=True)
         sys.exit(1)
