@@ -9,12 +9,13 @@ from dotenv import load_dotenv
 import logging
 from copy import deepcopy
 from pydantic import ValidationError
+import cpuinfo # Import cpuinfo to get CPU count
 
-# Import the Pydantic models
+# Import the Pydantic models and helper function
 from semantiscan.config.models import (
     AppConfig, DatabaseConfig, EmbeddingsConfig, ChunkingConfig,
     LLMConfig, RetrievalConfig, LoggingConfig, DiscoveryConfig,
-    MetadataStoreConfig, IngestionConfig
+    MetadataStoreConfig, IngestionConfig, get_default_worker_count
 )
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "path": "./semantiscan_metadata.sqlite",
         "connection_string": None,
         "table_name": "chunk_metadata",
-        "ingestion_log_table_name": "ingestion_log", # Added default
+        "ingestion_log_table_name": "ingestion_log",
+        "file_history_table_name": "file_history", # Added default
     },
     "embeddings": {
         "default_model": "local_minilm",
@@ -76,9 +78,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "commit_message_filter_regex": [],
             "enable_commit_llm_analysis": False,
             "commit_llm_provider_key": None,
-            "ingestion_mode": "snapshot", # Added default
-            "historical_start_ref": None, # Added default
-        }
+            "ingestion_mode": "snapshot", # Default remains snapshot
+            "historical_start_ref": None,
+        },
+        "embedding_workers": get_default_worker_count(), # Added default worker count
     },
     "llm": {
         "default_provider": "ollama_llama3",
@@ -138,7 +141,7 @@ def merge_configs(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, A
             merged[key] = value
     return merged
 
-# --- Updated Function Signature (added ingestion mode/ref overrides) ---
+# --- Updated Function Signature (added embedding_workers_override) ---
 def load_config(
     config_path: Optional[str] = None,
     # CLI Overrides
@@ -147,7 +150,8 @@ def load_config(
     metadata_store_enable_override: Optional[bool] = None,
     metadata_store_path_override: Optional[str] = None,
     metadata_store_table_name_override: Optional[str] = None,
-    metadata_store_log_table_name_override: Optional[str] = None, # Added override
+    metadata_store_log_table_name_override: Optional[str] = None,
+    metadata_store_file_history_table_name_override: Optional[str] = None, # Added override
     embedding_model_override: Optional[str] = None,
     llm_provider_override: Optional[str] = None,
     prompt_template_path_override: Optional[str] = None,
@@ -165,8 +169,9 @@ def load_config(
     log_file_enabled_override: Optional[bool] = None,
     use_gitignore_override: Optional[bool] = None,
     # --- Git Ingestion Overrides ---
-    ingestion_mode_override: Optional[Literal['snapshot', 'historical', 'incremental']] = None,
-    historical_start_ref_override: Optional[str] = None
+    ingestion_mode_override: Optional[Literal['snapshot', 'historical', 'historical_delta', 'incremental']] = None, # Updated Literal
+    historical_start_ref_override: Optional[str] = None,
+    embedding_workers_override: Optional[int] = None # Added override
     # --- End Git Ingestion Overrides ---
 ) -> Tuple[AppConfig, Optional[Path]]: # Return AppConfig and Path (or None)
     """
@@ -235,11 +240,12 @@ def load_config(
             elif cast_type == float: return float(value)
             elif cast_type == list: return [item.strip() for item in value.split(',') if item.strip()]
             # --- Handle Literal type for ingestion_mode ---
-            elif cast_type == Literal['snapshot', 'historical', 'incremental']:
-                if value.lower() in ['snapshot', 'historical', 'incremental']:
+            elif cast_type == Literal['snapshot', 'historical', 'historical_delta', 'incremental']: # Updated Literal
+                valid_modes = {'snapshot', 'historical', 'historical_delta', 'incremental'}
+                if value.lower() in valid_modes:
                     return value.lower()
                 else:
-                    logger.warning(f"Invalid value '{value}' for environment variable {var_name}. Expected 'snapshot', 'historical', or 'incremental'. Using default.")
+                    logger.warning(f"Invalid value '{value}' for environment variable {var_name}. Expected one of {valid_modes}. Using default.")
                     return default
             # --- End Literal handling ---
             else: return cast_type(value)
@@ -291,14 +297,23 @@ def load_config(
         "SEMANTISCAN_METADATA_LOG_TABLE_NAME",
         config_data["metadata_store"].get("ingestion_log_table_name")
     )
+    config_data["metadata_store"]["file_history_table_name"] = get_env_var( # Added env var
+        "SEMANTISCAN_METADATA_FILE_HISTORY_TABLE_NAME",
+        config_data["metadata_store"].get("file_history_table_name")
+    )
     config_data["ingestion"]["git"]["ingestion_mode"] = get_env_var(
         "SEMANTISCAN_GIT_INGESTION_MODE",
         config_data["ingestion"]["git"].get("ingestion_mode"),
-        cast_type=Literal['snapshot', 'historical', 'incremental'] # Use Literal for casting
+        cast_type=Literal['snapshot', 'historical', 'historical_delta', 'incremental'] # Updated Literal
     )
     config_data["ingestion"]["git"]["historical_start_ref"] = get_env_var(
         "SEMANTISCAN_GIT_HISTORICAL_START_REF",
         config_data["ingestion"]["git"].get("historical_start_ref")
+    )
+    config_data["ingestion"]["embedding_workers"] = get_env_var( # Added env var
+        "SEMANTISCAN_INGESTION_EMBEDDING_WORKERS",
+        config_data["ingestion"].get("embedding_workers"),
+        cast_type=int
     )
 
 
@@ -308,7 +323,8 @@ def load_config(
     if metadata_store_enable_override is not None: config_data["metadata_store"]["enable"] = metadata_store_enable_override
     if metadata_store_path_override is not None: config_data["metadata_store"]["path"] = metadata_store_path_override
     if metadata_store_table_name_override is not None: config_data["metadata_store"]["table_name"] = metadata_store_table_name_override
-    if metadata_store_log_table_name_override is not None: config_data["metadata_store"]["ingestion_log_table_name"] = metadata_store_log_table_name_override # Apply override
+    if metadata_store_log_table_name_override is not None: config_data["metadata_store"]["ingestion_log_table_name"] = metadata_store_log_table_name_override
+    if metadata_store_file_history_table_name_override is not None: config_data["metadata_store"]["file_history_table_name"] = metadata_store_file_history_table_name_override # Apply override
     if embedding_model_override is not None: config_data["embeddings"]["default_model"] = embedding_model_override
     if llm_provider_override is not None: config_data["llm"]["default_provider"] = llm_provider_override
     if prompt_template_path_override is not None: config_data["llm"]["prompt_template_path"] = prompt_template_path_override
@@ -328,6 +344,7 @@ def load_config(
     # --- Apply Git Ingestion Overrides ---
     if ingestion_mode_override is not None: config_data["ingestion"]["git"]["ingestion_mode"] = ingestion_mode_override
     if historical_start_ref_override is not None: config_data["ingestion"]["git"]["historical_start_ref"] = historical_start_ref_override
+    if embedding_workers_override is not None: config_data["ingestion"]["embedding_workers"] = embedding_workers_override # Apply override
     # --- End Apply Git Ingestion Overrides ---
 
 
@@ -344,12 +361,13 @@ def load_config(
         logger.info(f"Effective Vector DB Collection: {app_config.database.collection_name}")
         logger.info(f"External Metadata Store Enabled: {app_config.metadata_store.enable}")
         if app_config.metadata_store.enable:
-             logger.info(f"Metadata Store Type: {app_config.metadata_store.type}, Path/Conn: {app_config.metadata_store.path or app_config.metadata_store.connection_string}, Table: {app_config.metadata_store.table_name}, Log Table: {app_config.metadata_store.ingestion_log_table_name}")
+             logger.info(f"Metadata Store Type: {app_config.metadata_store.type}, Path/Conn: {app_config.metadata_store.path or app_config.metadata_store.connection_string}, Table: {app_config.metadata_store.table_name}, Log Table: {app_config.metadata_store.ingestion_log_table_name}, History Table: {app_config.metadata_store.file_history_table_name}") # Log new table name
         logger.info(f"Retrieval Metadata Enrichment Enabled: {app_config.retrieval.enrich_with_external_metadata}")
         logger.info(f"Query Rewriting Enabled: {app_config.llm.enable_query_rewriting}")
         logger.info(f"Show Sources in Text Output: {app_config.llm.show_sources_in_text}")
         logger.info(f"Effective Prompt Template Path: {app_config.llm.prompt_template_path}")
         logger.info(f"Effective Git Ingestion Mode: {app_config.ingestion.git.ingestion_mode}") # Log effective mode
+        logger.info(f"Effective Embedding Workers: {app_config.ingestion.embedding_workers}") # Log effective worker count
 
         return app_config, loaded_config_file_path
 
