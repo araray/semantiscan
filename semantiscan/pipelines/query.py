@@ -390,6 +390,7 @@ class QueryPipeline:
         if missing_placeholders:
             error_msg = f"Missing values for custom placeholders in prompt template: {missing_placeholders}. " \
                         f"Provide them using --set or --values-file."
+            logger.error(f"Rendered prompt: {rendered_prompt}")
             logger.error(error_msg)
             raise ValueError(error_msg) # Raise error to stop processing
 

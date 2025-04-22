@@ -133,7 +133,7 @@ default_strategy = "RecursiveSplitter"
 [llm]
 default_provider = "ollama_default"
 enable_query_rewriting = true
-query_rewrite_provider_key = "openai_o4_mini"
+query_rewrite_provider_key = "ollama_default"
 show_sources_in_text = false
 prompt_template_path = "prompts/default.tmpl"
 commit_analysis_prompt_template_path = "prompts/commit_analysis.tmpl"
