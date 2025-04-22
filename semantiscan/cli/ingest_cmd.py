@@ -33,43 +33,55 @@ logger = logging.getLogger(__name__)
     default=None, # Default handled by config loader
     help="Target Git reference (branch, tag, commit hash) to ingest up to. Defaults to config or HEAD."
 )
-# --- New Options ---
+# --- Updated Options ---
 @click.option(
     '--mode',
-    type=click.Choice(['snapshot', 'historical', 'incremental'], case_sensitive=False),
+    # --- Add 'historical_delta' to the choices ---
+    type=click.Choice(['snapshot', 'historical', 'historical_delta', 'incremental'], case_sensitive=False),
     default=None, # Default will be taken from config
-    help="Ingestion mode: 'snapshot' (default), 'historical' (commit-by-commit), 'incremental' (new commits)."
+    help="Ingestion mode: 'snapshot' (default), 'historical' (full snapshot per commit), 'historical_delta' (changed files per commit), 'incremental' (new commits)."
 )
 @click.option(
     '--from-commit',
     type=str,
     default=None,
-    help="Starting commit reference for '--mode historical'. Overrides automatic resume/start-from-beginning."
+    help="Starting commit reference for '--mode historical' or '--mode historical_delta'. Overrides automatic resume/start-from-beginning."
 )
-# --- End New Options ---
+# --- End Updated Options ---
 @click.option(
     '--use-gitignore/--no-gitignore',
     'use_gitignore_override',
     default=None,
     help='Override .gitignore processing for this ingest.'
 )
+# --- Added embedding_workers override specifically for ingest ---
+@click.option(
+    '--embedding-workers',
+    type=click.IntRange(min=1),
+    default=None,
+    help="Override number of parallel embedding workers for this ingest run."
+)
+# --- End added option ---
 @pass_global_context # Use the decorator
 def ingest_cmd(
     gctx: GlobalContext,
     repo_path: str,
     repo_name: str,
     git_ref: Optional[str],
-    mode: Optional[Literal['snapshot', 'historical', 'incremental']], # Updated type hint
-    from_commit: Optional[str], # New parameter
-    use_gitignore_override: Optional[bool]
+    # --- Update Literal type hint ---
+    mode: Optional[Literal['snapshot', 'historical', 'historical_delta', 'incremental']],
+    from_commit: Optional[str],
+    use_gitignore_override: Optional[bool],
+    embedding_workers: Optional[int] # Added parameter
 ):
     """
-    Ingests files from a Git repository.
+    Ingests files from a Git repository using parallel workers.
 
     Supports different modes:
     - snapshot (default): Ingests the state at the target --git-ref.
-    - historical: Ingests commit-by-commit from --from-commit (or start/resume) up to --git-ref. Requires metadata store.
-    - incremental: Ingests new commits on the branch specified by --git-ref. Requires metadata store.
+    - historical: Ingests commit-by-commit (full snapshot per commit). Requires metadata store.
+    - historical_delta: Ingests commit-by-commit (only changed files). Requires metadata store.
+    - incremental: Ingests new commits on a branch. Requires metadata store.
     """
     # Access config from global context
     if not gctx.config:
@@ -89,20 +101,22 @@ def ingest_cmd(
         sys.exit(1)
 
     # Determine effective settings, applying CLI overrides over config
-    # Note: Config loader already handled global CLI overrides vs env vs file vs defaults.
-    # Here we apply command-specific overrides.
+    # Config loader handles global overrides. Here we apply command-specific ones.
     effective_mode = mode if mode is not None else config.ingestion.git.ingestion_mode
     effective_git_ref = git_ref if git_ref is not None else config.ingestion.git.default_ref
     effective_start_ref = from_commit # Use CLI value if provided, otherwise pipeline handles logic
+    effective_workers = embedding_workers if embedding_workers is not None else config.ingestion.embedding_workers # Apply worker override
 
-    # --- Validation for historical/incremental modes ---
-    if effective_mode in ['historical', 'incremental'] and not config.metadata_store.enable:
+    # --- Validation for modes requiring metadata store ---
+    # --- Include 'historical_delta' in the check ---
+    if effective_mode in ['historical', 'historical_delta', 'incremental'] and not config.metadata_store.enable:
         click.echo(f"Error: Ingestion mode '{effective_mode}' requires the external metadata store to be enabled.", err=True)
         click.echo("Please set 'metadata_store.enable = true' in your configuration.", err=True)
         sys.exit(1)
-    if effective_mode != 'historical' and from_commit is not None:
-        click.echo("Warning: --from-commit flag is only used with --mode historical. Ignoring.", err=True)
-        effective_start_ref = None # Ensure it's not passed if mode isn't historical
+    # --- Check usage of --from-commit ---
+    if effective_mode not in ['historical', 'historical_delta'] and from_commit is not None:
+        click.echo(f"Warning: --from-commit flag is only used with --mode historical or --mode historical_delta. Ignoring.", err=True)
+        effective_start_ref = None # Ensure it's not passed if mode isn't historical/historical_delta
     # --- End Validation ---
 
 
@@ -115,17 +129,19 @@ def ingest_cmd(
         click.echo(f"Starting ingestion for repository: '{repo_name}' ({repo_path})")
         click.echo(f"Mode: '{effective_mode}'")
         click.echo(f"Target Git Reference: '{effective_git_ref}'")
-        if effective_mode == 'historical' and effective_start_ref:
+        click.echo(f"Embedding Workers: {effective_workers}") # Log worker count
+        if effective_mode in ['historical', 'historical_delta'] and effective_start_ref:
             click.echo(f"Historical Start Reference (override): '{effective_start_ref}'")
 
 
-    # Apply CLI overrides for settings like use_gitignore
+    # Apply CLI overrides for settings like use_gitignore and workers
     ingest_config = config.model_copy(deep=True)
     if use_gitignore_override is not None:
         logger.info(f"Overriding use_gitignore setting with CLI value: {use_gitignore_override}")
         ingest_config.discovery.use_gitignore = use_gitignore_override
-    # Override the mode in the config passed to the pipeline
+    # Override the mode and workers in the config passed to the pipeline
     ingest_config.ingestion.git.ingestion_mode = effective_mode
+    ingest_config.ingestion.embedding_workers = effective_workers # Set effective worker count
     # Override historical start ref in config (pipeline might use this or the direct arg)
     ingest_config.ingestion.git.historical_start_ref = effective_start_ref
 
