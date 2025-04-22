@@ -9,18 +9,22 @@ path = "/path/to/your/persistent/semantiscan_vector_db" # Example: ./data/vector
 # Name of the collection within ChromaDB for this project
 collection_name = "multi_repo_project"
 
-# --- External Metadata Store (Optional but Recommended for Rich Git Data) ---
+# --- External Metadata Store (Optional but Recommended for Rich Git Data & History Tracking) ---
 [metadata_store]
 # Enable this store for richer metadata (commit messages, authors, etc.)
-enable = true # Set to true to use it
+# REQUIRED for 'historical' and 'incremental' ingestion modes.
+enable = false # Set to true to use it
 # Type of external store ('sqlite' or 'postgresql' - pgsql future)
 type = "sqlite"
 # Path to the SQLite database file (REQUIRED if type is sqlite and enable is true)
 path = "/path/to/your/persistent/semantiscan_metadata.sqlite" # Example: ./data/metadata.sqlite
 # Connection string for PostgreSQL (REQUIRED if type is postgresql and enable is true)
 # connection_string = "postgresql://user:pass@host:port/dbname"
-# Name of the table within the store
+# Name of the table within the store for chunk metadata
 table_name = "chunk_metadata"
+# Name of the table to track ingestion progress per repo/branch
+ingestion_log_table_name = "ingestion_log" # New: Table for tracking last ingested commit
+
 
 # --- File Discovery ---
 [discovery]
@@ -45,6 +49,21 @@ excluded_files = [".DS_Store", "*.lock", "*.bkp"]
   enable_commit_llm_analysis = false
   # Key of the LLM provider (from [llm.providers]) to use for commit analysis.
   # commit_llm_provider_key = "openai_gpt35_for_commits" # Example
+
+  # --- New: Ingestion Mode Settings ---
+  # Mode determines how Git history is processed. Requires metadata_store.enable = true for historical/incremental.
+  # - 'snapshot': (Default) Ingest only the state at the specified --git-ref.
+  # - 'historical': Ingest commit-by-commit from a start point up to the specified --git-ref.
+  # - 'incremental': Ingest only new commits on a branch since the last recorded ingestion for that branch.
+  ingestion_mode = "snapshot" # Options: "snapshot", "historical", "incremental"
+
+  # Optional starting point for 'historical' mode.
+  # If None, historical mode starts from the first commit on the branch,
+  # or resumes from the last ingested commit recorded in the metadata store.
+  # Ignored for 'snapshot' and 'incremental' modes.
+  historical_start_ref = null # Example: "v1.0.0" or specific commit hash "a1b2c3d4"
+  # --- End New Settings ---
+
 
 # --- Embedding Model Configuration ---
 [embeddings]
@@ -88,39 +107,53 @@ default_strategy = "RecursiveSplitter"
   # --- ANTLR-based strategies ---
   [chunking.strategies.python_code]
   extensions = [".py", ".pyw"]
-  grammar = "Python3"
-  entry_points = ["classDef", "functionDef", "decorated"]
+  # Define a sequence: Try ANTLR first, fallback to RecursiveSplitter if ANTLR fails/not applicable
+  strategy_sequence = [
+      { grammar = "Python3", entry_points = ["classDef", "functionDef", "decorated"], hybrid_content = false },
+      { method = "RecursiveSplitter" }
+  ]
 
   [chunking.strategies.java_code]
   extensions = [".java"]
-  grammar = "Java"
-  entry_points = ["classDeclaration", "methodDeclaration", "interfaceDeclaration", "enumDeclaration", "constructorDeclaration"]
+  strategy_sequence = [
+      { grammar = "Java", entry_points = ["classDeclaration", "methodDeclaration", "interfaceDeclaration", "enumDeclaration", "constructorDeclaration"] },
+      { method = "RecursiveSplitter" }
+  ]
 
   # --- Format-specific strategies ---
   [chunking.strategies.yaml_config]
   extensions = [".yaml", ".yml"]
-  parser = "PyYAML"
+  strategy_sequence = [
+      { parser = "PyYAML" },
+      { method = "RecursiveSplitter" } # Fallback if YAML is invalid
+  ]
 
   [chunking.strategies.json_data]
   extensions = [".json"]
-  parser = "JSON"
+  strategy_sequence = [
+      { parser = "JSON" },
+      { method = "WholeFile" } # Fallback if JSON is invalid
+  ]
 
   [chunking.strategies.toml_config]
   extensions = [".toml"]
-  parser = "TOML"
+  strategy_sequence = [
+      { parser = "TOML" },
+      { method = "WholeFile" } # Fallback if TOML is invalid
+  ]
 
   # --- Agnostic strategies ---
   [chunking.strategies.markdown_docs]
   extensions = [".md", ".mkd", ".mdx"]
-  method = "RecursiveSplitter"
+  strategy_sequence = [ { method = "RecursiveSplitter" } ] # Only one method needed
 
   [chunking.strategies.plain_text]
   extensions = [".txt", ".rst", ".log"]
-  method = "LineSplitter"
+  strategy_sequence = [ { method = "LineSplitter" } ]
 
   [chunking.strategies.small_files]
   extensions = [".cfg", ".ini", ".env", ".gitignore", ".properties", ".xml", ".html", ".css", ".js"]
-  method = "WholeFile"
+  strategy_sequence = [ { method = "WholeFile" } ]
 
 [chunking.parameters]
   [chunking.parameters.RecursiveSplitter]
@@ -128,7 +161,7 @@ default_strategy = "RecursiveSplitter"
   chunk_overlap = 100
   [chunking.parameters.LineSplitter]
   lines_per_chunk = 50
-  [chunking.parameters.SubChunker]
+  [chunking.parameters.SubChunker] # Used internally for oversized chunks
   chunk_size = 500
   chunk_overlap = 50
 
@@ -141,9 +174,12 @@ default_provider = "ollama_llama3"
 # prompt_template_path = "./prompt_templates/git_aware_rag.tmpl" # Example path
 
 # Enable query rewriting using an LLM before retrieval?
-# enable_query_rewriting = false
+enable_query_rewriting = false
 # Key of the LLM provider (from [llm.providers]) to use for query rewriting.
 # query_rewrite_provider_key = "openai_gpt35_rewrite" # Example
+
+# Include 'Sources Used' section in text output?
+show_sources_in_text = true
 
 [llm.providers]
   [llm.providers.ollama_llama3]
@@ -153,6 +189,7 @@ default_provider = "ollama_llama3"
   parameters = { temperature = 0.5, num_ctx = 4096 }
   tokenizer_name = None
   context_buffer = 250
+  # max_context_tokens = 8192 # Optionally override inferred limit
 
   # Example: OpenAI GPT-4o for answers
   # [llm.providers.openai_gpt4o]
@@ -162,6 +199,7 @@ default_provider = "ollama_llama3"
   # parameters = { temperature = 0.1, max_tokens = 4096 }
   # tokenizer_name = "cl100k_base"
   # context_buffer = 500
+  # max_context_tokens = 128000 # Explicitly set if needed
 
   # Example: OpenAI GPT-3.5 for query rewriting or commit analysis
   # [llm.providers.openai_gpt35_rewrite]
@@ -183,13 +221,13 @@ bm25_k1 = 1.5
 bm25_b = 0.75
 # Fetch rich metadata from external store (if enabled) to provide more context to the LLM?
 # Requires [metadata_store].enable = true
-enrich_with_external_metadata = true
+enrich_with_external_metadata = false # Keep false unless metadata store is enabled
 
 
 # --- Logging Configuration ---
 [logging]
 # Console log level is primarily controlled by --verbosity flag. This is a fallback.
-# log_level_console = "INFO"
+log_level_console = "INFO"
 # File Logging Settings
 log_file_enabled = true
 log_directory = "./semantiscan_logs"
