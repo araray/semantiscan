@@ -31,7 +31,7 @@ log_format = "%(asctime)s [%(levelname)-8s] %(name)-25s - %(message)s (%(filenam
   default_ref = "main"
   commit_message_filter_regex = ['^Merge pull request #\d+ from .*', '^Merge branch .* into .*']
   enable_commit_llm_analysis = false
-  #commit_llm_provider_key = "ollama_default"
+  commit_llm_provider_key = "ollama_default"
 
 
 [embeddings]
@@ -132,10 +132,10 @@ default_strategy = "RecursiveSplitter"
 
 [llm]
 default_provider = "ollama_default"
-prompt_template_path = "./prompt_templates/git_aware_rag.tmpl"
 enable_query_rewriting = true
 query_rewrite_provider_key = "openai_o4_mini"
 show_sources_in_text = false
+prompt_template_path = "prompts/default.tmpl"
 
   [llm.providers.ollama_default]
   provider = "ollama"
