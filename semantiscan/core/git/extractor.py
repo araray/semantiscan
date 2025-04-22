@@ -4,7 +4,7 @@ import subprocess
 import logging
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple, Any
-from datetime import datetime
+from datetime import datetime, timezone
 import re
 
 logger = logging.getLogger(__name__)
@@ -107,14 +107,14 @@ def get_commit_details(repo_path: Path, ref: str = "HEAD") -> Optional[Dict[str,
         try:
             author_timestamp = int(author_timestamp_str)
             # Use timezone-aware UTC datetime objects for consistency
-            commit_date = datetime.fromtimestamp(author_timestamp, tz=datetime.timezone.utc)
+            commit_date = datetime.fromtimestamp(author_timestamp, tz=timezone.utc)
         except (ValueError, TypeError):
             logger.warning(f"Could not parse author timestamp '{author_timestamp_str}' for commit {commit_hash}. Setting date to None.")
             commit_date = None
 
         try:
             committer_timestamp = int(committer_timestamp_str)
-            committer_date = datetime.fromtimestamp(committer_timestamp, tz=datetime.timezone.utc)
+            committer_date = datetime.fromtimestamp(committer_timestamp, tz=timezone.utc)
         except (ValueError, TypeError):
              logger.warning(f"Could not parse committer timestamp '{committer_timestamp_str}' for commit {commit_hash}. Setting date to None.")
              committer_date = None

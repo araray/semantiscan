@@ -4,7 +4,7 @@ import sqlite3
 import logging
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 import json # For serializing complex types if needed
 
 logger = logging.getLogger(__name__)
@@ -308,7 +308,7 @@ class MetadataStoreClient:
             logger.error("Cannot update last ingested commit, no database connection.")
             return
 
-        timestamp = datetime.now(tz=datetime.timezone.utc) # Use timezone-aware UTC timestamp
+        timestamp = datetime.now(tz=timezone.utc) # Use timezone-aware UTC timestamp
 
         # Use INSERT OR REPLACE to handle both initial insertion and updates
         update_sql = f"""
