@@ -1,8 +1,10 @@
+# semantiscan/config/loaders.py
+
 import os
 import toml
 import json # Import json for --values-file support
 from pathlib import Path
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, Any, List, Tuple, Literal # Added Literal
 from dotenv import load_dotenv
 import logging
 from copy import deepcopy
@@ -17,7 +19,7 @@ from semantiscan.config.models import (
 
 logger = logging.getLogger(__name__)
 
-# Default configuration values (Unchanged)
+# Default configuration values (Updated)
 DEFAULT_CONFIG: Dict[str, Any] = {
     "database": {
         "type": "chromadb",
@@ -30,6 +32,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "path": "./semantiscan_metadata.sqlite",
         "connection_string": None,
         "table_name": "chunk_metadata",
+        "ingestion_log_table_name": "ingestion_log", # Added default
     },
     "embeddings": {
         "default_model": "local_minilm",
@@ -49,7 +52,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
     },
     "chunking": {
-        "default_strategy": "RecursiveSplitter", # Corrected key name
+        "default_strategy": "RecursiveSplitter",
         "strategies": {
                 "python_code": {"extensions": [".py", ".pyw"], "strategy_sequence": [{"grammar": "Python3", "entry_points": ["functionDef", "classDef", "decorated"], "hybrid_content": False}, {"method": "RecursiveSplitter"}]},
                 "java_code": {"extensions": [".java"], "strategy_sequence": [{"grammar": "Java", "entry_points": ["classDeclaration", "methodDeclaration", "interfaceDeclaration", "enumDeclaration", "constructorDeclaration"]}, {"method": "RecursiveSplitter"}]},
@@ -73,6 +76,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "commit_message_filter_regex": [],
             "enable_commit_llm_analysis": False,
             "commit_llm_provider_key": None,
+            "ingestion_mode": "snapshot", # Added default
+            "historical_start_ref": None, # Added default
         }
     },
     "llm": {
@@ -86,13 +91,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                 "context_buffer": 250,
                 "api_key_env": None,
                 "tokenizer_name": None,
-                "max_context_tokens": None, # Added default
+                "max_context_tokens": None,
             }
         },
         "prompt_template_path": None,
         "enable_query_rewriting": False,
         "query_rewrite_provider_key": None,
-        "show_sources_in_text": True, # Added default
+        "show_sources_in_text": True,
     },
     "retrieval": {
         "top_k": 10,
@@ -133,7 +138,7 @@ def merge_configs(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, A
             merged[key] = value
     return merged
 
-# --- Updated Function Signature ---
+# --- Updated Function Signature (added ingestion mode/ref overrides) ---
 def load_config(
     config_path: Optional[str] = None,
     # CLI Overrides
@@ -142,11 +147,10 @@ def load_config(
     metadata_store_enable_override: Optional[bool] = None,
     metadata_store_path_override: Optional[str] = None,
     metadata_store_table_name_override: Optional[str] = None,
+    metadata_store_log_table_name_override: Optional[str] = None, # Added override
     embedding_model_override: Optional[str] = None,
     llm_provider_override: Optional[str] = None,
-    # --- Add prompt template path override param ---
     prompt_template_path_override: Optional[str] = None,
-    # ---
     top_k_override: Optional[int] = None,
     hybrid_search_override: Optional[bool] = None,
     enrich_metadata_override: Optional[bool] = None,
@@ -160,6 +164,10 @@ def load_config(
     log_format_override: Optional[str] = None,
     log_file_enabled_override: Optional[bool] = None,
     use_gitignore_override: Optional[bool] = None,
+    # --- Git Ingestion Overrides ---
+    ingestion_mode_override: Optional[Literal['snapshot', 'historical', 'incremental']] = None,
+    historical_start_ref_override: Optional[str] = None
+    # --- End Git Ingestion Overrides ---
 ) -> Tuple[AppConfig, Optional[Path]]: # Return AppConfig and Path (or None)
     """
     Loads configuration from multiple sources with precedence:
@@ -174,25 +182,24 @@ def load_config(
     """
     # 1. Start with defaults
     config_data = deepcopy(DEFAULT_CONFIG)
-    loaded_config_file_path: Optional[Path] = None # Variable to store the loaded path
+    loaded_config_file_path: Optional[Path] = None
 
     # 2. Load from config file (Unchanged)
     loaded_from_file = False
     if config_path:
-        file_path = Path(config_path).resolve() # Resolve the path
+        file_path = Path(config_path).resolve()
         if file_path.exists():
             try:
                 file_config = toml.load(file_path)
                 config_data = merge_configs(config_data, file_config)
                 loaded_from_file = True
-                loaded_config_file_path = file_path # Store the path
+                loaded_config_file_path = file_path
                 logger.info(f"Loaded configuration from specified file: {file_path}")
             except Exception as e:
                 logger.warning(f"Could not load or parse config file {file_path}: {e}")
         else:
             logger.warning(f"Specified config file not found: {config_path}")
     else:
-        # Define default paths relative to CWD and home
         cwd = Path.cwd()
         home_config_dir = Path.home() / ".config" / "semantiscan"
         default_paths = [
@@ -207,9 +214,9 @@ def load_config(
                     file_config = toml.load(resolved_path)
                     config_data = merge_configs(config_data, file_config)
                     loaded_from_file = True
-                    loaded_config_file_path = resolved_path # Store the path
+                    loaded_config_file_path = resolved_path
                     logger.info(f"Loaded configuration from default location: {resolved_path}")
-                    break # Stop after finding the first valid default config
+                    break
                 except Exception as e:
                     logger.warning(f"Could not load or parse config file {resolved_path}: {e}")
 
@@ -227,6 +234,14 @@ def load_config(
             elif cast_type == int: return int(value)
             elif cast_type == float: return float(value)
             elif cast_type == list: return [item.strip() for item in value.split(',') if item.strip()]
+            # --- Handle Literal type for ingestion_mode ---
+            elif cast_type == Literal['snapshot', 'historical', 'incremental']:
+                if value.lower() in ['snapshot', 'historical', 'incremental']:
+                    return value.lower()
+                else:
+                    logger.warning(f"Invalid value '{value}' for environment variable {var_name}. Expected 'snapshot', 'historical', or 'incremental'. Using default.")
+                    return default
+            # --- End Literal handling ---
             else: return cast_type(value)
         except ValueError as e:
             logger.warning(f"Could not cast environment variable {var_name}='{value}' to {cast_type}. Using default. Error: {e}")
@@ -242,12 +257,12 @@ def load_config(
     config_data.setdefault("discovery", {})
     config_data.setdefault("ingestion", {}).setdefault("git", {})
 
-    # Load existing env vars
+    # Load existing env vars (unchanged)
     config_data["database"]["path"] = get_env_var("SEMANTISCAN_DATABASE_PATH", config_data["database"].get("path"))
     config_data["database"]["collection_name"] = get_env_var("SEMANTISCAN_DB_COLLECTION_NAME", config_data["database"].get("collection_name"))
     config_data["embeddings"]["default_model"] = get_env_var("SEMANTISCAN_EMBEDDING_MODEL", config_data["embeddings"].get("default_model"))
     config_data["llm"]["default_provider"] = get_env_var("SEMANTISCAN_LLM_PROVIDER", config_data["llm"].get("default_provider"))
-    config_data["llm"]["prompt_template_path"] = get_env_var("SEMANTISCAN_PROMPT_TEMPLATE_PATH", config_data["llm"].get("prompt_template_path")) # Load env var for template path
+    config_data["llm"]["prompt_template_path"] = get_env_var("SEMANTISCAN_PROMPT_TEMPLATE_PATH", config_data["llm"].get("prompt_template_path"))
     config_data["retrieval"]["top_k"] = get_env_var("SEMANTISCAN_RETRIEVAL_TOP_K", config_data["retrieval"].get("top_k"), int)
     config_data["retrieval"]["enable_hybrid_search"] = get_env_var("SEMANTISCAN_ENABLE_HYBRID_SEARCH", config_data["retrieval"].get("enable_hybrid_search"), bool)
     config_data["retrieval"]["bm25_k1"] = get_env_var("SEMANTISCAN_BM25_K1", config_data["retrieval"].get("bm25_k1"), float)
@@ -262,8 +277,6 @@ def load_config(
     config_data["discovery"]["excluded_dirs"] = get_env_var("SEMANTISCAN_EXCLUDED_DIRS", config_data["discovery"].get("excluded_dirs", default_excluded_dirs), list)
     default_excluded_files = DEFAULT_CONFIG.get("discovery", {}).get("excluded_files", [])
     config_data["discovery"]["excluded_files"] = get_env_var("SEMANTISCAN_EXCLUDED_FILES", config_data["discovery"].get("excluded_files", default_excluded_files), list)
-
-    # Load NEW env vars
     config_data["metadata_store"]["enable"] = get_env_var("SEMANTISCAN_METADATA_ENABLE", config_data["metadata_store"].get("enable"), bool)
     config_data["metadata_store"]["path"] = get_env_var("SEMANTISCAN_METADATA_PATH", config_data["metadata_store"].get("path"))
     config_data["metadata_store"]["table_name"] = get_env_var("SEMANTISCAN_METADATA_TABLE_NAME", config_data["metadata_store"].get("table_name"))
@@ -273,17 +286,32 @@ def load_config(
     config_data["llm"]["query_rewrite_provider_key"] = get_env_var("SEMANTISCAN_QUERY_REWRITE_PROVIDER", config_data["llm"].get("query_rewrite_provider_key"))
     config_data["llm"]["show_sources_in_text"] = get_env_var("SEMANTISCAN_SHOW_SOURCES", config_data["llm"].get("show_sources_in_text"), bool)
 
+    # Load NEW env vars
+    config_data["metadata_store"]["ingestion_log_table_name"] = get_env_var(
+        "SEMANTISCAN_METADATA_LOG_TABLE_NAME",
+        config_data["metadata_store"].get("ingestion_log_table_name")
+    )
+    config_data["ingestion"]["git"]["ingestion_mode"] = get_env_var(
+        "SEMANTISCAN_GIT_INGESTION_MODE",
+        config_data["ingestion"]["git"].get("ingestion_mode"),
+        cast_type=Literal['snapshot', 'historical', 'incremental'] # Use Literal for casting
+    )
+    config_data["ingestion"]["git"]["historical_start_ref"] = get_env_var(
+        "SEMANTISCAN_GIT_HISTORICAL_START_REF",
+        config_data["ingestion"]["git"].get("historical_start_ref")
+    )
+
+
     # 4. Apply CLI overrides
     if db_path_override is not None: config_data["database"]["path"] = db_path_override
     if db_collection_name_override is not None: config_data["database"]["collection_name"] = db_collection_name_override
     if metadata_store_enable_override is not None: config_data["metadata_store"]["enable"] = metadata_store_enable_override
     if metadata_store_path_override is not None: config_data["metadata_store"]["path"] = metadata_store_path_override
     if metadata_store_table_name_override is not None: config_data["metadata_store"]["table_name"] = metadata_store_table_name_override
+    if metadata_store_log_table_name_override is not None: config_data["metadata_store"]["ingestion_log_table_name"] = metadata_store_log_table_name_override # Apply override
     if embedding_model_override is not None: config_data["embeddings"]["default_model"] = embedding_model_override
     if llm_provider_override is not None: config_data["llm"]["default_provider"] = llm_provider_override
-    # --- Apply prompt template path override ---
     if prompt_template_path_override is not None: config_data["llm"]["prompt_template_path"] = prompt_template_path_override
-    # ---
     if top_k_override is not None: config_data["retrieval"]["top_k"] = top_k_override
     if hybrid_search_override is not None: config_data["retrieval"]["enable_hybrid_search"] = hybrid_search_override
     if enrich_metadata_override is not None: config_data["retrieval"]["enrich_with_external_metadata"] = enrich_metadata_override
@@ -297,13 +325,18 @@ def load_config(
     if log_format_override is not None: config_data["logging"]["log_format"] = log_format_override
     if log_file_enabled_override is not None: config_data["logging"]["log_file_enabled"] = log_file_enabled_override
     if use_gitignore_override is not None: config_data["discovery"]["use_gitignore"] = use_gitignore_override
+    # --- Apply Git Ingestion Overrides ---
+    if ingestion_mode_override is not None: config_data["ingestion"]["git"]["ingestion_mode"] = ingestion_mode_override
+    if historical_start_ref_override is not None: config_data["ingestion"]["git"]["historical_start_ref"] = historical_start_ref_override
+    # --- End Apply Git Ingestion Overrides ---
 
 
     # 5. Validate and return Pydantic model and loaded path
     try:
-        # Ensure nested dicts exist before validation
+        # Ensure nested dicts exist before validation (redundant due to setdefault above, but safe)
         config_data.setdefault("ingestion", {}).setdefault("git", {})
         config_data.setdefault("llm", {})
+        config_data.setdefault("metadata_store", {})
 
         app_config = AppConfig(**config_data)
         logger.info("Configuration loaded and validated successfully.")
@@ -311,15 +344,14 @@ def load_config(
         logger.info(f"Effective Vector DB Collection: {app_config.database.collection_name}")
         logger.info(f"External Metadata Store Enabled: {app_config.metadata_store.enable}")
         if app_config.metadata_store.enable:
-             logger.info(f"Metadata Store Type: {app_config.metadata_store.type}, Path/Conn: {app_config.metadata_store.path or app_config.metadata_store.connection_string}, Table: {app_config.metadata_store.table_name}")
+             logger.info(f"Metadata Store Type: {app_config.metadata_store.type}, Path/Conn: {app_config.metadata_store.path or app_config.metadata_store.connection_string}, Table: {app_config.metadata_store.table_name}, Log Table: {app_config.metadata_store.ingestion_log_table_name}")
         logger.info(f"Retrieval Metadata Enrichment Enabled: {app_config.retrieval.enrich_with_external_metadata}")
         logger.info(f"Query Rewriting Enabled: {app_config.llm.enable_query_rewriting}")
-        logger.info(f"Show Sources in Text Output: {app_config.llm.show_sources_in_text}") # Log effective setting
-        logger.info(f"Effective Prompt Template Path: {app_config.llm.prompt_template_path}") # Log effective path
+        logger.info(f"Show Sources in Text Output: {app_config.llm.show_sources_in_text}")
+        logger.info(f"Effective Prompt Template Path: {app_config.llm.prompt_template_path}")
+        logger.info(f"Effective Git Ingestion Mode: {app_config.ingestion.git.ingestion_mode}") # Log effective mode
 
-        # --- Return Tuple ---
         return app_config, loaded_config_file_path
-        # --- End Return Tuple ---
 
     except ValidationError as e:
         # (Error handling remains the same)
@@ -329,6 +361,7 @@ def load_config(
         is_llm_analysis_provider_error = False
         is_enrichment_error = False
         is_rewrite_provider_error = False
+        is_historical_mode_error = False # Added flag
 
         for error in error_details:
             loc_str = ".".join(map(str, error['loc'])) if error['loc'] else "Config Root"
@@ -343,17 +376,21 @@ def load_config(
                  is_enrichment_error = True
             if "provider key" in msg and "query rewriting" in msg:
                  is_rewrite_provider_error = True
+            # --- Check for historical mode error ---
+            if "requires the external metadata store" in msg and "ingestion mode" in msg:
+                 is_historical_mode_error = True
+            # --- End check ---
 
         full_error_message = f"Configuration validation failed:\n" + "\n".join(error_messages)
         logger.critical(full_error_message)
 
+        # --- Updated error reporting ---
         if is_default_provider_error:
              default_llm = config_data.get("llm", {}).get("default_provider", "N/A")
              defined_llms = list(config_data.get("llm", {}).get("providers", {}).keys())
              raise ValueError(f"Configuration Error: The default LLM provider '{default_llm}' is not defined "
                               f"in the [llm.providers] section. Available providers: {defined_llms}. "
-                              f"Please check your configuration file, environment variables (SEMANTISCAN_LLM_PROVIDER), "
-                              f"or command-line arguments (--llm-provider).")
+                              f"Check config file, SEMANTISCAN_LLM_PROVIDER, or --llm-provider.")
         elif is_llm_analysis_provider_error:
               analysis_key = config_data.get("ingestion", {}).get("git", {}).get("commit_llm_provider_key", "N/A")
               defined_llms = list(config_data.get("llm", {}).get("providers", {}).keys())
@@ -367,8 +404,13 @@ def load_config(
               defined_llms = list(config_data.get("llm", {}).get("providers", {}).keys())
               raise ValueError(f"Configuration Error: The LLM provider '{rewrite_key}' specified for query rewriting "
                                f"(llm.query_rewrite_provider_key) is not defined in [llm.providers]. Available: {defined_llms}.")
+        elif is_historical_mode_error:
+             mode = config_data.get("ingestion", {}).get("git", {}).get("ingestion_mode", "N/A")
+             raise ValueError(f"Configuration Error: Ingestion mode '{mode}' requires the external metadata store "
+                              f"to be enabled (metadata_store.enable = true). Check config file or SEMANTISCAN_METADATA_ENABLE.")
         else:
              raise ValueError(f"Invalid configuration found. Please check the details below and your settings:\n" + "\n".join(error_messages))
+        # --- End updated error reporting ---
 
     except Exception as e:
         logger.error(f"Unexpected error during configuration processing: {e}", exc_info=True)
