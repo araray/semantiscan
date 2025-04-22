@@ -157,15 +157,19 @@ def embedding_worker(
                         chunks_in_batch = [item[0] for item in batch]
                         rich_metadata_in_batch = [item[1] for item in batch]
                         # Generate embeddings for the final batch
-                        embeddings = embedding_manager.get_embeddings([c.content for c in chunks_in_batch])
+                        # --- Pass progress context and task ID to get_embeddings ---
+                        embeddings = embedding_manager.get_embeddings(
+                            [c.content for c in chunks_in_batch],
+                            progress_context=progress_context,
+                            task_id=worker_task_id
+                        )
+                        # --- End pass progress ---
                         # Verify the number of embeddings matches the number of chunks
                         if len(embeddings) == len(chunks_in_batch):
                             # Queue each result (chunk, embedding, metadata) for storage
                             for i, emb in enumerate(embeddings):
                                 storage_queue.put((chunks_in_batch[i], emb, rich_metadata_in_batch[i]))
-                            # Update progress bar if enabled
-                            if progress_context and worker_task_id:
-                                progress_context.update(worker_task_id, advance=len(batch))
+                            # Update progress bar if enabled (handled inside get_embeddings for Ollama)
                         else:
                              # Log error if counts don't match - indicates an issue in embedding generation
                              logger.error(f"Worker-{worker_id}: Mismatch between chunks ({len(chunks_in_batch)}) and embeddings ({len(embeddings)}) in final batch.")
@@ -188,15 +192,19 @@ def embedding_worker(
                     chunks_in_batch = [item[0] for item in batch]
                     rich_metadata_in_batch = [item[1] for item in batch]
                     # Generate embeddings for the batch
-                    embeddings = embedding_manager.get_embeddings([c.content for c in chunks_in_batch])
+                    # --- Pass progress context and task ID to get_embeddings ---
+                    embeddings = embedding_manager.get_embeddings(
+                        [c.content for c in chunks_in_batch],
+                        progress_context=progress_context,
+                        task_id=worker_task_id
+                    )
+                    # --- End pass progress ---
                     # Verify counts
                     if len(embeddings) == len(chunks_in_batch):
                         # Queue results for storage
                         for i, emb in enumerate(embeddings):
                             storage_queue.put((chunks_in_batch[i], emb, rich_metadata_in_batch[i]))
-                        # Update progress
-                        if progress_context and worker_task_id:
-                            progress_context.update(worker_task_id, advance=len(batch))
+                        # Update progress (handled inside get_embeddings for Ollama)
                     else:
                          logger.error(f"Worker-{worker_id}: Mismatch between chunks ({len(chunks_in_batch)}) and embeddings ({len(embeddings)}) in batch.")
                 except Exception as e:
@@ -220,12 +228,17 @@ def embedding_worker(
                     # (Duplicate logic from sentinel handling for processing remaining batch)
                     chunks_in_batch = [item[0] for item in batch]
                     rich_metadata_in_batch = [item[1] for item in batch]
-                    embeddings = embedding_manager.get_embeddings([c.content for c in chunks_in_batch])
+                    # --- Pass progress context and task ID to get_embeddings ---
+                    embeddings = embedding_manager.get_embeddings(
+                        [c.content for c in chunks_in_batch],
+                        progress_context=progress_context,
+                        task_id=worker_task_id
+                    )
+                    # --- End pass progress ---
                     if len(embeddings) == len(chunks_in_batch):
                         for i, emb in enumerate(embeddings):
                             storage_queue.put((chunks_in_batch[i], emb, rich_metadata_in_batch[i]))
-                        if progress_context and worker_task_id:
-                            progress_context.update(worker_task_id, advance=len(batch))
+                        # Update progress (handled inside get_embeddings for Ollama)
                     else:
                          logger.error(f"Worker-{worker_id}: Mismatch between chunks ({len(chunks_in_batch)}) and embeddings ({len(embeddings)}) in remaining batch.")
                 except Exception as e:
@@ -240,7 +253,7 @@ def embedding_worker(
             # Ensure task_done is called if an item was retrieved before the error
             if item is not SENTINEL and item is not None:
                 embedding_queue.task_done()
-            # Consider whether the worker should exit or try to continue after an error
+            # Consider whether the worker should exit or try to continue
 
 
 def storage_worker(
@@ -1090,16 +1103,30 @@ class IngestionPipeline:
         """
         Processes a list of files (or all files if list is None) for the current commit state.
         Performs chunking, sub-chunking, prepares metadata, and queues results for embedding.
+        **Modified to include commit hash in chunk IDs.**
 
         Args:
             repo_path: Absolute path to the repository root.
-            commit_info: Dictionary containing details of the current commit.
+            commit_info: Dictionary containing details of the current commit. Must contain 'commit_hash'.
             specific_files: Optional list of *absolute* file paths to process. If None, discover all non-ignored files.
 
         Returns:
             True if file processing and queuing completed without critical errors for *this set of files*, False otherwise.
         """
-        commit_hash = commit_info.get("commit_hash", "UNKNOWN") if commit_info else "UNKNOWN"
+        # --- FIX: Ensure commit_hash is available ---
+        commit_hash = commit_info.get("commit_hash") if commit_info else None
+        if not commit_hash:
+            # This is critical for generating unique IDs across history.
+            # If we are processing history without a commit hash, we cannot guarantee uniqueness.
+            # In snapshot mode, we might use a placeholder like "SNAPSHOT", but historical modes MUST have it.
+            if self.mode != 'snapshot':
+                logger.error(f"CRITICAL: Commit hash is missing in _process_files for historical/delta/incremental mode. Cannot generate unique chunk IDs. Aborting processing for this state.")
+                return False # Indicate failure for this commit state
+            else:
+                commit_hash = "SNAPSHOT" # Use a placeholder for snapshot mode
+                logger.warning("Commit hash not available for snapshot mode. Using 'SNAPSHOT' placeholder in chunk IDs.")
+        # --- END FIX ---
+
         files_to_process_iter: List[str]
         processing_target_desc = "all discovered files" # Description for logging
 
@@ -1206,16 +1233,24 @@ class IngestionPipeline:
                                 if not sub_text.strip(): continue # Skip empty sub-chunks
                                 # Inherit metadata from the original chunk, add sub-chunk info
                                 sub_metadata = deepcopy(chunk.metadata)
+                                # --- FIX: Add commit hash to metadata ---
                                 sub_metadata.update({
                                     "original_chunk_index": i,
                                     "sub_chunk_index": j,
                                     "chunk_method": "SubChunker", # Identify as sub-chunked
                                     "file_path": file_rel_path, # Ensure core metadata is present
-                                    "repo_name": self.repo_name
+                                    "repo_name": self.repo_name,
+                                    "commit_hash": commit_hash # Add commit hash
                                 })
-                                if commit_info: sub_metadata["commit_hash"] = commit_info.get("commit_hash")
-                                # Create a unique ID for the sub-chunk
-                                sub_chunk_id = f"{chunk.id}::sub:{j}"
+                                # --- END FIX ---
+                                # --- FIX: Create unique ID including commit hash and sub-chunk index ---
+                                # Original ID format might be like: filepath::type:index
+                                # New format: filepath::commit_hash::type:index::sub:sub_index
+                                original_id_parts = chunk.id.split('::')
+                                base_id_part = original_id_parts[0] # Filepath
+                                type_index_part = "::".join(original_id_parts[1:]) # e.g., recursive:0 or antlr:MyClass:10-20
+                                sub_chunk_id = f"{base_id_part}::{commit_hash}::{type_index_part}::sub:{j}"
+                                # --- END FIX ---
                                 sub_chunks_generated.append(Chunk(id=sub_chunk_id, content=sub_text, metadata=sub_metadata))
                             logger.debug(f"Created {len(sub_chunks_generated)} sub-chunks for oversized chunk {i}.")
                         except Exception as sub_e:
@@ -1224,12 +1259,19 @@ class IngestionPipeline:
                             files_with_errors_in_call += 1 # Count file error
                             continue # Skip to the next initial chunk
                     else:
-                        # If not oversized, ensure core metadata is present and add the original chunk
+                        # If not oversized, ensure core metadata is present and update ID
+                        # --- FIX: Add commit hash to metadata and update ID ---
                         chunk.metadata.update({
                             "file_path": file_rel_path,
-                            "repo_name": self.repo_name
+                            "repo_name": self.repo_name,
+                            "commit_hash": commit_hash # Add commit hash
                         })
-                        if commit_info: chunk.metadata["commit_hash"] = commit_info.get("commit_hash")
+                        # Update the original chunk's ID to include the commit hash
+                        original_id_parts = chunk.id.split('::')
+                        base_id_part = original_id_parts[0] # Filepath
+                        type_index_part = "::".join(original_id_parts[1:]) # e.g., recursive:0
+                        chunk.id = f"{base_id_part}::{commit_hash}::{type_index_part}"
+                        # --- END FIX ---
                         sub_chunks_generated.append(chunk)
 
                     # --- Prepare Rich Metadata for final chunk(s) ---
@@ -1238,7 +1280,7 @@ class IngestionPipeline:
                         for final_chunk in sub_chunks_generated:
                             # Create a dictionary containing rich details linked by the final chunk's ID
                             rich_meta = {
-                                "chunk_id": final_chunk.id,
+                                "chunk_id": final_chunk.id, # Use the potentially updated ID
                                 # Include all relevant commit details (excluding parent hashes for brevity)
                                 **{k: v for k, v in commit_info.items() if k != 'parent_hashes'}
                             }

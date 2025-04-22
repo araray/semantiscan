@@ -1,42 +1,49 @@
+# pyproject.toml
+
 [build-system]
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.8.0"
+version = "0.9.0"
 description = "RAG system for codebase querying"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
 requires-python = ">=3.11"
+# List of project dependencies
 dependencies = [
     "chromadb>=1.0.0",
-    "sentence-transformers>=2.7.1",
-    "ollama>=0.1.2",
-    "openai>=0.27.0",
-    "pydantic>=2.0",
-    "python-dotenv>=1.0.0",
-    "rank-bm25>=0.2.1",
-    "numpy>=1.24.0",
-    "gitignorefile>=1.1.1",
-    "tree-sitter>=0.20.0",
-    "click>=8.1.7",
-    "toml>=0.10.2",
-    "pyyaml>=6.0.1",
-    "tqdm>=4.66.2",
-    "tabulate>=0.9.0",
-    "langchain>=0.1.17",
-    "langchain-text-splitters>=0.0.1"
+    "sentence-transformers>=2.7.1", # For local embedding models
+    "ollama>=0.1.2",               # For local LLMs via Ollama
+    "openai>=0.27.0",              # For OpenAI models
+    "google-generativeai>=0.5.0",  # <<< ADDED: For Google AI models (Gemini, embeddings)
+    "pydantic>=2.0",               # For configuration models and validation
+    "python-dotenv>=1.0.0",        # For loading environment variables (e.g., API keys)
+    "rank-bm25>=0.2.1",            # For optional BM25 keyword search in hybrid retrieval
+    "numpy>=1.24.0",               # Numerical operations, often a dependency of ML libraries
+    "gitignorefile>=1.1.1",        # For parsing .gitignore files during discovery
+    "click>=8.1.7",                # For building the command-line interface
+    "toml>=0.10.2",                # For parsing TOML configuration files
+    "pyyaml>=6.0.1",               # For parsing YAML files (chunking strategy)
+    "tqdm>=4.66.2",                # Progress bars (though Rich is preferred if available)
+    "tabulate>=0.9.0",             # For formatting summary tables
+    "langchain>=0.1.17",           # Core LangChain library (potentially for future features or specific components)
+    "langchain-text-splitters>=0.0.1", # Used for RecursiveCharacterTextSplitter
+    "antlr4-python3-runtime==4.13.2", # <<< ADDED/CONFIRMED: ANTLR runtime dependency (based on v1 spec)
+    "cpuinfo>=9.0.0"               # <<< ADDED: To detect CPU cores for default worker count
 ]
 
 [project.optional-dependencies]
 dev = ["pytest", "black", "isort"]
+# Add rich explicitly to optional dependencies if it's preferred but not strictly required
 cli = ["click>=8.0.0", "rich>=12.0.0"]
 
 [project.scripts]
+# Defines the entry point for the command-line tool
 semantiscan = "semantiscan.cli.main:cli"
 
-# Optional: Setuptools package finding configuration (usually not needed for flat layout)
+# Optional: Setuptools package finding configuration
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["semantiscan*"]
