@@ -3,16 +3,22 @@ import logging
 import json
 import sys
 from typing import List, Optional, Tuple, Dict, Any
+from pathlib import Path # Import Path
 
 # Import pipeline and config loading
 from semantiscan.pipelines.query import QueryPipeline
 from semantiscan.config.models import AppConfig
 # Import GlobalContext and pass_global_context
 from semantiscan.cli.context import GlobalContext, pass_global_context
+# Import Git utility
+from semantiscan.core.git.extractor import is_git_repository # Keep for context
+# Import helper for loading values file
+from semantiscan.config.loaders import load_values_file
+
 
 logger = logging.getLogger(__name__)
 
-# --- Helper to parse filter string ---
+# --- Helper to parse filter string --- (Unchanged)
 def parse_filter_string(filter_str: str) -> Optional[Dict[str, Any]]:
     """
     Parses a simple key=value filter string into a ChromaDB-like dictionary.
@@ -42,6 +48,25 @@ def parse_filter_string(filter_str: str) -> Optional[Dict[str, Any]]:
         click.echo(f"Error: Invalid filter format '{filter_str}'. Use 'key1=value1,key2=value2'.", err=True)
         return None # Indicate parsing failure
 
+# --- Helper to parse --set values ---
+def parse_set_values(set_args: Tuple[str]) -> Dict[str, str]:
+    """Parses multiple 'key=value' strings into a dictionary."""
+    values = {}
+    for arg in set_args:
+        if '=' not in arg:
+            logger.warning(f"Ignoring invalid --set argument format: '{arg}'. Expected 'key=value'.")
+            continue
+        key, value = arg.split('=', 1)
+        key = key.strip()
+        # No need to strip value here, allow leading/trailing spaces if intended
+        if not key:
+            logger.warning(f"Ignoring invalid --set argument with empty key: '{arg}'.")
+            continue
+        if key in values:
+             logger.warning(f"Overwriting previously set value for key '{key}' from --set arguments.")
+        values[key] = value
+    return values
+
 
 @click.command('ask')
 @click.argument('query_string', type=str)
@@ -54,6 +79,19 @@ def parse_filter_string(filter_str: str) -> Optional[Dict[str, Any]]:
     default=None,
     help='Filter results by metadata (e.g., "repo_name=my-repo,commit_hash=abc"). Comma-separated key=value pairs.'
 )
+# --- New Prompt Templating Options ---
+@click.option(
+    '--set', 'set_values',
+    multiple=True, # Allow multiple occurrences
+    type=str,
+    help='Set custom placeholder values for the prompt template (e.g., --set name=value). Overrides --values-file.'
+)
+@click.option(
+    '--values-file',
+    type=click.Path(exists=True, dir_okay=False, readable=True),
+    help='Path to a TOML or JSON file containing custom placeholder values.'
+)
+# --- End New Options ---
 @pass_global_context # Use the decorator
 def ask_cmd(
     gctx: GlobalContext,
@@ -61,12 +99,17 @@ def ask_cmd(
     format: str,
     top_k: Optional[int],
     hybrid_override: Optional[bool],
-    filter_str: Optional[str] # New filter option
+    filter_str: Optional[str],
+    # --- Receive new option values ---
+    set_values: Tuple[str],
+    values_file: Optional[str]
+    # ---
 ):
     """
     Asks a question about the ingested codebase using RAG.
 
-    Applies optional metadata filters to retrieved context.
+    Applies optional metadata filters and supports prompt templating
+    with custom placeholder values via --set and --values-file.
     """
     if not gctx.config:
         click.echo("Error: Configuration not found in context.", err=True)
@@ -80,15 +123,34 @@ def ask_cmd(
         click.echo(f"Asking question: \"{query_string}\"")
         if filter_str:
             click.echo(f"Applying filter: \"{filter_str}\"")
+        if values_file:
+            click.echo(f"Loading prompt values from: {values_file}")
+        if set_values:
+            click.echo(f"Applying prompt values from --set: {', '.join(set_values)}")
 
-    # --- Parse Filter String ---
+    # --- Parse Filter String --- (Unchanged)
     where_filter = None
     if filter_str:
         where_filter = parse_filter_string(filter_str)
         if where_filter is None: # Parsing failed
             sys.exit(1) # Exit if filter format is invalid
 
-    # Apply CLI overrides for this specific query
+    # --- Parse Prompt Placeholder Values ---
+    prompt_values_cli = parse_set_values(set_values)
+    prompt_values_file = {}
+    if values_file:
+        try:
+            prompt_values_file = load_values_file(Path(values_file))
+        except (FileNotFoundError, ValueError) as e:
+            click.echo(f"Error loading values file: {e}", err=True)
+            sys.exit(1)
+
+    # Combine prompt values (CLI overrides file)
+    prompt_template_values = {**prompt_values_file, **prompt_values_cli}
+    # --- End Placeholder Value Parsing ---
+
+
+    # Apply CLI overrides for this specific query (Unchanged)
     query_config = config.model_copy(deep=True)
     if top_k is not None:
         logger.info(f"Overriding retrieval top_k with CLI value: {top_k}")
@@ -107,11 +169,19 @@ def ask_cmd(
     result = None
 
     try:
-        # Initialize pipeline with potentially modified config
-        pipeline = QueryPipeline(query_config)
+        # Initialize pipeline with potentially modified config AND the config file path
+        pipeline = QueryPipeline(
+            config=query_config,
+            config_file_path=gctx.config_file_path # Pass the loaded config path
+        )
 
-        # --- Run Pipeline with Filter ---
-        run_args = {"query": query_string, "output_format": format, "where_filter": where_filter}
+        # --- Run Pipeline with Filter AND Prompt Values ---
+        run_args = {
+            "query": query_string,
+            "output_format": format,
+            "where_filter": where_filter,
+            "prompt_template_values": prompt_template_values # Pass the combined values
+        }
 
         if progress:
             with progress:

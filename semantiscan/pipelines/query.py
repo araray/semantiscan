@@ -1,6 +1,8 @@
 import logging
 import json
-from typing import Optional, Dict, Any, List, Callable
+import re # Import regex for placeholder finding
+import os # For CWD
+from typing import Optional, Dict, Any, List, Callable, Tuple # Added Tuple
 from datetime import datetime # Import datetime for formatting
 from pathlib import Path # Import Path
 
@@ -11,6 +13,8 @@ from semantiscan.core.llm.manager import LLMManager
 from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 from semantiscan.core.retrieval.retriever import Retriever
 from semantiscan.core.metadata.store_client import MetadataStoreClient
+# --- Import placeholder helpers ---
+from semantiscan.cli.prompt_cmd import BUILTIN_PLACEHOLDERS, get_builtin_placeholder_values
 
 # Import tokenizer library (optional)
 try:
@@ -20,7 +24,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# --- Default Prompt Template String ---
+# --- Default Prompt Template String --- (Unchanged)
 DEFAULT_PROMPT_TEMPLATE = """
 You are an AI assistant specialized in answering questions about codebases based on provided context.
 Use ONLY the following pieces of retrieved context to answer the user's question.
@@ -38,9 +42,22 @@ Question: {question}
 Answer:
 """
 
-# Tokenizer and context limit functions (remain the same)
+# --- Default Query Rewrite Prompt --- (Unchanged)
+DEFAULT_REWRITE_PROMPT_TEMPLATE = """
+Rewrite the following user query to be more effective for searching a codebase using semantic search.
+Focus on extracting key technical terms, concepts, function names, or class names mentioned.
+Keep the rewritten query concise and directly related to the user's intent.
+
+User Query: "{original_query}"
+
+Rewritten Query:
+"""
+# --- Default template filename to look for ---
+DEFAULT_TEMPLATE_FILENAME = "default_rag.tmpl"
+
+
+# Tokenizer function (remains the same)
 def get_tokenizer(tokenizer_name: Optional[str], model_name: Optional[str] = None) -> Optional[Callable[[str], int]]:
-    # ... (implementation unchanged) ...
     if not tiktoken:
         logger.debug("tiktoken not available, using fallback token estimation.")
         return lambda text: len(text) // 4 + 1 # Simple fallback
@@ -73,20 +90,30 @@ def get_tokenizer(tokenizer_name: Optional[str], model_name: Optional[str] = Non
         logger.warning(f"Could not load 'cl100k_base' tokenizer: {e}. Using fallback token estimation.")
         return lambda text: len(text) // 4 + 1
 
+# Context Limit function (remains the same)
 def get_llm_context_limit(llm_config: LLMProviderConfig) -> int:
-    # ... (implementation unchanged) ...
-    if llm_config.parameters and 'num_ctx' in llm_config.parameters:
-        limit = int(llm_config.parameters['num_ctx'])
-        logger.debug(f"Using num_ctx from config: {limit}")
-        return limit
-    if llm_config.parameters and 'max_position_embeddings' in llm_config.parameters:
-        limit = int(llm_config.parameters['max_position_embeddings'])
-        logger.debug(f"Using max_position_embeddings from config: {limit}")
-        return limit
-    model_name = llm_config.model_name.lower()
+    """Determines the LLM context window size with updated precedence."""
+    if llm_config.max_context_tokens and llm_config.max_context_tokens > 0:
+        logger.info(f"Using explicit context limit from config field 'max_context_tokens': {llm_config.max_context_tokens}")
+        return llm_config.max_context_tokens
+
+    if llm_config.parameters:
+        for param_name in ['num_ctx', 'max_position_embeddings', 'context_window', 'n_ctx', 'max_context_length']:
+            if param_name in llm_config.parameters:
+                try:
+                    limit = int(llm_config.parameters[param_name])
+                    if limit > 0:
+                        logger.info(f"Using context limit from config parameter '{param_name}': {limit}")
+                        return limit
+                    else:
+                        logger.warning(f"Ignoring non-positive context limit parameter '{param_name}': {limit}")
+                except (ValueError, TypeError):
+                    logger.warning(f"Could not parse context limit parameter '{param_name}' value: {llm_config.parameters[param_name]}")
+
+    model_name = llm_config.model_name.lower() if llm_config.model_name else ""
     if 'gpt-4' in model_name:
         if '32k' in model_name: limit = 32768
-        elif 'turbo' in model_name or 'gpt-4o' in model_name: limit = 128000
+        elif 'turbo' in model_name or 'o' in model_name: limit = 128000
         else: limit = 8192
         logger.debug(f"Inferred context limit for {llm_config.model_name}: {limit}")
         return limit
@@ -97,35 +124,65 @@ def get_llm_context_limit(llm_config: LLMProviderConfig) -> int:
         return limit
     if 'llama3' in model_name: limit = 8192; logger.debug(f"Inferred context limit for {llm_config.model_name}: {limit}"); return limit
     if 'mistral' in model_name: limit = 8192; logger.debug(f"Inferred context limit for {llm_config.model_name}: {limit}"); return limit
+    if 'claude-3' in model_name: limit = 200000; logger.debug(f"Inferred context limit for {llm_config.model_name}: {limit}"); return limit
+    if 'o4-mini' in model_name: limit = 128000; logger.debug(f"Inferred context limit for {llm_config.model_name}: {limit}"); return limit
+
     default_limit = 4096
-    logger.warning(f"Could not determine context limit for LLM '{llm_config.model_name}'. Using default: {default_limit}")
+    logger.warning(f"Could not determine context limit for LLM '{llm_config.model_name}' from config or model name. Using default: {default_limit}")
     return default_limit
 
 
 class QueryPipeline:
     """Orchestrates the process of answering a user query using RAG."""
 
-    def __init__(self, config: AppConfig):
+    # --- Updated __init__ ---
+    def __init__(self, config: AppConfig, config_file_path: Optional[Path] = None):
+        """
+        Initializes the QueryPipeline.
+
+        Args:
+            config: The application configuration.
+            config_file_path: The path to the loaded config file (if any),
+                              used for resolving relative template paths.
+        """
         self.config = config
-        # Initialize Embedding Manager (unchanged)
+        self.config_file_path = config_file_path # Store config path
+
+        # (Other initializations remain the same)
         default_emb_key = config.embeddings.default_model
         if default_emb_key not in config.embeddings.models: raise ValueError(f"Default embedding model '{default_emb_key}' not defined.")
         emb_config = config.embeddings.models[default_emb_key]
         self.embedding_manager = EmbeddingManager(emb_config)
 
-        # Initialize LLM Manager (unchanged)
         default_llm_key = config.llm.default_provider
         if default_llm_key not in config.llm.providers: raise ValueError(f"Default LLM provider '{default_llm_key}' not defined.")
         self.llm_config = config.llm.providers[default_llm_key]
         self.llm_manager = LLMManager(self.llm_config)
 
-        # Initialize DB Client (unchanged)
+        self.rewrite_llm_manager: Optional[LLMManager] = None
+        if config.llm.enable_query_rewriting:
+            rewrite_provider_key = config.llm.query_rewrite_provider_key
+            if not rewrite_provider_key:
+                logger.warning("Query rewriting enabled but no provider key specified. Disabling rewrite.")
+                self.config.llm.enable_query_rewriting = False
+            elif rewrite_provider_key not in config.llm.providers:
+                logger.warning(f"Query rewrite provider '{rewrite_provider_key}' not found in config. Disabling rewrite.")
+                self.config.llm.enable_query_rewriting = False
+            else:
+                try:
+                    rewrite_llm_config = config.llm.providers[rewrite_provider_key]
+                    self.rewrite_llm_manager = LLMManager(rewrite_llm_config)
+                    logger.info(f"Initialized LLM for query rewriting: {rewrite_llm_config.model_name} ({rewrite_llm_config.provider})")
+                except Exception as e:
+                    logger.error(f"Failed to initialize LLM manager for query rewriting: {e}", exc_info=True)
+                    logger.warning("Disabling query rewriting due to initialization error.")
+                    self.config.llm.enable_query_rewriting = False
+
         self.db_client = ChromaDBClient(
             path=config.database.path,
             collection_name=config.database.collection_name
         )
 
-        # Initialize Retriever (unchanged)
         self.retriever = Retriever(
             db_client=self.db_client,
             embedding_manager=self.embedding_manager,
@@ -134,7 +191,6 @@ class QueryPipeline:
             bm25_b=config.retrieval.bm25_b
         )
 
-        # Initialize Metadata Store Client (unchanged)
         self.metadata_store_client: Optional[MetadataStoreClient] = None
         if config.metadata_store.enable and config.retrieval.enrich_with_external_metadata:
             if config.metadata_store.type == "sqlite" and config.metadata_store.path:
@@ -152,63 +208,216 @@ class QueryPipeline:
         elif config.retrieval.enrich_with_external_metadata and not config.metadata_store.enable:
              logger.warning("Metadata enrichment requested but external store is disabled in config. Enrichment disabled.")
 
-        # Load tokenizer for LLM context estimation (unchanged)
         self.llm_tokenizer = get_tokenizer(self.llm_config.tokenizer_name, self.llm_config.model_name)
-
-        # --- Load Prompt Template ---
-        self.prompt_template = self._load_prompt_template()
+        self.prompt_template_content = self._load_prompt_template() # Load template content during init
 
         logger.info("Query Pipeline initialized.")
+        # (Logging remains the same)
         logger.info(f"Using Embedding Model: {self.embedding_manager.config.model_name} ({self.embedding_manager.config.provider})")
-        logger.info(f"Using LLM Provider: {self.llm_manager.config.model_name} ({self.llm_manager.config.provider})")
+        logger.info(f"Using Answering LLM: {self.llm_manager.config.model_name} ({self.llm_manager.config.provider})")
+        logger.info(f"Query Rewriting Enabled: {self.config.llm.enable_query_rewriting}")
+        if self.config.llm.enable_query_rewriting and self.rewrite_llm_manager:
+             logger.info(f"Using Rewrite LLM: {self.rewrite_llm_manager.config.model_name} ({self.rewrite_llm_manager.config.provider})")
         logger.info(f"Retrieval top_k: {self.config.retrieval.top_k}")
         logger.info(f"Retriever Hybrid Search Active: {self.retriever.enable_hybrid_search}")
         if self.retriever.enable_hybrid_search:
                 logger.info(f"Retriever BM25 Params: k1={self.retriever.bm25_k1}, b={self.retriever.bm25_b}")
         logger.info(f"Context Enrichment Enabled: {self.metadata_store_client is not None}")
-        logger.info(f"Using {'custom' if self.config.llm.prompt_template_path else 'default'} prompt template.")
+        logger.info(f"Using {'custom' if self.config.llm.prompt_template_path else ('default file' if DEFAULT_TEMPLATE_FILENAME in self.prompt_template_content else 'default string')} prompt template.")
+        logger.info(f"Show Sources in Text Output: {self.config.llm.show_sources_in_text}")
+    # --- End Updated __init__ ---
 
-
+    # --- Updated _load_prompt_template ---
     def _load_prompt_template(self) -> str:
-        """Loads the prompt template from file or uses the default."""
-        template_path = self.config.llm.prompt_template_path
-        if template_path:
+        """
+        Loads the prompt template content.
+        Uses config path if set, otherwise checks default locations,
+        then falls back to the default string.
+        """
+        template_path_config = self.config.llm.prompt_template_path
+
+        # 1. Try loading from the configured path
+        if template_path_config:
             try:
-                template_path_obj = Path(template_path)
-                # Check if file exists before reading
+                # Resolve relative to config file dir if possible, else CWD
+                base_dir = self.config_file_path.parent if self.config_file_path else Path.cwd()
+                template_path_obj = base_dir / template_path_config
                 if template_path_obj.is_file():
                     template = template_path_obj.read_text(encoding='utf-8')
-                    logger.info(f"Loaded custom prompt template from: {template_path}")
-                    # Basic validation for placeholders
+                    logger.info(f"Loaded custom prompt template from configured path: {template_path_obj}")
                     if "{context}" not in template or "{question}" not in template:
-                         logger.warning(f"Custom prompt template '{template_path}' might be missing '{{context}}' or '{{question}}' placeholders.")
+                         logger.warning(f"Custom prompt template '{template_path_obj}' might be missing '{{context}}' or '{{question}}' placeholders.")
                     return template
                 else:
-                    logger.warning(f"Custom prompt template file not found at: {template_path}. Using default template.")
+                    logger.warning(f"Configured prompt template file not found at resolved path: {template_path_obj}. Trying default locations.")
             except Exception as e:
-                logger.error(f"Failed to load custom prompt template from {template_path}: {e}. Using default template.", exc_info=True)
-        # Fallback to default if path is None or loading failed
-        logger.info("Using default prompt template.")
-        return DEFAULT_PROMPT_TEMPLATE
+                logger.error(f"Failed to load configured prompt template from {template_path_config}: {e}. Trying default locations.", exc_info=True)
 
+        # 2. Try loading default file from standard locations
+        logger.debug(f"No valid template path configured. Searching for default '{DEFAULT_TEMPLATE_FILENAME}'...")
+        search_dirs = []
+        if self.config_file_path:
+            search_dirs.append(self.config_file_path.parent / "prompts")
+        search_dirs.append(Path.cwd() / "prompts")
+        search_dirs.append(Path.home() / ".config" / "semantiscan" / "prompts")
+
+        for prompts_dir in search_dirs:
+            default_file_path = prompts_dir.resolve() / DEFAULT_TEMPLATE_FILENAME
+            if default_file_path.is_file():
+                try:
+                    template = default_file_path.read_text(encoding='utf-8')
+                    logger.info(f"Loaded default prompt template file from: {default_file_path}")
+                    if "{context}" not in template or "{question}" not in template:
+                         logger.warning(f"Default prompt template file '{default_file_path}' might be missing '{{context}}' or '{{question}}' placeholders.")
+                    return template
+                except Exception as e:
+                    logger.warning(f"Failed to load default template file {default_file_path}: {e}. Continuing search.")
+
+        # 3. Fallback to default string
+        logger.info(f"No template file found in config or default locations. Using built-in default prompt template string.")
+        return DEFAULT_PROMPT_TEMPLATE
+    # --- End Updated _load_prompt_template ---
+
+    def _rewrite_query(self, original_query: str) -> str:
+        """Uses the configured rewrite LLM to rewrite the user query."""
+        # (implementation unchanged)
+        if not self.rewrite_llm_manager:
+            logger.warning("Rewrite LLM manager not available, cannot rewrite query.")
+            return original_query
+
+        rewrite_prompt = DEFAULT_REWRITE_PROMPT_TEMPLATE.format(original_query=original_query)
+        logger.info(f"Rewriting query using model: {self.rewrite_llm_manager.config.model_name}")
+        logger.debug(f"Rewrite prompt: {rewrite_prompt}")
+
+        try:
+            rewritten_query = self.rewrite_llm_manager.generate(rewrite_prompt)
+            if rewritten_query:
+                rewritten_query = rewritten_query.strip().strip('"').strip("'")
+                rewritten_query = rewritten_query.removeprefix("Rewritten Query:").strip()
+                logger.info(f"Original query: '{original_query}'")
+                logger.info(f"Rewritten query: '{rewritten_query}'")
+                return rewritten_query
+            else:
+                logger.warning("Query rewriting LLM returned an empty response. Using original query.")
+                return original_query
+        except Exception as e:
+            logger.error(f"Error during query rewriting: {e}", exc_info=True)
+            logger.warning("Using original query due to rewriting error.")
+            return original_query
+
+    # --- New Method: _render_prompt_template ---
+    def _render_prompt_template(
+        self,
+        template_content: str,
+        context_str: str,
+        question: str,
+        prompt_template_values: Dict[str, str],
+        run_metadata: Dict[str, Any] # Pass metadata like repo_name, git_ref
+    ) -> str:
+        """
+        Renders the prompt template by substituting placeholders.
+
+        Args:
+            template_content: The raw template string.
+            context_str: The formatted context string.
+            question: The final question string for the LLM.
+            prompt_template_values: User-provided values from --set and --values-file.
+            run_metadata: Dictionary containing info like repo_name, git_ref, original/rewritten query.
+
+        Returns:
+            The fully rendered prompt string ready for the LLM.
+
+        Raises:
+            ValueError: If a custom placeholder is missing a value.
+        """
+        # 1. Initial format with context and question
+        try:
+            rendered_prompt = template_content.format(context=context_str, question=question)
+        except KeyError as e:
+            logger.warning(f"Template might be missing {{context}} or {{question}} placeholder: {e}")
+            # Attempt to continue, assuming they might not be used, but log it.
+            # Replace them manually if missing to avoid breaking later steps.
+            rendered_prompt = template_content.replace("{context}", context_str).replace("{question}", question)
+
+
+        # 2. Find remaining placeholders
+        placeholder_pattern = re.compile(r"\{([a-zA-Z0-9_]+)\}")
+        placeholders_found = set(placeholder_pattern.findall(rendered_prompt))
+
+        if not placeholders_found:
+            return rendered_prompt # No custom placeholders to fill
+
+        logger.debug(f"Found placeholders to render: {placeholders_found}")
+
+        # 3. Gather values
+        builtin_values = get_builtin_placeholder_values(
+            repo_name=run_metadata.get("repo_name"),
+            git_ref=run_metadata.get("git_ref"),
+            query_original=run_metadata.get("query_original"),
+            query_rewritten=run_metadata.get("query_rewritten")
+        )
+
+        # Combine values (CLI/file values override built-ins)
+        # Ensure keys are strings
+        all_values = {str(k): str(v) for k, v in builtin_values.items()}
+        all_values.update({str(k): str(v) for k, v in prompt_template_values.items()})
+
+
+        # 4. Substitute and check for missing values
+        missing_placeholders = []
+        for placeholder in placeholders_found:
+            if placeholder in all_values:
+                rendered_prompt = rendered_prompt.replace(f"{{{placeholder}}}", all_values[placeholder])
+            else:
+                # Check if it's a known built-in that just wasn't applicable (e.g., repo_name)
+                # or an internal one like context/question (already handled)
+                if placeholder not in BUILTIN_PLACEHOLDERS and placeholder not in ["context", "question"]:
+                     missing_placeholders.append(placeholder)
+
+        # 5. Error Handling for missing custom placeholders
+        if missing_placeholders:
+            error_msg = f"Missing values for custom placeholders in prompt template: {missing_placeholders}. " \
+                        f"Provide them using --set or --values-file."
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        logger.debug("Successfully rendered prompt template with placeholders.")
+        return rendered_prompt
+    # --- End New Method ---
+
+    # --- Updated run method signature ---
     def run(
         self,
         query: str,
         output_format: str = "text",
-        where_filter: Optional[Dict[str, Any]] = None
+        where_filter: Optional[Dict[str, Any]] = None,
+        prompt_template_values: Optional[Dict[str, str]] = None # Added param
     ) -> Optional[str]:
         """Executes the query pipeline."""
-        # (Rest of the run method logic remains the same, but uses self.prompt_template)
-        logger.info(f"Processing query: '{query}'")
+        original_query = query
+        rewritten_query = original_query
+        if prompt_template_values is None:
+             prompt_template_values = {} # Ensure it's a dict
+
+        logger.info(f"Processing query: '{original_query}'")
         if where_filter:
             logger.info(f"Applying metadata filter: {where_filter}")
+        if prompt_template_values:
+             logger.info(f"Using custom prompt values: {prompt_template_values}")
 
-        # 1. Retrieve relevant chunks
+        # --- Query Rewriting (unchanged) ---
+        if self.config.llm.enable_query_rewriting:
+            rewritten_query = self._rewrite_query(original_query)
+
+        query_for_retrieval = rewritten_query
+        query_for_prompt = rewritten_query # Use rewritten query for the {question} placeholder
+
+        # --- Retrieval (unchanged) ---
         top_k = self.config.retrieval.top_k
         retrieved_chunks_core: List[Dict[str, Any]] = []
         try:
             if top_k > 0:
-                retrieved_chunks_core = self.retriever.retrieve(query, top_k, where_filter=where_filter)
+                retrieved_chunks_core = self.retriever.retrieve(query_for_retrieval, top_k, where_filter=where_filter)
             else:
                 logger.warning(f"Retrieval skipped because top_k is {top_k}.")
 
@@ -217,13 +426,14 @@ class QueryPipeline:
                 no_context_message = "Could not find relevant context in the database matching the query"
                 if where_filter: no_context_message += " and filter"
                 no_context_message += "."
-                return self._format_output(no_context_message, [], [], output_format)
+                # --- Pass empty lists for metadata ---
+                return self._format_output(no_context_message, [], [], output_format, original_query, rewritten_query)
 
         except Exception as e:
             logger.error(f"Error during retrieval: {e}", exc_info=True)
-            return self._format_error_response("Error during context retrieval.", output_format)
+            return self._format_error_response("Error during context retrieval.", output_format, original_query, rewritten_query)
 
-        # 2. Enrich with Rich Metadata
+        # --- Metadata Enrichment (unchanged) ---
         enriched_chunks: List[Dict[str, Any]] = retrieved_chunks_core
         rich_metadata_map: Dict[str, Dict[str, Any]] = {}
         if self.metadata_store_client:
@@ -240,32 +450,66 @@ class QueryPipeline:
                     logger.error(f"Error fetching rich metadata: {e}", exc_info=True)
                     logger.warning("Proceeding with core metadata only due to enrichment error.")
 
-        # 3. Build LLM context
+        # --- Build Context (unchanged) ---
         try:
-            final_context_str, used_chunks_enriched = self._build_llm_context(enriched_chunks, query)
+            final_context_str, used_chunks_enriched = self._build_llm_context(enriched_chunks, query_for_prompt)
             if not used_chunks_enriched:
                 logger.warning("No retrieved/enriched chunks fit within the LLM context window.")
                 no_fit_message = "Retrieved context was too long to fit into the LLM's context window."
-                return self._format_output(no_fit_message, retrieved_chunks_core, list(rich_metadata_map.values()), output_format)
+                 # --- Pass retrieved core chunks and rich metadata map ---
+                used_chunks_core_on_fail = [
+                    {k: v for k, v in chunk.items() if k != 'rich_metadata'}
+                    for chunk in retrieved_chunks_core # Use original retrieved list
+                ]
+                used_rich_metadata_on_fail = list(rich_metadata_map.values()) # Use map values
+                return self._format_output(no_fit_message, used_chunks_core_on_fail, used_rich_metadata_on_fail, output_format, original_query, rewritten_query)
 
         except Exception as e:
             logger.error(f"Error building LLM context: {e}", exc_info=True)
-            return self._format_error_response("Error preparing context for LLM.", output_format)
+            return self._format_error_response("Error preparing context for LLM.", output_format, original_query, rewritten_query)
 
-        # 4. Construct prompt (using loaded template)
-        prompt = self.prompt_template.format(context=final_context_str, question=query)
-
-        # 5. Generate response using LLM
+        # --- Render Prompt with Placeholders ---
         try:
-            llm_response = self.llm_manager.generate(prompt)
+            # Extract repo_name and git_ref from the *first used chunk* if available
+            # This assumes the query is likely focused on one repo/ref context
+            run_meta = {
+                "query_original": original_query,
+                "query_rewritten": query_for_prompt,
+                "repo_name": None,
+                "git_ref": None,
+            }
+            if used_chunks_enriched:
+                 first_chunk_meta = used_chunks_enriched[0].get('metadata', {})
+                 run_meta["repo_name"] = first_chunk_meta.get('repo_name')
+                 run_meta["git_ref"] = first_chunk_meta.get('commit_hash') # Use commit hash as ref
+
+            final_prompt = self._render_prompt_template(
+                template_content=self.prompt_template_content,
+                context_str=final_context_str,
+                question=query_for_prompt,
+                prompt_template_values=prompt_template_values,
+                run_metadata=run_meta
+            )
+        except ValueError as e: # Catch missing placeholder error
+             return self._format_error_response(f"Error rendering prompt template: {e}", output_format, original_query, rewritten_query)
+        except Exception as e:
+             logger.error(f"Unexpected error rendering prompt template: {e}", exc_info=True)
+             return self._format_error_response("Unexpected error rendering prompt template.", output_format, original_query, rewritten_query)
+        # --- End Render Prompt ---
+
+
+        # --- LLM Generation (using final_prompt) ---
+        try:
+            llm_response = self.llm_manager.generate(final_prompt) # Use the rendered prompt
             if llm_response is None:
                 logger.error("LLM generation failed or returned None.")
-                return self._format_error_response("Failed to generate response from LLM.", output_format)
+                return self._format_error_response("Failed to generate response from LLM.", output_format, original_query, rewritten_query)
         except Exception as e:
             logger.error(f"Error during LLM generation: {e}", exc_info=True)
-            return self._format_error_response("Error during LLM generation.", output_format)
+            return self._format_error_response("Error during LLM generation.", output_format, original_query, rewritten_query)
+        # --- End LLM Generation ---
 
-        # 6. Format and return response
+        # --- Format Output (unchanged logic, uses enriched chunks) ---
         used_chunks_core = [
             {k: v for k, v in chunk.items() if k != 'rich_metadata'}
             for chunk in used_chunks_enriched
@@ -273,11 +517,11 @@ class QueryPipeline:
         used_rich_metadata = [
             chunk.get('rich_metadata', {}) for chunk in used_chunks_enriched
         ]
-        return self._format_output(llm_response, used_chunks_core, used_rich_metadata, output_format)
+        return self._format_output(llm_response, used_chunks_core, used_rich_metadata, output_format, original_query, rewritten_query)
 
-    # _build_llm_context (Update to use self.prompt_template for base token calculation)
     def _build_llm_context(self, enriched_chunks: List[Dict[str, Any]], query: str) -> tuple[str, List[Dict[str, Any]]]:
         """Builds the context string for the LLM, respecting token limits."""
+        # (implementation unchanged)
         if not self.llm_tokenizer:
                 logger.warning("LLM Tokenizer not available, cannot perform context truncation. Using all retrieved chunks.")
                 context_str = self._format_context_simple(enriched_chunks)
@@ -287,8 +531,8 @@ class QueryPipeline:
         buffer = self.llm_config.context_buffer
         target_context_tokens = context_limit - buffer
 
-        # --- Use self.prompt_template for calculation ---
-        base_prompt_template_no_placeholders = self.prompt_template.replace("{context}", "").replace("{question}", "")
+        # Use the raw template content for base token calculation
+        base_prompt_template_no_placeholders = self.prompt_template_content.replace("{context}", "").replace("{question}", "")
         base_tokens = self.llm_tokenizer(base_prompt_template_no_placeholders)
         query_tokens = self.llm_tokenizer(query)
 
@@ -301,7 +545,6 @@ class QueryPipeline:
                 logger.warning("Query and base prompt exceed LLM context limit even before adding chunks.")
                 return "", []
 
-        # (Rest of context building logic remains the same)
         final_context_chunks_enriched = []
         current_tokens = 0
         added_chunk_ids = set()
@@ -331,9 +574,9 @@ class QueryPipeline:
         return final_context_str, final_context_chunks_enriched
 
 
-    # _format_single_chunk_for_prompt (unchanged)
     def _format_single_chunk_for_prompt(self, chunk_enriched: Dict[str, Any], index: int) -> str:
             """Formats a single enriched chunk for accurate token estimation and inclusion in prompt."""
+            # (implementation unchanged)
             core_metadata = chunk_enriched.get('metadata', {})
             rich_metadata = chunk_enriched.get('rich_metadata', {})
             file_path = core_metadata.get('file_path', 'Unknown source')
@@ -342,36 +585,49 @@ class QueryPipeline:
             score = chunk_enriched.get('score')
             distance = chunk_enriched.get('distance')
             commit_hash = core_metadata.get('commit_hash')
-            header = f"Source {index+1}: {file_path}"
+            repo_name = core_metadata.get('repo_name', '')
+
+            header = f"Source {index+1}: {repo_name}/{file_path}"
+
             if start_line: header += f" (Line approx {start_line})"
             if chunk_type and chunk_type not in ["RecursiveSplitter", "LineSplitter", "WholeFile", "SubChunker"]:
                 header += f" (Type: {chunk_type})"
             if commit_hash: header += f" (Commit: {commit_hash[:7]})"
             if score is not None: header += f" (Score: {score:.4f})"
             elif distance is not None: header += f" (Distance: {distance:.4f})"
+
             author = rich_metadata.get('author_name')
             if author: header += f" (Author: {author})"
             commit_date = rich_metadata.get('commit_date')
-            if commit_date: header += f" (Date: {commit_date.strftime('%Y-%m-%d') if isinstance(commit_date, datetime) else commit_date})"
+            # Ensure commit_date is datetime before formatting
+            if isinstance(commit_date, datetime):
+                 header += f" (Date: {commit_date.strftime('%Y-%m-%d')})"
+            elif commit_date: # If it's some other type (e.g., string), just include it
+                 header += f" (Date: {commit_date})"
+
+
             document_content = chunk_enriched.get('document', '')
             return f"{header}\n```\n{document_content}\n```"
 
-    # _format_context_simple (unchanged)
     def _format_context_simple(self, enriched_chunks: List[Dict[str, Any]]) -> str:
         """Formats a list of enriched chunks into a string for the LLM context."""
+        # (implementation unchanged)
         context_parts = [self._format_single_chunk_for_prompt(chunk, i) for i, chunk in enumerate(enriched_chunks)]
         return "\n\n".join(context_parts)
 
-    # _format_output (unchanged)
+    # --- Updated _format_output --- (Unchanged from previous step)
     def _format_output(
         self,
         llm_response: str,
         used_chunks_core: List[Dict[str, Any]],
         used_rich_metadata: List[Dict[str, Any]],
-        format: str
+        format: str,
+        query_original: str,
+        query_rewritten: str
     ) -> str:
         """Formats the final output in text or JSON, including detailed sources."""
         sources_data = []
+        # Prepare sources data regardless of output format
         for i, core_chunk in enumerate(used_chunks_core):
             core_metadata = core_chunk.get('metadata', {})
             rich_meta = used_rich_metadata[i] if i < len(used_rich_metadata) else {}
@@ -389,42 +645,71 @@ class QueryPipeline:
                 "commit_author_email": rich_meta.get('author_email'),
                 "commit_date": rich_meta.get('commit_date').isoformat() if isinstance(rich_meta.get('commit_date'), datetime) else rich_meta.get('commit_date'),
                 "commit_message_preview": (rich_meta.get('commit_message') or '')[:100] + "...",
-                "custom_metadata": rich_meta.get('custom_metadata'),
+                "custom_metadata": rich_meta.get('custom_metadata'), # Assuming this is already dict or serializable
                 "content_preview": core_chunk.get('document', '')[:150] + "..."
             }
             sources_data.append({k: v for k, v in source_info.items() if v is not None})
 
         if format == "json":
-            output_data = {"answer": llm_response, "sources": sources_data}
+            # JSON output always includes sources
+            output_data = {
+                "answer": llm_response,
+                "query_original": query_original,
+                "query_rewritten": query_rewritten if query_original != query_rewritten else None,
+                "sources": sources_data
+            }
             try:
-                return json.dumps(output_data, indent=2, default=str)
+                return json.dumps(output_data, indent=2, default=str) # Use default=str for non-serializable types like datetime
             except Exception as e:
                 logger.error(f"Failed to serialize response to JSON: {e}")
-                return self._format_error_response("Failed to format response as JSON.", "text")
+                return self._format_error_response("Failed to format response as JSON.", "text", query_original, query_rewritten)
         else: # Text format
-            response_text = f"Answer:\n{llm_response}\n\n"
-            if sources_data:
-                response_text += "Sources Used:\n"
-                for i, source in enumerate(sources_data):
-                    line = f"  {i+1}. {source.get('repo_name', '')}/{source.get('file_path', 'Unknown source')}"
-                    if source.get('start_line'): line += f":{source['start_line']}"
-                    if source.get('commit_hash'): line += f" (Commit: {source['commit_hash'][:7]})"
-                    if source.get('score') is not None: line += f" (Score: {source['score']:.4f})"
-                    elif source.get('distance') is not None: line += f" (Distance: {source['distance']:.4f})"
-                    response_text += line + "\n"
-                    extra_info = []
-                    if source.get('commit_author_name'): extra_info.append(f"Author: {source['commit_author_name']}")
-                    if source.get('commit_date'): extra_info.append(f"Date: {source['commit_date']}")
-                    if extra_info: response_text += f"     [{', '.join(extra_info)}]\n"
-            else:
-                if "Could not find relevant context" not in llm_response and "context was too long" not in llm_response:
-                    response_text += "Sources Used: None\n"
-            return response_text
+            response_text = f"Answer:\n{llm_response}\n" # Start with answer
 
-    # _format_error_response (unchanged)
-    def _format_error_response(self, error_message: str, format: str) -> str:
+            # --- Conditionally add sources based on config ---
+            if self.config.llm.show_sources_in_text:
+                if sources_data:
+                    response_text += "\nSources Used:\n"
+                    for i, source in enumerate(sources_data):
+                        line = f"  {i+1}. {source.get('repo_name', '')}/{source.get('file_path', 'Unknown source')}"
+                        if source.get('start_line'): line += f":{source['start_line']}"
+                        if source.get('commit_hash'): line += f" (Commit: {source['commit_hash'][:7]})"
+                        if source.get('score') is not None: line += f" (Score: {source['score']:.4f})"
+                        elif source.get('distance') is not None: line += f" (Distance: {source['distance']:.4f})"
+                        response_text += line + "\n"
+                        extra_info = []
+                        if source.get('commit_author_name'): extra_info.append(f"Author: {source['commit_author_name']}")
+                        # Format date nicely for text output if available
+                        commit_date_str = source.get('commit_date')
+                        if commit_date_str:
+                             try:
+                                 dt_obj = datetime.fromisoformat(commit_date_str.replace('Z', '+00:00')) if isinstance(commit_date_str, str) else commit_date_str
+                                 if isinstance(dt_obj, datetime):
+                                      extra_info.append(f"Date: {dt_obj.strftime('%Y-%m-%d')}")
+                                 else: extra_info.append(f"Date: {commit_date_str}") # Fallback
+                             except: extra_info.append(f"Date: {commit_date_str}") # Fallback on parse error
+
+                        if extra_info: response_text += f"     [{', '.join(extra_info)}]\n"
+                else:
+                    # Only add "Sources Used: None" if sources are enabled but none were used
+                    if "Could not find relevant context" not in llm_response and "context was too long" not in llm_response:
+                        response_text += "\nSources Used: None\n"
+            # --- End conditional sources ---
+
+            return response_text
+    # --- End Updated _format_output ---
+
+    def _format_error_response(self, error_message: str, format: str, query_original: str, query_rewritten: str) -> str:
         """Formats an error message in text or JSON."""
+        # (implementation unchanged)
         if format == "json":
-            return json.dumps({"error": error_message, "answer": None, "sources": []}, indent=2)
+            output_data = {
+                "error": error_message,
+                "answer": None,
+                "query_original": query_original,
+                "query_rewritten": query_rewritten if query_original != query_rewritten else None,
+                "sources": []
+            }
+            return json.dumps(output_data, indent=2)
         else:
             return f"Error: {error_message}"

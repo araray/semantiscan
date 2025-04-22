@@ -11,13 +11,13 @@ src
 old-docs/
 .localflow/
 next/
-/config.toml
+config.toml
 !examples/config.yaml
 tree.txt
 .auto
 #dev-docs/
 grammars/*
-#semantiscan/core/chunking/antlr_parsers/*/
+semantiscan/core/chunking/antlr_parsers/*/
 
 # Distribution / packaging
 .Python

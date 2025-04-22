@@ -86,7 +86,7 @@ class ChunkingStrategyConfig(BaseModel):
         if values.get('strategy_sequence'):
             return values
         defined_types = sum(1 for field in ['grammar', 'parser', 'method'] if values.get(field) is not None)
-        if defined_types == 0 and not values.get('strategy_sequence'):
+        if defined_types == 0:
              raise ValueError("Chunking strategy must define one of: 'grammar', 'parser', 'method', or 'strategy_sequence'.")
         if defined_types > 1:
             raise ValueError("Chunking strategy must define only one of: 'grammar', 'parser', or 'method' if 'strategy_sequence' is not used.")
@@ -121,17 +121,19 @@ class LLMProviderConfig(BaseModel):
     model_name: str = Field(..., description="Name of the specific LLM model.")
     base_url: Optional[str] = Field("http://localhost:11434", description="Base URL for Ollama API.")
     api_key_env: Optional[str] = Field(None, description="Environment variable name holding the API key.")
-    parameters: Dict[str, Any] = Field(default_factory=dict, description="Parameters passed to the LLM API (e.g., temperature, num_ctx, max_tokens).")
+    parameters: Dict[str, Any] = Field(default_factory=dict, description="Parameters passed directly to the LLM API (e.g., temperature, max_tokens).")
     tokenizer_name: Optional[str] = Field(None, description="Specific tokenizer name for LLM context estimation.")
     context_buffer: int = Field(200, ge=0, description="Safety buffer (in tokens) below the LLM's context window limit.")
+    max_context_tokens: Optional[int] = Field(None, gt=0, description="Explicit maximum context window size (in tokens) for this model, used by Semantiscan for prompt construction. Overrides inferred limits.")
 
 class LLMConfig(BaseModel):
     default_provider: str = Field("ollama_default", description="Key of the default LLM provider configuration to use.")
     providers: Dict[str, LLMProviderConfig] = Field(default_factory=dict, description="Dictionary of available LLM provider configurations.")
-    # --- FIX: Changed FilePath to Path ---
     prompt_template_path: Optional[Path] = Field(None, description="Path to a custom RAG prompt template file.")
     enable_query_rewriting: bool = Field(False, description="Enable LLM query rewriting before retrieval.")
     query_rewrite_provider_key: Optional[str] = Field(None, description="Key of the LLM provider (from [llm.providers]) for query rewriting.")
+    # --- Added Field ---
+    show_sources_in_text: bool = Field(True, description="Include the 'Sources Used' section in the text output format.")
 
     @field_validator('providers')
     @classmethod
