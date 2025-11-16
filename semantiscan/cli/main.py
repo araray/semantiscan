@@ -1,8 +1,10 @@
+# semantiscan/cli/main.py
+
 import click
 import logging
 import os
 import sys
-from typing import Optional, Dict, Tuple
+from typing import Optional, Dict, Tuple, Literal # Added Literal
 from pathlib import Path
 from datetime import datetime
 
@@ -62,7 +64,7 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
                 rich_tracebacks=True # Nicer tracebacks
             )
             log_handlers.append(console_handler)
-            # Setup Rich Progress if needed and not silent (CLI Polish - Phase 5)
+            # Setup Rich Progress if needed and not silent
             if show_progress and Progress:
                     progress_context = Progress(
                     SpinnerColumn(),
@@ -138,7 +140,7 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
     logging.getLogger("gitignorefile").setLevel(logging.INFO)
     logging.getLogger("yaml").setLevel(logging.WARNING)
     logging.getLogger("sqlite3").setLevel(logging.WARNING)
-    logging.getLogger("tiktoken").setLevel(logging.WARNING) # Silence tiktoken unless debugging
+    logging.getLogger("tiktoken").setLevel(logging.WARNING)
 
     # Return the progress context manager if created
     return progress_context
@@ -153,13 +155,13 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
 @click.option('--db-collection-name', type=str, help='Override vector database collection name.')
 @click.option('--embedding-model', help='Override default embedding model key.')
 @click.option('--llm-provider', help='Override default LLM provider key.')
-# --- Add prompt template path override ---
 @click.option('--prompt-template-path', type=click.Path(exists=True, dir_okay=False, readable=True), help='Override path to the prompt template file.')
-# ---
 # Metadata Store Overrides
 @click.option('--metadata-store-enable/--no-metadata-store-enable', 'metadata_store_enable_flag', default=None, help='Enable/disable external metadata store.')
 @click.option('--metadata-store-path', type=click.Path(), help='Override external metadata store path (SQLite).')
 @click.option('--metadata-store-table-name', type=str, help='Override external metadata store table name.')
+@click.option('--metadata-log-table-name', type=str, help='Override metadata ingestion log table name.')
+@click.option('--metadata-file-history-table-name', type=str, help='Override metadata file history table name.') # New override
 # Retrieval Overrides
 @click.option('--top-k', type=int, help='Override retrieval top_k.')
 @click.option('--hybrid-search/--no-hybrid-search', 'hybrid_search_flag', default=None, help='Enable/disable hybrid search.')
@@ -177,6 +179,27 @@ def setup_logging(log_config: LoggingConfig, verbosity: str):
 @click.option('--no-log-file', is_flag=True, default=None, help='Disable logging to file.')
 # Discovery Override
 @click.option('--use-gitignore/--no-gitignore', 'use_gitignore_flag', default=None, help='Explicitly enable/disable .gitignore processing.')
+# --- Git Ingestion Overrides ---
+@click.option(
+    '--ingestion-mode',
+    type=click.Choice(['snapshot', 'historical', 'historical_delta', 'incremental'], case_sensitive=False), # Added 'historical_delta'
+    default=None,
+    help="Override default Git ingestion mode."
+)
+@click.option(
+    '--historical-start-ref',
+    type=str,
+    default=None,
+    help="Override default starting reference for historical ingestion."
+)
+# --- New Override ---
+@click.option(
+    '--embedding-workers',
+    type=click.IntRange(min=1), # Ensure at least 1 worker
+    default=None,
+    help="Override number of parallel embedding workers."
+)
+# --- End New Override ---
 @click.version_option(package_name='semantiscan')
 @pass_global_context
 def cli(
@@ -187,12 +210,12 @@ def cli(
     db_collection_name: Optional[str],
     embedding_model: Optional[str],
     llm_provider: Optional[str],
-    # --- Add param for prompt template path override ---
     prompt_template_path: Optional[str],
-    # ---
     metadata_store_enable_flag: Optional[bool],
     metadata_store_path: Optional[str],
     metadata_store_table_name: Optional[str],
+    metadata_log_table_name: Optional[str],
+    metadata_file_history_table_name: Optional[str], # Added parameter
     top_k: Optional[int],
     hybrid_search_flag: Optional[bool],
     enrich_metadata_flag: Optional[bool],
@@ -205,33 +228,38 @@ def cli(
     log_level_file: Optional[str],
     log_format: Optional[str],
     no_log_file: Optional[bool],
-    use_gitignore_flag: Optional[bool]
+    use_gitignore_flag: Optional[bool],
+    # --- Git Ingestion Override Parameters ---
+    ingestion_mode: Optional[Literal['snapshot', 'historical', 'historical_delta', 'incremental']], # Updated Literal
+    historical_start_ref: Optional[str],
+    embedding_workers: Optional[int] # Added parameter
+    # --- End Git Ingestion Override Parameters ---
 ):
     """
-    Semantiscan v2: Query your Git codebase using RAG with history awareness.
+    Semantiscan: Query your Git codebase using RAG with history awareness.
 
     Use 'ingest --repo-name <name> <path>' to process repositories,
     'ask <query>' to ask questions, 'config' to inspect settings,
     and 'prompt' to manage prompt templates.
+    Supports parallel processing and delta ingestion modes.
     """
     gctx.verbosity = verbosity
 
     # Load configuration, applying all overrides
     try:
-        # --- Receive tuple from load_config ---
+        # Pass all overrides to the loader
         app_config, loaded_path = load_config(
             config_path=config_path,
-            # Pass all overrides to the loader
             db_path_override=db_path,
             db_collection_name_override=db_collection_name,
             metadata_store_enable_override=metadata_store_enable_flag,
             metadata_store_path_override=metadata_store_path,
             metadata_store_table_name_override=metadata_store_table_name,
+            metadata_store_log_table_name_override=metadata_log_table_name,
+            metadata_store_file_history_table_name_override=metadata_file_history_table_name, # Pass override
             embedding_model_override=embedding_model,
             llm_provider_override=llm_provider,
-            # --- Pass prompt template path override ---
             prompt_template_path_override=prompt_template_path,
-            # ---
             top_k_override=top_k,
             hybrid_search_override=hybrid_search_flag,
             enrich_metadata_override=enrich_metadata_flag,
@@ -244,11 +272,15 @@ def cli(
             log_level_file_override=log_level_file,
             log_format_override=log_format,
             log_file_enabled_override=False if no_log_file else None,
-            use_gitignore_override=use_gitignore_flag
+            use_gitignore_override=use_gitignore_flag,
+            # --- Pass Git Ingestion Overrides ---
+            ingestion_mode_override=ingestion_mode,
+            historical_start_ref_override=historical_start_ref,
+            embedding_workers_override=embedding_workers # Pass override
+            # --- End Pass Git Ingestion Overrides ---
         )
         gctx.config = app_config
-        gctx.config_file_path = loaded_path # Store the loaded path in context
-        # --- End receive tuple ---
+        gctx.config_file_path = loaded_path
 
     except ValueError as e:
         print(f"CRITICAL ERROR loading configuration: {e}", file=sys.stderr)

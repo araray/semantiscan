@@ -377,3 +377,4 @@ This section configures how `semantiscan` finds files to process during the `ing
     - **Rationale for Default:** By default, no specific files are excluded via this mechanism; exclusion primarily relies on `.gitignore` and `excluded_dirs`. This allows users to add specific file exclusions if needed without overriding the defaults.
     - **Impact:** Prevents specific, named files from being ingested, wherever they might appear in the scanned directory tree. Useful for ignoring particular configuration files, temporary files, or system files (like `.DS_Store`) that might not be covered by `.gitignore` or `excluded_dirs`.
     - **Environment Variable:** `SEMANTISCAN_EXCLUDED_FILES` (Provide as a comma-separated string, e.g., `".DS_Store,config.local"`)
+

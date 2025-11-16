@@ -1,6 +1,23 @@
-from pydantic import BaseModel, Field, field_validator, model_validator, DirectoryPath, FilePath, validator
-from typing import List, Dict, Any, Optional
-from pathlib import Path # Import Path
+# semantiscan/config/models.py
+
+from pydantic import BaseModel, Field, field_validator, model_validator, DirectoryPath, FilePath
+from typing import List, Dict, Any, Optional, Literal # Added Literal
+from pathlib import Path
+import cpuinfo # Import cpuinfo to get CPU count
+
+# --- Helper to get default worker count ---
+def get_default_worker_count() -> int:
+    """Returns a sensible default for worker count based on CPU cores."""
+    try:
+        # Use cpuinfo to get logical core count
+        cpu_count = cpuinfo.get_cpu_info().get('count', os.cpu_count()) # Fallback to os.cpu_count()
+        if cpu_count:
+            # Default to slightly less than total cores, minimum 1
+            return max(1, cpu_count - 1)
+    except Exception:
+        # Fallback if cpuinfo fails or os.cpu_count() is None
+        pass
+    return 2 # Sensible fallback default
 
 # --- Logging Config --- (No changes)
 class LoggingConfig(BaseModel):
@@ -9,7 +26,7 @@ class LoggingConfig(BaseModel):
     log_directory: DirectoryPath = Field("./semantiscan_logs", description="Directory to store log files.")
     log_filename_template: str = Field("semantiscan_run_{timestamp:%Y%m%d_%H%M%S}.log", description="Template for log filenames. Supports {timestamp} with format codes.")
     log_level_file: str = Field("DEBUG", description="Log level for the file (INFO, DEBUG, WARNING, ERROR, CRITICAL).")
-    log_format: str = Field("%(asctime)s [%(levelname)-8s] %(name)-25s - %(message)s (%(filename)s:%(lineno)d)", description="Python logging format string for file logs.")
+    log_format: str = Field("%(asctime)s [%(levelname)-8s] %(name)-30s - %(message)s (%(filename)s:%(lineno)d)", description="Python logging format string for file logs.")
 
     @field_validator('log_level_console', 'log_level_file')
     @classmethod
@@ -26,13 +43,17 @@ class DatabaseConfig(BaseModel):
     path: DirectoryPath = Field("./semantiscan_db", description="Path to the directory where ChromaDB stores its data.")
     collection_name: str = Field("codebase_default", description="Name of the collection within ChromaDB.")
 
-# --- External Metadata Store Config --- (No changes)
+# --- External Metadata Store Config --- (MODIFIED)
 class MetadataStoreConfig(BaseModel):
     enable: bool = Field(False, description="Enable the external metadata store.")
     type: str = Field("sqlite", description="Type of external store (sqlite or postgresql - postgresql future).")
-    path: Optional[Path] = Field(None, description="Path to the SQLite database file (required if type is sqlite).") # Kept as Path
+    path: Optional[Path] = Field(None, description="Path to the SQLite database file (required if type is sqlite).")
     connection_string: Optional[str] = Field(None, description="Connection string for PostgreSQL (required if type is postgresql).")
-    table_name: str = Field("chunk_metadata", description="Name of the table to store metadata.")
+    table_name: str = Field("chunk_metadata", description="Name of the table to store rich chunk metadata.")
+    ingestion_log_table_name: str = Field("ingestion_log", description="Name of the table to track ingestion state per repo/branch.")
+    # --- New Field ---
+    file_history_table_name: str = Field("file_history", description="Name of the table to track file changes per commit ('historical_delta' mode).")
+    # --- End New Field ---
 
     @model_validator(mode='after')
     def check_path_or_conn_string(self) -> 'MetadataStoreConfig':
@@ -115,7 +136,7 @@ class ChunkingConfig(BaseModel):
     strategies: Dict[str, ChunkingStrategyConfig] = Field(default_factory=dict, description="Mapping of strategy names to their configurations.")
     parameters: ChunkingParameters = Field(default_factory=ChunkingParameters, description="Parameters for different chunking methods.")
 
-# --- LLM Config ---
+# --- LLM Config --- (No changes)
 class LLMProviderConfig(BaseModel):
     provider: str = Field(..., description="LLM provider (e.g., 'ollama', 'openai').")
     model_name: str = Field(..., description="Name of the specific LLM model.")
@@ -132,7 +153,6 @@ class LLMConfig(BaseModel):
     prompt_template_path: Optional[Path] = Field(None, description="Path to a custom RAG prompt template file.")
     enable_query_rewriting: bool = Field(False, description="Enable LLM query rewriting before retrieval.")
     query_rewrite_provider_key: Optional[str] = Field(None, description="Key of the LLM provider (from [llm.providers]) for query rewriting.")
-    # --- Added Field ---
     show_sources_in_text: bool = Field(True, description="Include the 'Sources Used' section in the text output format.")
 
     @field_validator('providers')
@@ -153,7 +173,6 @@ class LLMConfig(BaseModel):
                  raise ValueError(f"LLM provider key '{self.query_rewrite_provider_key}' for query rewriting is not defined in [llm.providers].")
         return self
 
-
 # --- Retrieval Config --- (No changes)
 class RetrievalConfig(BaseModel):
     top_k: int = Field(10, gt=0, description="Max number of chunks to retrieve.")
@@ -168,12 +187,22 @@ class DiscoveryConfig(BaseModel):
     excluded_dirs: List[str] = Field(default_factory=lambda: ['__pycache__', 'node_modules', 'build', 'dist', 'venv', '.venv', '.git'], description="List of directory names to always exclude.")
     excluded_files: List[str] = Field(default_factory=list, description="List of file names to always exclude.")
 
-# --- Git Ingestion Config --- (No changes)
+# --- Git Ingestion Config --- (MODIFIED)
 class IngestionGitConfig(BaseModel):
     default_ref: str = Field("HEAD", description="Default Git reference (branch, tag, commit) to ingest if not specified via CLI.")
     commit_message_filter_regex: List[str] = Field(default_factory=list, description="List of regex patterns to filter commit messages (skip storage/analysis if match).")
     enable_commit_llm_analysis: bool = Field(False, description="Enable LLM analysis (e.g., summarization) of commit messages.")
     commit_llm_provider_key: Optional[str] = Field(None, description="Key of the LLM provider (from [llm.providers]) to use for commit analysis.")
+    # --- Updated Field ---
+    ingestion_mode: Literal['snapshot', 'historical', 'historical_delta', 'incremental'] = Field(
+        "snapshot",
+        description="Mode for ingestion: 'snapshot', 'historical' (full snapshot per commit), 'historical_delta' (changed files per commit), 'incremental' (new commits)."
+    )
+    # --- End Updated Field ---
+    historical_start_ref: Optional[str] = Field(
+        None,
+        description="Optional starting Git reference (commit hash) for 'historical' or 'historical_delta' modes. If None, starts from the beginning or last ingested commit."
+    )
 
     @model_validator(mode='after')
     def check_llm_analysis_config(self) -> 'IngestionGitConfig':
@@ -181,17 +210,25 @@ class IngestionGitConfig(BaseModel):
             raise ValueError("If 'enable_commit_llm_analysis' is true, 'commit_llm_provider_key' must be set.")
         return self
 
-# --- Ingestion Config --- (No changes)
+# --- Ingestion Config --- (MODIFIED)
 class IngestionConfig(BaseModel):
     git: IngestionGitConfig = Field(default_factory=IngestionGitConfig)
+    # --- New Field ---
+    embedding_workers: int = Field(
+        default_factory=get_default_worker_count,
+        gt=0,
+        description="Number of parallel worker threads for embedding generation."
+    )
+    # --- End New Field ---
+    # Add other ingestion settings here if needed, e.g., batch sizes
 
-# --- Main App Config --- (No changes)
+# --- Main App Config --- (MODIFIED)
 class AppConfig(BaseModel):
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     metadata_store: MetadataStoreConfig = Field(default_factory=MetadataStoreConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
-    ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
+    ingestion: IngestionConfig = Field(default_factory=IngestionConfig) # Updated IngestionConfig
     llm: LLMConfig = Field(default_factory=LLMConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
@@ -201,7 +238,7 @@ class AppConfig(BaseModel):
     def check_commit_llm_provider_exists(self) -> 'AppConfig':
         if self.ingestion.git.enable_commit_llm_analysis:
             provider_key = self.ingestion.git.commit_llm_provider_key
-            if provider_key and provider_key not in self.llm.providers: # Check if key exists before checking dict
+            if provider_key and provider_key not in self.llm.providers:
                 raise ValueError(f"LLM provider key '{provider_key}' specified for commit analysis is not defined in [llm.providers].")
         return self
 
@@ -210,3 +247,14 @@ class AppConfig(BaseModel):
         if self.retrieval.enrich_with_external_metadata and not self.metadata_store.enable:
             raise ValueError("Cannot enable 'enrich_with_external_metadata' in [retrieval] if [metadata_store] is not enabled.")
         return self
+
+    # --- Updated Validator ---
+    @model_validator(mode='after')
+    def check_historical_delta_requires_metadata_store(self) -> 'AppConfig':
+        """Ensure metadata store is enabled if using historical/incremental/historical_delta modes."""
+        required_modes = ['historical', 'historical_delta', 'incremental']
+        mode = self.ingestion.git.ingestion_mode
+        if mode in required_modes and not self.metadata_store.enable:
+            raise ValueError(f"Ingestion mode '{mode}' requires the external metadata store to be enabled (metadata_store.enable = true) for state tracking.")
+        return self
+    # --- End Updated Validator ---
