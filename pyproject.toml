@@ -31,7 +31,7 @@ dependencies = [
     "langchain>=0.1.17",           # Core LangChain library (potentially for future features or specific components)
     "langchain-text-splitters>=0.0.1", # Used for RecursiveCharacterTextSplitter
     "antlr4-python3-runtime==4.13.2", # <<< ADDED/CONFIRMED: ANTLR runtime dependency (based on v1 spec)
-    "cpuinfo>=9.0.0"               # <<< ADDED: To detect CPU cores for default worker count
+    "py-cpuinfo>=9.0.0"               # <<< ADDED: To detect CPU cores for default worker count
 ]
 
 [project.optional-dependencies]
