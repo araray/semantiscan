@@ -210,43 +210,80 @@ class IngestionPipeline:
 
         logger.info("Ingestion Pipeline initialization complete with llmcore integration.")
 
-    def run(
+def run(
         self,
-        repo_path: str,
+        target_path: Optional[Path] = None,
+        repo_path: Optional[str] = None,
+        branch: Optional[str] = None,
         repo_name: Optional[str] = None,
         git_ref: Optional[str] = None,
         mode: str = "snapshot",
-        collection_name: Optional[str] = None
+        collection_name: Optional[str] = None,
+        **kwargs
     ) -> bool:
         """
         Executes the complete ingestion pipeline.
 
+        Phase 4, Step 4.2: Updated signature to support both legacy and new calling conventions.
+
         Args:
-            repo_path: Path to the repository to ingest.
+            target_path: Path to the repository to ingest (new llmchat-friendly parameter).
+            repo_path: Legacy parameter, equivalent to target_path (for backward compatibility).
+            branch: Git branch to ingest (new llmchat-friendly parameter).
             repo_name: Optional name for the repository (defaults to directory name).
-            git_ref: Optional Git reference to ingest (branch, tag, commit hash).
+            git_ref: Legacy parameter, equivalent to branch (for backward compatibility).
             mode: Ingestion mode ('snapshot', 'historical', 'historical_delta', 'incremental').
             collection_name: Optional collection name override for vector DB.
+            **kwargs: Additional keyword arguments for future extensibility.
 
         Returns:
             True if ingestion completed successfully, False if errors occurred.
-        """
-        # Reset statistics for this run
-        self.stats.reset()
 
-        # Set run metadata
-        repo_path_obj = Path(repo_path).resolve()
+        Raises:
+            ValueError: If neither target_path nor repo_path is provided.
+
+        Examples:
+            # New llmchat-friendly style
+            pipeline.run(target_path=Path("/repo"), branch="main")
+
+            # Legacy style (still supported)
+            pipeline.run(repo_path="/repo", git_ref="main")
+
+        Notes:
+            - target_path takes precedence over repo_path if both are provided
+            - branch takes precedence over git_ref if both are provided
+            - All parameters have sensible defaults to minimize required arguments
+        """
+        # === Parameter Normalization ===
+        # Handle new vs legacy parameter names
+        if target_path is not None:
+            repo_path_obj = Path(target_path).resolve()
+        elif repo_path is not None:
+            repo_path_obj = Path(repo_path).resolve()
+        else:
+            raise ValueError("Either 'target_path' or 'repo_path' must be provided")
+
+        # Handle branch vs git_ref
+        if branch is not None:
+            effective_git_ref = branch
+        elif git_ref is not None:
+            effective_git_ref = git_ref
+        else:
+            # Use default from config
+            effective_git_ref = self.config.ingestion.git.default_ref
+
+        # Derive repo_name if not provided
         if not repo_name:
             repo_name = repo_path_obj.name
 
-        if not git_ref:
-            git_ref = self.config.ingestion.git.default_ref
-
-        self.stats.set_run_metadata(repo_name, git_ref, mode)
+        # === Rest of implementation remains the same ===
+        # Reset statistics for this run
+        self.stats.reset()
+        self.stats.set_run_metadata(repo_name, effective_git_ref, mode)
 
         logger.info(f"Starting ingestion for repository: {repo_name}")
-        logger.info(f"Repository path: {repo_path}")
-        logger.info(f"Git reference: {git_ref}")
+        logger.info(f"Repository path: {repo_path_obj}")
+        logger.info(f"Git reference: {effective_git_ref}")
         logger.info(f"Mode: {mode}")
 
         try:
@@ -255,13 +292,13 @@ class IngestionPipeline:
 
             # Process repository based on mode
             if mode == "snapshot":
-                success = self._process_snapshot(repo_path_obj, repo_name, git_ref)
+                success = self._process_snapshot(repo_path_obj, repo_name, effective_git_ref)
             elif mode == "historical":
-                success = self._process_historical(repo_path_obj, repo_name, git_ref)
+                success = self._process_historical(repo_path_obj, repo_name, effective_git_ref)
             elif mode == "historical_delta":
-                success = self._process_historical_delta(repo_path_obj, repo_name, git_ref)
+                success = self._process_historical_delta(repo_path_obj, repo_name, effective_git_ref)
             elif mode == "incremental":
-                success = self._process_incremental(repo_path_obj, repo_name, git_ref)
+                success = self._process_incremental(repo_path_obj, repo_name, effective_git_ref)
             else:
                 logger.error(f"Unknown ingestion mode: {mode}")
                 success = False

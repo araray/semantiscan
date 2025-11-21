@@ -18,6 +18,7 @@ from typing import Optional, Dict, Any, List
 
 # Import Pydantic models and configuration
 from semantiscan.config_models import AppConfig
+from semantiscan.data_models import RetrievedChunk
 
 # Import core components
 from semantiscan.core.embedding.manager import EmbeddingManager
@@ -181,6 +182,144 @@ class QueryPipeline:
             logger.info("Using heuristic token estimation (tiktoken unavailable).")
 
         logger.info("Query Pipeline initialization complete with llmcore integration.")
+
+def retrieve(
+        self,
+        query: str,
+        top_k: Optional[int] = None,
+        where_filter: Optional[Dict[str, Any]] = None,
+        enable_query_rewriting: bool = None
+    ) -> List[RetrievedChunk]:
+        """
+        Retrieves relevant chunks for a query without generating an LLM answer.
+
+        This method is designed for integration with llmchat, allowing the REPL
+        to retrieve chunks and manage LLM interaction separately.
+
+        Phase 4, Step 4.3: New method to support REPL-friendly RAG orchestration.
+
+        Args:
+            query: The search query string.
+            top_k: Number of chunks to retrieve (overrides config if provided).
+            where_filter: Optional metadata filters for the retrieval.
+            enable_query_rewriting: Whether to rewrite the query (overrides config if provided).
+
+        Returns:
+            List of RetrievedChunk objects containing:
+            - content: The chunk's text
+            - file_path: Source file location
+            - start_line, end_line: Line numbers in source file
+            - score: Relevance score
+            - Additional metadata fields (chunk_type, language, etc.)
+
+        Examples:
+```python
+            # Get chunks for a query
+            chunks = query_pipeline.retrieve("How does authentication work?")
+
+            # Use chunks to build context string
+            context = "\\n\\n".join(chunk.to_context_string() for chunk in chunks)
+
+            # Or map to llmcore's explicitly_staged_items
+            staged_items = [
+                {
+                    "type": "text",
+                    "content": chunk.content,
+                    "source": chunk.file_path
+                }
+                for chunk in chunks
+            ]
+```
+
+        Notes:
+            - Returns empty list if no relevant chunks found
+            - Applies query rewriting if enabled in config or via parameter
+            - All metadata from vector DB and external store (if enabled) is included
+        """
+        # Apply parameter overrides
+        effective_top_k = top_k if top_k is not None else self.config.retrieval.top_k
+        effective_enable_rewriting = (
+            enable_query_rewriting
+            if enable_query_rewriting is not None
+            else (self.config.llm and self.config.llm.enable_query_rewriting)
+        )
+
+        logger.info(f"Retrieving chunks for query: '{query}'")
+        logger.info(f"top_k={effective_top_k}, rewriting={effective_enable_rewriting}")
+        if where_filter:
+            logger.info(f"Applying filter: {where_filter}")
+
+        # Step 1: Optional query rewriting
+        query_for_retrieval = query
+        if effective_enable_rewriting:
+            try:
+                rewritten = self._rewrite_query_sync(query)
+                if rewritten and rewritten != query:
+                    logger.info(f"Query rewritten to: '{rewritten}'")
+                    query_for_retrieval = rewritten
+            except Exception as e:
+                logger.warning(f"Query rewriting failed: {e}. Using original query.")
+
+        # Step 2: Retrieve chunks from vector DB
+        try:
+            retrieved_chunks_raw = self.retriever.retrieve(
+                query=query_for_retrieval,
+                top_k=effective_top_k,
+                where_filter=where_filter
+            )
+        except Exception as e:
+            logger.error(f"Retrieval failed: {e}", exc_info=True)
+            return []
+
+        if not retrieved_chunks_raw:
+            logger.info("No relevant chunks found.")
+            return []
+
+        logger.info(f"Retrieved {len(retrieved_chunks_raw)} chunks.")
+
+        # Step 3: Convert raw dicts to RetrievedChunk objects
+        retrieved_chunks: List[RetrievedChunk] = []
+
+        for i, chunk_dict in enumerate(retrieved_chunks_raw):
+            try:
+                # Extract core fields
+                content = chunk_dict.get("content", "")
+                metadata = chunk_dict.get("metadata", {})
+                score = chunk_dict.get("score", 0.0)
+
+                # Extract metadata fields with sensible defaults
+                file_path = metadata.get("file_path", "unknown")
+                start_line = metadata.get("line_start", metadata.get("start_line", 0))
+                end_line = metadata.get("line_end", metadata.get("end_line", 0))
+                chunk_type = metadata.get("chunk_type")
+                language = metadata.get("language")
+                repo_name = metadata.get("repo_name")
+                commit_hash = metadata.get("commit_hash")
+
+                # Create RetrievedChunk instance
+                retrieved_chunk = RetrievedChunk(
+                    content=content,
+                    file_path=file_path,
+                    start_line=start_line,
+                    end_line=end_line,
+                    score=score,
+                    chunk_type=chunk_type,
+                    language=language,
+                    repo_name=repo_name,
+                    commit_hash=commit_hash
+                )
+
+                retrieved_chunks.append(retrieved_chunk)
+
+            except Exception as e:
+                logger.warning(
+                    f"Failed to convert chunk {i} to RetrievedChunk: {e}. Skipping."
+                )
+                continue
+
+        logger.info(f"Successfully converted {len(retrieved_chunks)} chunks to RetrievedChunk objects.")
+
+        return retrieved_chunks
 
     def run(
         self,
@@ -502,3 +641,38 @@ class QueryPipeline:
             error_msg = f"LLM generation failed: {str(e)}"
             logger.error(error_msg, exc_info=True)
             return f"ERROR: {error_msg}"
+
+# ============================================================================
+# Helper Functions for Backward Compatibility
+# ============================================================================
+
+def chunks_to_context_string(chunks: List[RetrievedChunk], include_sources: bool = True) -> str:
+    """
+    Convert a list of RetrievedChunk objects to a formatted context string.
+
+    This is a convenience function for llmchat integration.
+
+    Args:
+        chunks: List of retrieved chunks.
+        include_sources: Whether to include source file information.
+
+    Returns:
+        Formatted context string suitable for LLM prompts.
+
+    Example:
+```python
+        chunks = pipeline.retrieve("authentication")
+        context = chunks_to_context_string(chunks)
+        answer = await llmcore.chat(
+            message=f"Context:\\n{context}\\n\\nQuestion: {query}",
+            enable_rag=False
+        )
+```
+    """
+    if not chunks:
+        return "[No relevant context found]"
+
+    return "\n\n".join(
+        chunk.to_context_string(include_source_info=include_sources)
+        for chunk in chunks
+    )

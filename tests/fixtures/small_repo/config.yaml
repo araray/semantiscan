@@ -1,0 +1,31 @@
+# Application Configuration
+# This file demonstrates YAML chunking for semantiscan testing
+
+database:
+  host: localhost
+  port: 5432
+  name: test_db
+  pool_size: 10
+  timeout: 30
+
+auth:
+  token_expiry: 3600 # seconds
+  max_sessions: 100
+  require_2fa: false
+  allowed_origins:
+    - http://localhost:3000
+    - http://localhost:8080
+    - https://app.example.com
+
+logging:
+  level: INFO
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  file: /var/log/app.log
+  rotate: true
+  max_size: 10485760 # 10MB
+
+features:
+  enable_caching: true
+  enable_analytics: false
+  enable_debug_mode: false
+  api_rate_limit: 1000 # requests per hour

@@ -14,12 +14,20 @@ Usage (as a library):
     config_dict = {...}
     config = AppConfig(**config_dict)
 
-    # Create and run pipelines
-    ingest_pipeline = IngestionPipeline(config)
-    ingest_pipeline.run(directory_path="./my_project")
+    # Create and run pipelines with llmcore instance
+    ingest_pipeline = IngestionPipeline(config_dict, llmcore_instance)
+    ingest_pipeline.run(target_path="./my_project")
 
-    query_pipeline = QueryPipeline(config)
+    query_pipeline = QueryPipeline(config_dict, llmcore_instance)
     result = query_pipeline.run(query="How does authentication work?")
+
+    # Or use retrieve() for just the chunks
+    chunks = query_pipeline.retrieve(query="How does authentication work?")
+
+Phase 4 Updates:
+    - Version bumped to 0.10.0
+    - Added RetrievedChunk data model export
+    - Enhanced API for llmchat integration
 """
 
 # Export main pipeline classes
@@ -44,10 +52,10 @@ from semantiscan.config_models import (
 )
 
 # Export data models
-from semantiscan.data_models import Chunk
+from semantiscan.data_models import Chunk, RetrievedChunk
 
-# Version
-__version__ = "0.9.0"
+# Version - bumped to 0.10.0 for Phase 4 library release
+__version__ = "0.10.0"
 
 # Define public API
 __all__ = [
@@ -72,6 +80,7 @@ __all__ = [
 
     # Data Models
     "Chunk",
+    "RetrievedChunk",
 
     # Version
     "__version__",
