@@ -51,13 +51,13 @@
         ```
         # Ingest the 'main' branch (assuming it's the default or current HEAD)
         semantiscan ingest ./my-repo --repo-name my-repo
-        
+
         # Ingest the 'feature/new-auth' branch
         semantiscan ingest ./my-repo --repo-name my-repo --git-ref feature/new-auth
-        
+
         # Ingest the state at tag 'v3.0.1'
         semantiscan ingest ./my-repo --repo-name my-repo --git-ref v3.0.1
-        
+
         # Ingest the state at a specific commit
         semantiscan ingest ./my-repo --repo-name my-repo --git-ref 8f7a1b3e
         ```
@@ -71,7 +71,7 @@
         ```
         # Ingest api-service from its 'prod' branch
         semantiscan --db-path /data/kb ingest ./api-service --repo-name api-service --git-ref prod
-        
+
         # Ingest ui-library from its 'v2.5' tag into the same DB
         semantiscan --db-path /data/kb ingest ./ui-library --repo-name ui-library --git-ref v2.5
         ```
@@ -120,10 +120,10 @@
         ```
         # Ask about logging across all services
         semantiscan --db-path /data/kb ask "How is request logging implemented?"
-        
+
         # Ask specifically about error handling in the api-service repo
         semantiscan --db-path /data/kb ask --filter 'repo_name = "api-service"' "Describe the global error handling middleware."
-        
+
         # Ask about code in the api-service repo related to a specific commit
         semantiscan --db-path /data/kb ask --filter 'repo_name = "api-service" and commit_hash = "8f7a1b3e"' "Explain the changes made to the User model in this commit."
         ```
@@ -157,7 +157,7 @@
         ```
         Answer:
         The database connection is configured in `config/database.py` using environment variables like `DB_HOST`, `DB_USER`, etc. The connection pool is initialized in `app/main.py`.
-        
+
         Sources Used:
           1. api-service/config/database.py:15-30 (Type: functionDef, Commit: 8f7a1b3e) (Score: 0.88)
              Commit Msg: "Refactor DB config loading" | Author: dev1@example.com
@@ -208,13 +208,13 @@
     ```
     # Show all effective settings
     semantiscan config show
-    
+
     # Show only Git-related ingestion settings
     semantiscan config show --section ingestion.git
-    
+
     # Show only retrieval settings
     semantiscan config show --section retrieval
-    
+
     # Check current settings validity
     semantiscan config validate
     ```
