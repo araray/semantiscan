@@ -9,13 +9,12 @@ This module orchestrates the complete RAG query flow:
 4. LLM answer generation
 5. Response formatting
 
-Phase 2 Note: This pipeline is in transition. LLMManager has been removed.
-Step 2.2 will add llmcore_instance injection for LLM operations.
+Phase 2, Step 2.2: Integrated with llmcore for all LLM operations.
 """
 
 import logging
+import asyncio
 from typing import Optional, Dict, Any, List
-from pathlib import Path
 
 # Import Pydantic models and configuration
 from semantiscan.config_models import AppConfig
@@ -45,6 +44,28 @@ from semantiscan.pipelines.query_formatting import (
     truncate_context_to_token_limit
 )
 
+# Type hint for LLMCore - using Protocol for loose coupling
+try:
+    from llmcore.api import LLMCoreProtocol
+    LLMCoreType = LLMCoreProtocol
+except ImportError:
+    # Fallback if llmcore not installed - for type checking only
+    from typing import Protocol, Union, AsyncGenerator
+
+    class LLMCoreType(Protocol):
+        """Protocol defining the minimal LLMCore interface needed by semantiscan."""
+        async def chat(
+            self,
+            message: str,
+            *,
+            session_id: Optional[str] = None,
+            provider_name: Optional[str] = None,
+            model_name: Optional[str] = None,
+            enable_rag: bool = False,
+            **kwargs
+        ) -> Union[str, AsyncGenerator[str, None]]:
+            ...
+
 logger = logging.getLogger(__name__)
 
 
@@ -57,10 +78,12 @@ class QueryPipeline:
     - Vector similarity search
     - Optional metadata enrichment
     - Context preparation
+    - LLM answer generation (via llmcore)
     - Response formatting
 
     Attributes:
         config: Application configuration
+        llmcore_instance: LLMCore instance for all LLM operations
         embedding_manager: Manager for embedding generation
         db_client: Vector database client
         retriever: Hybrid retrieval component
@@ -69,50 +92,56 @@ class QueryPipeline:
         token_estimator: Function for estimating token counts
 
     Notes:
-        Phase 2 Transition: LLM functionality is disabled pending llmcore integration.
-        Query rewriting and answer generation will be restored in Step 2.2.
+        Phase 2, Step 2.2: All LLM operations now delegated to injected llmcore_instance.
+        semantiscan performs only RAG retrieval and context preparation.
     """
 
-    def __init__(self, config: AppConfig):
+    def __init__(self, config: Dict[str, Any], llmcore_instance: LLMCoreType):
         """
-        Initializes the Query Pipeline with the provided configuration.
+        Initializes the Query Pipeline with configuration and llmcore instance.
 
         Args:
-            config: The application configuration (AppConfig instance).
+            config: Configuration dictionary conforming to AppConfig schema.
+            llmcore_instance: Initialized LLMCore instance for LLM operations.
 
         Raises:
             ValueError: If essential configuration is missing (e.g., default embedding model).
             RuntimeError: If initialization of critical components fails.
+            TypeError: If llmcore_instance is None or invalid.
         """
-        self.config = config
+        # Validate llmcore_instance
+        if llmcore_instance is None:
+            raise TypeError("llmcore_instance cannot be None")
 
-        # NOTE [Phase 2]: This pipeline is in transition. LLMManager has been removed.
-        # Step 2.2 will add llmcore_instance injection for LLM operations.
+        self.llmcore_instance = llmcore_instance
 
-        logger.info("Initializing Query Pipeline...")
+        # Validate and parse configuration
+        self.config = AppConfig.model_validate(config)
+
+        logger.info("Initializing Query Pipeline with llmcore integration...")
 
         # --- Embedding Manager Initialization ---
-        default_emb_key = config.embeddings.default_model
-        if default_emb_key not in config.embeddings.models:
+        default_emb_key = self.config.embeddings.default_model
+        if default_emb_key not in self.config.embeddings.models:
             raise ValueError(
                 f"Default embedding model '{default_emb_key}' not defined in configuration."
             )
 
-        embedding_config = config.embeddings.models[default_emb_key]
+        embedding_config = self.config.embeddings.models[default_emb_key]
         self.embedding_manager = EmbeddingManager(embedding_config)
         logger.info(f"Embedding Manager initialized with model: {embedding_config.model_name}")
 
         # --- Vector Database Client Initialization ---
-        self.db_client = ChromaDBClient(config.database)
+        self.db_client = ChromaDBClient(self.config.database)
         logger.info(
-            f"ChromaDB Client initialized. Collection: {config.database.collection_name}"
+            f"ChromaDB Client initialized. Collection: {self.config.database.collection_name}"
         )
 
         # --- Metadata Store Client Initialization (Optional) ---
         self.metadata_store_client: Optional[MetadataStoreClient] = None
-        if config.metadata_store.enable:
+        if self.config.metadata_store.enable:
             try:
-                self.metadata_store_client = MetadataStoreClient(config.metadata_store)
+                self.metadata_store_client = MetadataStoreClient(self.config.metadata_store)
                 logger.info("Metadata Store Client initialized.")
             except Exception as e:
                 logger.warning(
@@ -122,7 +151,7 @@ class QueryPipeline:
 
         # --- Retriever Initialization ---
         self.retriever = Retriever(
-            config=config.retrieval,
+            config=self.config.retrieval,
             db_client=self.db_client,
             embedding_manager=self.embedding_manager,
             metadata_store_client=self.metadata_store_client
@@ -130,7 +159,7 @@ class QueryPipeline:
         logger.info("Retriever initialized.")
 
         # --- Prompt Template Loading ---
-        llm_config = config.llm
+        llm_config = self.config.llm
         prompt_template_path = llm_config.prompt_template_path if llm_config else None
         self.prompt_template_content = load_prompt_template(prompt_template_path)
         logger.info("Prompt template loaded.")
@@ -151,7 +180,7 @@ class QueryPipeline:
             self.token_estimator = estimate_tokens_heuristic
             logger.info("Using heuristic token estimation (tiktoken unavailable).")
 
-        logger.info("Query Pipeline initialization complete.")
+        logger.info("Query Pipeline initialization complete with llmcore integration.")
 
     def run(
         self,
@@ -191,7 +220,7 @@ class QueryPipeline:
 
         # === Step 1: Query Rewriting (Optional) ===
         if self.config.llm and self.config.llm.enable_query_rewriting:
-            rewritten_query = self._rewrite_query(original_query)
+            rewritten_query = self._rewrite_query_sync(original_query)
 
         # Use the rewritten query for subsequent steps
         query_for_retrieval = rewritten_query
@@ -219,13 +248,14 @@ class QueryPipeline:
                 if where_filter:
                     no_context_message += " and filter"
                 no_context_message += "."
-
                 return format_error_response(
                     error_message=no_context_message,
                     format=output_format,
                     query_original=original_query,
                     query_rewritten=rewritten_query
                 )
+
+            logger.info(f"Retrieved {len(retrieved_chunks_core)} relevant chunks.")
 
         except Exception as e:
             logger.error(f"Retrieval failed: {e}", exc_info=True)
@@ -236,93 +266,64 @@ class QueryPipeline:
                 query_rewritten=rewritten_query
             )
 
-        # === Step 3: Metadata Enrichment (Optional) ===
-        # If metadata store is enabled and retriever supports enrichment
-        enrich_enabled = (
-            self.config.retrieval.enrich_with_external_metadata and
-            self.metadata_store_client is not None
-        )
+        # === Step 3: Prepare Context for LLM ===
+        # Format retrieved context
+        context_string = format_retrieved_context(retrieved_chunks_core, show_sources_in_text=True)
 
-        if enrich_enabled:
-            logger.info("Enriching retrieved chunks with external metadata...")
-            # The retriever should have already handled this, but we log it here
-            # retrieved_chunks_core should already contain enriched metadata
+        # Get token limit from LLM config if available
+        context_token_limit = None
+        show_sources = True  # For text output
 
-        # === Step 4: Context Preparation ===
-        # Format the retrieved chunks into a context string
-        show_sources = self.config.llm.show_sources_in_text if self.config.llm else True
-        final_context_str = format_retrieved_context(
-            retrieved_chunks_core,
+        if self.config.llm and self.config.llm.default_provider:
+            provider_config = self.config.llm.providers.get(self.config.llm.default_provider)
+            if provider_config:
+                # Calculate available tokens for context
+                # Typical breakdown: model_context_window - buffer - query_tokens - completion_tokens
+                # For safety, we'll use a conservative estimate
+                if hasattr(provider_config, 'context_buffer'):
+                    context_token_limit = 4000  # Conservative default
+                    # Could be refined based on actual model context window
+
+        # Truncate context if needed
+        used_chunks_enriched, final_context_string = truncate_context_to_token_limit(
+            chunks_with_metadata=retrieved_chunks_core,
+            token_estimator=self.token_estimator,
+            token_limit=context_token_limit,
             show_sources_in_text=show_sources
         )
 
-        # Keep track of chunks used for source listing
-        used_chunks_enriched = retrieved_chunks_core
+        logger.info(f"Using {len(used_chunks_enriched)} chunks after context truncation.")
 
-        # Optional: Truncate context if it exceeds token limits
-        if self.config.llm:
-            # Get model's context window and buffer settings
-            default_provider_key = self.config.llm.default_provider
-            if default_provider_key and default_provider_key in self.config.llm.providers:
-                provider_config = self.config.llm.providers[default_provider_key]
-                # Estimate available tokens for context
-                # This is a simplified approach - in production you'd want more sophisticated handling
-                max_context_tokens = provider_config.parameters.get('num_ctx', 4096)
-                context_buffer = self.config.llm.context_buffer or 200
+        # === Step 4: Build Final Prompt ===
+        # Prepare placeholder values for template rendering
+        template_values = {
+            'context': final_context_string,
+            'question': query_for_prompt,
+            'query_original': original_query,
+            'query_rewritten': rewritten_query,
+            **prompt_template_values  # Include any custom user-provided values
+        }
 
-                final_context_str = truncate_context_to_token_limit(
-                    final_context_str,
-                    max_context_tokens,
-                    self.token_estimator,
-                    context_buffer
-                )
-
-        # === Step 5: Render Final Prompt ===
+        # Render the prompt template
         try:
-            # Prepare metadata about the run
-            run_meta = {
-                "query_original": original_query,
-                "query_rewritten": query_for_prompt,
-                "repo_name": None,
-                "git_ref": None,
-            }
-
-            # Try to extract repo_name and commit_hash from the first chunk
-            if used_chunks_enriched:
-                first_chunk_meta = used_chunks_enriched[0].get('metadata', {})
-                run_meta["repo_name"] = first_chunk_meta.get('repo_name')
-                run_meta["git_ref"] = first_chunk_meta.get('commit_hash')
-
-            # Render the template
             final_prompt = render_prompt_template(
                 template_content=self.prompt_template_content,
-                context_str=final_context_str,
-                question=query_for_prompt,
-                prompt_template_values=prompt_template_values,
-                run_metadata=run_meta
-            )
-        except ValueError as e:
-            logger.error(f"Error rendering prompt: {e}")
-            return format_error_response(
-                error_message=f"{e}",
-                format=output_format,
-                query_original=original_query,
-                query_rewritten=rewritten_query
+                values=template_values
             )
         except Exception as e:
-            logger.error(f"Unexpected error rendering prompt template: {e}", exc_info=True)
+            logger.error(f"Failed to render prompt template: {e}", exc_info=True)
             return format_error_response(
-                error_message="An unexpected error occurred while rendering the prompt template.",
+                error_message=f"Prompt template error: {str(e)}",
                 format=output_format,
                 query_original=original_query,
                 query_rewritten=rewritten_query
             )
 
-        # === Step 6: LLM Generation ===
-        llm_response = self._generate_answer(final_prompt)
+        # === Step 5: Generate Answer via LLMCore ===
+        llm_response = self._generate_answer_sync(final_prompt)
 
         # Handle LLM failure
-        if llm_response is None or "ERROR:" in llm_response:
+        if llm_response is None or llm_response.startswith("ERROR:"):
             return format_error_response(
                 error_message=llm_response if llm_response else "LLM generation failed.",
                 format=output_format,
@@ -330,7 +331,7 @@ class QueryPipeline:
                 query_rewritten=rewritten_query
             )
 
-        # === Step 7: Format and Return Response ===
+        # === Step 6: Format and Return Response ===
         # Prepare sources for output
         sources = prepare_sources_for_output(used_chunks_enriched)
 
@@ -351,38 +352,153 @@ class QueryPipeline:
                 show_sources=show_sources
             )
 
-    def _rewrite_query(self, original_query: str) -> str:
+    def _rewrite_query_sync(self, original_query: str) -> str:
         """
-        Uses the configured rewrite LLM to potentially improve the user query for semantic search.
+        Synchronous wrapper for query rewriting using llmcore.
 
         Args:
             original_query: The user's original input query.
 
         Returns:
-            The rewritten query string, or the original query if rewriting fails or is disabled.
+            The rewritten query string, or the original query if rewriting fails.
+        """
+        try:
+            # Run the async rewriting in a sync context
+            return asyncio.run(self._rewrite_query(original_query))
+        except Exception as e:
+            logger.error(f"Query rewriting failed: {e}", exc_info=True)
+            return original_query
+
+    async def _rewrite_query(self, original_query: str) -> str:
+        """
+        Uses llmcore to rewrite the user query for improved semantic search.
+
+        Args:
+            original_query: The user's original input query.
+
+        Returns:
+            The rewritten query string, or the original query if rewriting fails.
 
         Notes:
-            Phase 2.2 TODO: This method will be updated to use llmcore.chat() once integration is complete.
+            Phase 2, Step 2.2: Now uses llmcore.chat() for query rewriting.
+            The LLM is called with enable_rag=False to prevent double-RAG scenarios.
         """
-        # TODO [Phase 2, Step 2.2]: Replace with llmcore.chat() call
-        # For now, query rewriting is disabled until llmcore integration
-        logger.warning("Query rewriting requested but LLM integration pending (Phase 2.2). Returning original query.")
-        return original_query
+        if not self.config.llm or not self.config.llm.enable_query_rewriting:
+            logger.debug("Query rewriting is disabled in configuration.")
+            return original_query
 
-    def _generate_answer(self, prompt: str) -> str:
+        # Get rewrite provider configuration
+        rewrite_provider_key = self.config.llm.query_rewrite_provider_key
+        if not rewrite_provider_key:
+            logger.warning("Query rewriting enabled but no provider key specified. Using original query.")
+            return original_query
+
+        provider_config = self.config.llm.providers.get(rewrite_provider_key)
+        if not provider_config:
+            logger.warning(
+                f"Query rewrite provider '{rewrite_provider_key}' not found in configuration. "
+                f"Using original query."
+            )
+            return original_query
+
+        # Build rewrite prompt
+        rewrite_prompt = DEFAULT_REWRITE_PROMPT_TEMPLATE.format(original_query=original_query)
+
+        try:
+            logger.info(f"Rewriting query using provider '{provider_config.provider}' "
+                       f"model '{provider_config.model_name}'...")
+
+            # Call llmcore.chat() with enable_rag=False
+            rewritten = await self.llmcore_instance.chat(
+                message=rewrite_prompt,
+                provider_name=provider_config.provider,
+                model_name=provider_config.model_name,
+                enable_rag=False,  # CRITICAL: Prevent double-RAG
+                stream=False,
+                save_session=False,  # Don't save rewrite operations to session
+                **provider_config.parameters  # Pass through provider-specific parameters
+            )
+
+            # Clean up the rewritten query (remove quotes, extra whitespace)
+            rewritten_clean = rewritten.strip().strip('"').strip("'").strip()
+
+            if rewritten_clean and rewritten_clean != original_query:
+                logger.info(f"Query rewritten: '{original_query}' -> '{rewritten_clean}'")
+                return rewritten_clean
+            else:
+                logger.info("Query rewriting returned no change or empty result.")
+                return original_query
+
+        except Exception as e:
+            logger.error(f"Query rewriting failed with error: {e}", exc_info=True)
+            return original_query
+
+    def _generate_answer_sync(self, prompt: str) -> str:
         """
-        Generates an answer using the configured LLM.
+        Synchronous wrapper for answer generation using llmcore.
 
         Args:
             prompt: The complete prompt to send to the LLM.
 
         Returns:
             The LLM's generated response text, or an error message if generation fails.
+        """
+        try:
+            # Run the async generation in a sync context
+            return asyncio.run(self._generate_answer(prompt))
+        except Exception as e:
+            logger.error(f"LLM answer generation failed: {e}", exc_info=True)
+            return f"ERROR: {str(e)}"
+
+    async def _generate_answer(self, prompt: str) -> str:
+        """
+        Generates an answer using llmcore with the constructed prompt.
+
+        Args:
+            prompt: The complete prompt to send to the LLM (includes context and query).
+
+        Returns:
+            The LLM's generated response text, or an error message if generation fails.
 
         Notes:
-            Phase 2.2 TODO: This method will be updated to use llmcore.chat() once integration is complete.
+            Phase 2, Step 2.2: Now uses llmcore.chat() for answer generation.
+            The LLM is called with enable_rag=False since semantiscan has already
+            performed retrieval and included context in the prompt.
         """
-        # TODO [Phase 2, Step 2.2]: Replace with llmcore.chat() call
-        # For now, return a placeholder response
-        logger.error("LLM answer generation not yet integrated with llmcore (Phase 2.2).")
-        return "ERROR: LLM integration pending. This pipeline requires llmcore integration (Phase 2, Step 2.2)."
+        if not self.config.llm or not self.config.llm.default_provider:
+            error_msg = "LLM configuration missing. Cannot generate answer."
+            logger.error(error_msg)
+            return f"ERROR: {error_msg}"
+
+        # Get default answering provider configuration
+        default_provider_key = self.config.llm.default_provider
+        provider_config = self.config.llm.providers.get(default_provider_key)
+
+        if not provider_config:
+            error_msg = f"Default LLM provider '{default_provider_key}' not found in configuration."
+            logger.error(error_msg)
+            return f"ERROR: {error_msg}"
+
+        try:
+            logger.info(f"Generating answer using provider '{provider_config.provider}' "
+                       f"model '{provider_config.model_name}'...")
+
+            # Call llmcore.chat() with the complete prompt (context + query)
+            # CRITICAL: enable_rag=False to prevent llmcore from doing its own RAG
+            answer = await self.llmcore_instance.chat(
+                message=prompt,
+                provider_name=provider_config.provider,
+                model_name=provider_config.model_name,
+                enable_rag=False,  # CRITICAL: Semantiscan has already done RAG
+                stream=False,
+                save_session=False,  # Don't save internal semantiscan queries
+                **provider_config.parameters  # Pass through provider-specific parameters
+            )
+
+            logger.info("Answer generated successfully.")
+            return answer
+
+        except Exception as e:
+            error_msg = f"LLM generation failed: {str(e)}"
+            logger.error(error_msg, exc_info=True)
+            return f"ERROR: {error_msg}"
