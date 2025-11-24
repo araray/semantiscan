@@ -321,175 +321,175 @@ def retrieve(
 
         return retrieved_chunks
 
-    def run(
-        self,
-        query: str,
-        output_format: str = "text",
-        where_filter: Optional[Dict[str, Any]] = None,
-        prompt_template_values: Optional[Dict[str, Any]] = None
-    ) -> Optional[str]:
-        """
-        Executes the complete query pipeline.
+def run(
+    self,
+    query: str,
+    output_format: str = "text",
+    where_filter: Optional[Dict[str, Any]] = None,
+    prompt_template_values: Optional[Dict[str, Any]] = None
+) -> Optional[str]:
+    """
+    Executes the complete query pipeline.
 
-        Args:
-            query: The original user query string.
-            output_format: The desired output format ('text' or 'json'). Defaults to 'text'.
-            where_filter: An optional dictionary for filtering retrieval results based on
-                          core metadata stored in the vector database.
-            prompt_template_values: An optional dictionary containing values for custom
-                                    placeholders defined in the prompt template.
+    Args:
+        query: The original user query string.
+        output_format: The desired output format ('text' or 'json'). Defaults to 'text'.
+        where_filter: An optional dictionary for filtering retrieval results based on
+                        core metadata stored in the vector database.
+        prompt_template_values: An optional dictionary containing values for custom
+                                placeholders defined in the prompt template.
 
-        Returns:
-            A string containing the formatted response (text or JSON), or None if a
-            critical error occurred during the pipeline execution.
-        """
-        original_query = query
-        rewritten_query = original_query  # Initialize rewritten query to original
+    Returns:
+        A string containing the formatted response (text or JSON), or None if a
+        critical error occurred during the pipeline execution.
+    """
+    original_query = query
+    rewritten_query = original_query  # Initialize rewritten query to original
 
-        # Ensure prompt_template_values is a dictionary for safe access later
-        if prompt_template_values is None:
-            prompt_template_values = {}
+    # Ensure prompt_template_values is a dictionary for safe access later
+    if prompt_template_values is None:
+        prompt_template_values = {}
 
-        # Log initial parameters
-        logger.info(f"Processing query: '{original_query}'")
-        if where_filter:
-            logger.info(f"Applying metadata filter: {where_filter}")
-        if prompt_template_values:
-            logger.info(f"Using custom prompt values: {prompt_template_values}")
+    # Log initial parameters
+    logger.info(f"Processing query: '{original_query}'")
+    if where_filter:
+        logger.info(f"Applying metadata filter: {where_filter}")
+    if prompt_template_values:
+        logger.info(f"Using custom prompt values: {prompt_template_values}")
 
-        # === Step 1: Query Rewriting (Optional) ===
-        if self.config.llm and self.config.llm.enable_query_rewriting:
-            rewritten_query = self._rewrite_query_sync(original_query)
+    # === Step 1: Query Rewriting (Optional) ===
+    if self.config.llm and self.config.llm.enable_query_rewriting:
+        rewritten_query = self._rewrite_query_sync(original_query)
 
-        # Use the rewritten query for subsequent steps
-        query_for_retrieval = rewritten_query
-        query_for_prompt = rewritten_query
+    # Use the rewritten query for subsequent steps
+    query_for_retrieval = rewritten_query
+    query_for_prompt = rewritten_query
 
-        # === Step 2: Retrieval ===
-        top_k = self.config.retrieval.top_k
-        retrieved_chunks_core: List[Dict[str, Any]] = []
+    # === Step 2: Retrieval ===
+    top_k = self.config.retrieval.top_k
+    retrieved_chunks_core: List[Dict[str, Any]] = []
 
-        try:
-            if top_k > 0:
-                # Call the retriever component
-                retrieved_chunks_core = self.retriever.retrieve(
-                    query=query_for_retrieval,
-                    top_k=top_k,
-                    where_filter=where_filter
-                )
-            else:
-                logger.warning(f"Retrieval skipped because retrieval.top_k is configured to {top_k}.")
-
-            # Handle case where no relevant chunks are found
-            if not retrieved_chunks_core:
-                logger.warning("No relevant chunks found for the query (or matching the filter).")
-                no_context_message = "Could not find relevant context in the database matching the query"
-                if where_filter:
-                    no_context_message += " and filter"
-                no_context_message += "."
-                return format_error_response(
-                    error_message=no_context_message,
-                    format=output_format,
-                    query_original=original_query,
-                    query_rewritten=rewritten_query
-                )
-
-            logger.info(f"Retrieved {len(retrieved_chunks_core)} relevant chunks.")
-
-        except Exception as e:
-            logger.error(f"Retrieval failed: {e}", exc_info=True)
-            return format_error_response(
-                error_message=f"Retrieval error: {str(e)}",
-                format=output_format,
-                query_original=original_query,
-                query_rewritten=rewritten_query
-            )
-
-        # === Step 3: Prepare Context for LLM ===
-        # Format retrieved context
-        context_string = format_retrieved_context(retrieved_chunks_core, show_sources_in_text=True)
-
-        # Get token limit from LLM config if available
-        context_token_limit = None
-        show_sources = True  # For text output
-
-        if self.config.llm and self.config.llm.default_provider:
-            provider_config = self.config.llm.providers.get(self.config.llm.default_provider)
-            if provider_config:
-                # Calculate available tokens for context
-                # Typical breakdown: model_context_window - buffer - query_tokens - completion_tokens
-                # For safety, we'll use a conservative estimate
-                if hasattr(provider_config, 'context_buffer'):
-                    context_token_limit = 4000  # Conservative default
-                    # Could be refined based on actual model context window
-
-        # Truncate context if needed
-        used_chunks_enriched, final_context_string = truncate_context_to_token_limit(
-            chunks_with_metadata=retrieved_chunks_core,
-            token_estimator=self.token_estimator,
-            token_limit=context_token_limit,
-            show_sources_in_text=show_sources
-        )
-
-        logger.info(f"Using {len(used_chunks_enriched)} chunks after context truncation.")
-
-        # === Step 4: Build Final Prompt ===
-        # Prepare placeholder values for template rendering
-        template_values = {
-            'context': final_context_string,
-            'question': query_for_prompt,
-            'query_original': original_query,
-            'query_rewritten': rewritten_query,
-            **prompt_template_values  # Include any custom user-provided values
-        }
-
-        # Render the prompt template
-        try:
-            final_prompt = render_prompt_template(
-                template_content=self.prompt_template_content,
-                values=template_values
-            )
-        except Exception as e:
-            logger.error(f"Failed to render prompt template: {e}", exc_info=True)
-            return format_error_response(
-                error_message=f"Prompt template error: {str(e)}",
-                format=output_format,
-                query_original=original_query,
-                query_rewritten=rewritten_query
-            )
-
-        # === Step 5: Generate Answer via LLMCore ===
-        llm_response = self._generate_answer_sync(final_prompt)
-
-        # Handle LLM failure
-        if llm_response is None or llm_response.startswith("ERROR:"):
-            return format_error_response(
-                error_message=llm_response if llm_response else "LLM generation failed.",
-                format=output_format,
-                query_original=original_query,
-                query_rewritten=rewritten_query
-            )
-
-        # === Step 6: Format and Return Response ===
-        # Prepare sources for output
-        sources = prepare_sources_for_output(used_chunks_enriched)
-
-        # Format based on requested output format
-        if output_format == "json":
-            return format_response_json(
-                answer=llm_response,
-                query_original=original_query,
-                query_rewritten=rewritten_query if rewritten_query != original_query else None,
-                sources=sources
+    try:
+        if top_k > 0:
+            # Call the retriever component
+            retrieved_chunks_core = self.retriever.retrieve(
+                query=query_for_retrieval,
+                top_k=top_k,
+                where_filter=where_filter
             )
         else:
-            return format_response_text(
-                answer=llm_response,
+            logger.warning(f"Retrieval skipped because retrieval.top_k is configured to {top_k}.")
+
+        # Handle case where no relevant chunks are found
+        if not retrieved_chunks_core:
+            logger.warning("No relevant chunks found for the query (or matching the filter).")
+            no_context_message = "Could not find relevant context in the database matching the query"
+            if where_filter:
+                no_context_message += " and filter"
+            no_context_message += "."
+            return format_error_response(
+                error_message=no_context_message,
+                format=output_format,
                 query_original=original_query,
-                query_rewritten=rewritten_query if rewritten_query != original_query else None,
-                sources=sources,
-                show_sources=show_sources
+                query_rewritten=rewritten_query
             )
+
+        logger.info(f"Retrieved {len(retrieved_chunks_core)} relevant chunks.")
+
+    except Exception as e:
+        logger.error(f"Retrieval failed: {e}", exc_info=True)
+        return format_error_response(
+            error_message=f"Retrieval error: {str(e)}",
+            format=output_format,
+            query_original=original_query,
+            query_rewritten=rewritten_query
+        )
+
+    # === Step 3: Prepare Context for LLM ===
+    # Format retrieved context
+    context_string = format_retrieved_context(retrieved_chunks_core, show_sources_in_text=True)
+
+    # Get token limit from LLM config if available
+    context_token_limit = None
+    show_sources = True  # For text output
+
+    if self.config.llm and self.config.llm.default_provider:
+        provider_config = self.config.llm.providers.get(self.config.llm.default_provider)
+        if provider_config:
+            # Calculate available tokens for context
+            # Typical breakdown: model_context_window - buffer - query_tokens - completion_tokens
+            # For safety, we'll use a conservative estimate
+            if hasattr(provider_config, 'context_buffer'):
+                context_token_limit = 4000  # Conservative default
+                # Could be refined based on actual model context window
+
+    # Truncate context if needed
+    used_chunks_enriched, final_context_string = truncate_context_to_token_limit(
+        chunks_with_metadata=retrieved_chunks_core,
+        token_estimator=self.token_estimator,
+        token_limit=context_token_limit,
+        show_sources_in_text=show_sources
+    )
+
+    logger.info(f"Using {len(used_chunks_enriched)} chunks after context truncation.")
+
+    # === Step 4: Build Final Prompt ===
+    # Prepare placeholder values for template rendering
+    template_values = {
+        'context': final_context_string,
+        'question': query_for_prompt,
+        'query_original': original_query,
+        'query_rewritten': rewritten_query,
+        **prompt_template_values  # Include any custom user-provided values
+    }
+
+    # Render the prompt template
+    try:
+        final_prompt = render_prompt_template(
+            template_content=self.prompt_template_content,
+            values=template_values
+        )
+    except Exception as e:
+        logger.error(f"Failed to render prompt template: {e}", exc_info=True)
+        return format_error_response(
+            error_message=f"Prompt template error: {str(e)}",
+            format=output_format,
+            query_original=original_query,
+            query_rewritten=rewritten_query
+        )
+
+    # === Step 5: Generate Answer via LLMCore ===
+    llm_response = self._generate_answer_sync(final_prompt)
+
+    # Handle LLM failure
+    if llm_response is None or llm_response.startswith("ERROR:"):
+        return format_error_response(
+            error_message=llm_response if llm_response else "LLM generation failed.",
+            format=output_format,
+            query_original=original_query,
+            query_rewritten=rewritten_query
+        )
+
+    # === Step 6: Format and Return Response ===
+    # Prepare sources for output
+    sources = prepare_sources_for_output(used_chunks_enriched)
+
+    # Format based on requested output format
+    if output_format == "json":
+        return format_response_json(
+            answer=llm_response,
+            query_original=original_query,
+            query_rewritten=rewritten_query if rewritten_query != original_query else None,
+            sources=sources
+        )
+    else:
+        return format_response_text(
+            answer=llm_response,
+            query_original=original_query,
+            query_rewritten=rewritten_query if rewritten_query != original_query else None,
+            sources=sources,
+            show_sources=show_sources
+        )
 
     def _rewrite_query_sync(self, original_query: str) -> str:
         """
