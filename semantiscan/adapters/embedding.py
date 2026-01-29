@@ -38,6 +38,9 @@ class EmbeddingAdapterProtocol(Protocol):
 
     All embedding adapters must implement these methods to ensure
     consistent usage across different backends.
+
+    Note: Phase 5 retrieval strategies use generate_embeddings/generate_embeddings_async
+    which are aliases for embed_batch. Both interfaces are supported.
     """
 
     def embed(self, text: str) -> List[float]:
@@ -57,6 +60,28 @@ class EmbeddingAdapterProtocol(Protocol):
         Args:
             texts: List of texts to embed.
             batch_size: Number of texts to process in each API call.
+
+        Returns:
+            List of embedding vectors, one per input text.
+        """
+        ...
+
+    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+        """Alias for embed_batch (Phase 5 compatibility).
+
+        Args:
+            texts: List of texts to embed.
+
+        Returns:
+            List of embedding vectors, one per input text.
+        """
+        ...
+
+    async def generate_embeddings_async(self, texts: List[str]) -> List[List[float]]:
+        """Async version of generate_embeddings (Phase 5 compatibility).
+
+        Args:
+            texts: List of texts to embed.
 
         Returns:
             List of embedding vectors, one per input text.
@@ -184,6 +209,32 @@ class LLMCoreEmbeddingAdapter:
 
         return self._run_async(_embed_batch_async())
 
+    # -------------------------------------------------------------------------
+    # Phase 5 Compatibility Methods
+    # -------------------------------------------------------------------------
+
+    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+        """Alias for embed_batch (Phase 5 compatibility).
+
+        Args:
+            texts: List of texts to embed.
+
+        Returns:
+            List of embedding vectors, one per input text.
+        """
+        return self.embed_batch(texts)
+
+    async def generate_embeddings_async(self, texts: List[str]) -> List[List[float]]:
+        """Async version of generate_embeddings (Phase 5 compatibility).
+
+        Args:
+            texts: List of texts to embed.
+
+        Returns:
+            List of embedding vectors, one per input text.
+        """
+        return await self._embedding_manager.generate_embeddings(texts)
+
     @property
     def dimension(self) -> int:
         """Get embedding dimension for the configured model."""
@@ -300,6 +351,36 @@ class StandaloneEmbeddingAdapter:
             all_embeddings.extend([d.embedding for d in sorted_data])
 
         return all_embeddings
+
+    # -------------------------------------------------------------------------
+    # Phase 5 Compatibility Methods
+    # -------------------------------------------------------------------------
+
+    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+        """Alias for embed_batch (Phase 5 compatibility).
+
+        Args:
+            texts: List of texts to embed.
+
+        Returns:
+            List of embedding vectors, one per input text.
+        """
+        return self.embed_batch(texts)
+
+    async def generate_embeddings_async(self, texts: List[str]) -> List[List[float]]:
+        """Async version of generate_embeddings (Phase 5 compatibility).
+
+        Note: This runs synchronously under the hood since the OpenAI client
+        used in standalone mode is synchronous. For true async, use llmcore.
+
+        Args:
+            texts: List of texts to embed.
+
+        Returns:
+            List of embedding vectors, one per input text.
+        """
+        # Run sync method - standalone mode doesn't have true async
+        return self.embed_batch(texts)
 
     @property
     def dimension(self) -> int:

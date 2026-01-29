@@ -38,6 +38,9 @@ class LLMAdapterProtocol(Protocol):
 
     All LLM adapters must implement these methods to ensure
     consistent usage across different backends.
+
+    Note: Phase 5 retrievers (HyDE, MultiQuery) use complete/complete_async
+    which are convenience wrappers around generate.
     """
 
     def generate(
@@ -79,6 +82,34 @@ class LLMAdapterProtocol(Protocol):
 
         Returns:
             Generated text response.
+        """
+        ...
+
+    def complete(self, prompt: str, temperature: float = 0.7, max_tokens: int = 1024) -> str:
+        """Simple completion interface (Phase 5 compatibility).
+
+        Args:
+            prompt: The prompt to complete.
+            temperature: Sampling temperature.
+            max_tokens: Maximum tokens to generate.
+
+        Returns:
+            Generated text.
+        """
+        ...
+
+    async def complete_async(
+        self, prompt: str, temperature: float = 0.7, max_tokens: int = 1024
+    ) -> str:
+        """Async completion interface (Phase 5 compatibility).
+
+        Args:
+            prompt: The prompt to complete.
+            temperature: Sampling temperature.
+            max_tokens: Maximum tokens to generate.
+
+        Returns:
+            Generated text.
         """
         ...
 
@@ -263,6 +294,78 @@ class LLMCoreLLMAdapter:
         """Get the provider name."""
         return self._provider or "llmcore"
 
+    # -------------------------------------------------------------------------
+    # Phase 5 Compatibility Methods (HyDE, MultiQuery)
+    # -------------------------------------------------------------------------
+
+    def complete(self, prompt: str, temperature: float = 0.7, max_tokens: int = 1024) -> str:
+        """Simple completion interface (Phase 5 compatibility).
+
+        Args:
+            prompt: The prompt to complete.
+            temperature: Sampling temperature.
+            max_tokens: Maximum tokens to generate.
+
+        Returns:
+            Generated text.
+        """
+        return self.generate(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
+
+    async def complete_async(
+        self, prompt: str, temperature: float = 0.7, max_tokens: int = 1024
+    ) -> str:
+        """Async completion interface (Phase 5 compatibility).
+
+        Used by HyDERetriever and MultiQueryRetriever for generating
+        hypothetical documents and query expansions.
+
+        Args:
+            prompt: The prompt to complete.
+            temperature: Sampling temperature.
+            max_tokens: Maximum tokens to generate.
+
+        Returns:
+            Generated text.
+        """
+        messages = [{"role": "user", "content": prompt}]
+
+        # Use the appropriate llmcore method
+        if hasattr(self.llmcore, "chat"):
+            response = await self.llmcore.chat(
+                messages=messages,
+                model=self._model,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+            if hasattr(response, "content"):
+                return response.content
+            elif isinstance(response, dict):
+                return response.get("content", str(response))
+            return str(response)
+
+        elif hasattr(self.llmcore, "generate"):
+            response = await self.llmcore.generate(
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+            if hasattr(response, "content"):
+                return response.content
+            return str(response)
+
+        elif hasattr(self.llmcore, "complete"):
+            response = await self.llmcore.complete(
+                prompt=prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+            if hasattr(response, "text"):
+                return response.text
+            return str(response)
+
+        else:
+            raise ValueError("llmcore instance doesn't have a recognized async generation method")
+
     def __del__(self):
         """Clean up executor."""
         if hasattr(self, "_executor"):
@@ -377,6 +480,42 @@ class StandaloneLLMAdapter:
         if self._base_url:
             return f"openai-compatible ({self._base_url})"
         return "openai"
+
+    # -------------------------------------------------------------------------
+    # Phase 5 Compatibility Methods (HyDE, MultiQuery)
+    # -------------------------------------------------------------------------
+
+    def complete(self, prompt: str, temperature: float = 0.7, max_tokens: int = 1024) -> str:
+        """Simple completion interface (Phase 5 compatibility).
+
+        Args:
+            prompt: The prompt to complete.
+            temperature: Sampling temperature.
+            max_tokens: Maximum tokens to generate.
+
+        Returns:
+            Generated text.
+        """
+        return self.generate(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
+
+    async def complete_async(
+        self, prompt: str, temperature: float = 0.7, max_tokens: int = 1024
+    ) -> str:
+        """Async completion interface (Phase 5 compatibility).
+
+        Note: This runs synchronously under the hood since the OpenAI client
+        used in standalone mode is synchronous. For true async, use llmcore.
+
+        Args:
+            prompt: The prompt to complete.
+            temperature: Sampling temperature.
+            max_tokens: Maximum tokens to generate.
+
+        Returns:
+            Generated text.
+        """
+        # Run sync method - standalone mode doesn't have true async
+        return self.generate(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
 
 
 def get_llm_adapter(

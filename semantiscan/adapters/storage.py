@@ -394,6 +394,120 @@ class LLMCoreStorageAdapter:
             logger.error(f"Failed to get stats for {collection}: {e}")
             return {"count": 0, "name": collection, "metadata": {}, "error": str(e)}
 
+    # -------------------------------------------------------------------------
+    # Phase 5 Compatibility Methods (Incremental Indexer, Retrievers)
+    # -------------------------------------------------------------------------
+
+    async def query_async(
+        self,
+        collection: str,
+        query_embedding: List[float],
+        top_k: int = 10,
+        filter: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Async query interface (Phase 5 compatibility).
+
+        Args:
+            collection: Collection name.
+            query_embedding: Query vector.
+            top_k: Number of results.
+            filter: Optional metadata filter.
+
+        Returns:
+            List of results with 'id', 'document', 'content', 'metadata', 'score'.
+        """
+        # Use sync method - most ChromaDB operations are sync anyway
+        results = self.query(collection, query_embedding, top_k, filter)
+        # Ensure 'document' and 'content' keys exist for Phase 5 compatibility
+        for r in results:
+            if "document" not in r and "text" in r:
+                r["document"] = r["text"]
+            if "content" not in r:
+                r["content"] = r.get("document", r.get("text", ""))
+        return results
+
+    async def add_async(
+        self,
+        collection: str,
+        documents: List[Dict[str, Any]],
+    ) -> List[str]:
+        """Async add interface (Phase 5 compatibility).
+
+        Takes a list of document dicts instead of separate lists.
+
+        Args:
+            collection: Collection name.
+            documents: List of dicts with 'id', 'document', 'embedding', 'metadata'.
+
+        Returns:
+            List of document IDs.
+        """
+        if not documents:
+            return []
+
+        ids = [d.get("id", "") for d in documents]
+        texts = [d.get("document", d.get("content", "")) for d in documents]
+        embeddings = [d.get("embedding", []) for d in documents]
+        metadata = [d.get("metadata", {}) for d in documents]
+
+        return self.add_documents(collection, texts, embeddings, metadata, ids)
+
+    async def delete_async(
+        self,
+        collection: str,
+        ids: List[str],
+    ) -> int:
+        """Async delete interface (Phase 5 compatibility).
+
+        Args:
+            collection: Collection name.
+            ids: List of document IDs to delete.
+
+        Returns:
+            Number of documents deleted.
+        """
+        return self.delete_documents(collection, ids)
+
+    def add(
+        self,
+        collection: str,
+        documents: List[Dict[str, Any]],
+    ) -> List[str]:
+        """Sync add with Phase 5 document format.
+
+        Args:
+            collection: Collection name.
+            documents: List of dicts with 'id', 'document', 'embedding', 'metadata'.
+
+        Returns:
+            List of document IDs.
+        """
+        if not documents:
+            return []
+
+        ids = [d.get("id", "") for d in documents]
+        texts = [d.get("document", d.get("content", "")) for d in documents]
+        embeddings = [d.get("embedding", []) for d in documents]
+        metadata = [d.get("metadata", {}) for d in documents]
+
+        return self.add_documents(collection, texts, embeddings, metadata, ids)
+
+    def delete(
+        self,
+        collection: str,
+        ids: List[str],
+    ) -> int:
+        """Sync delete (Phase 5 compatibility alias).
+
+        Args:
+            collection: Collection name.
+            ids: List of document IDs to delete.
+
+        Returns:
+            Number of documents deleted.
+        """
+        return self.delete_documents(collection, ids)
+
 
 class StandaloneStorageAdapter:
     """Storage adapter using ChromaDB directly without llmcore.
@@ -584,6 +698,116 @@ class StandaloneStorageAdapter:
         except Exception as e:
             logger.error(f"Failed to get stats for {collection}: {e}")
             return {"count": 0, "name": collection, "metadata": {}, "error": str(e)}
+
+    # -------------------------------------------------------------------------
+    # Phase 5 Compatibility Methods (Incremental Indexer, Retrievers)
+    # -------------------------------------------------------------------------
+
+    async def query_async(
+        self,
+        collection: str,
+        query_embedding: List[float],
+        top_k: int = 10,
+        filter: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Async query interface (Phase 5 compatibility).
+
+        Args:
+            collection: Collection name.
+            query_embedding: Query vector.
+            top_k: Number of results.
+            filter: Optional metadata filter.
+
+        Returns:
+            List of results with 'id', 'document', 'content', 'metadata', 'score'.
+        """
+        results = self.query(collection, query_embedding, top_k, filter)
+        for r in results:
+            if "document" not in r and "text" in r:
+                r["document"] = r["text"]
+            if "content" not in r:
+                r["content"] = r.get("document", r.get("text", ""))
+        return results
+
+    async def add_async(
+        self,
+        collection: str,
+        documents: List[Dict[str, Any]],
+    ) -> List[str]:
+        """Async add interface (Phase 5 compatibility).
+
+        Args:
+            collection: Collection name.
+            documents: List of dicts with 'id', 'document', 'embedding', 'metadata'.
+
+        Returns:
+            List of document IDs.
+        """
+        if not documents:
+            return []
+
+        ids = [d.get("id", "") for d in documents]
+        texts = [d.get("document", d.get("content", "")) for d in documents]
+        embeddings = [d.get("embedding", []) for d in documents]
+        metadata = [d.get("metadata", {}) for d in documents]
+
+        return self.add_documents(collection, texts, embeddings, metadata, ids)
+
+    async def delete_async(
+        self,
+        collection: str,
+        ids: List[str],
+    ) -> int:
+        """Async delete interface (Phase 5 compatibility).
+
+        Args:
+            collection: Collection name.
+            ids: List of document IDs to delete.
+
+        Returns:
+            Number of documents deleted.
+        """
+        return self.delete_documents(collection, ids)
+
+    def add(
+        self,
+        collection: str,
+        documents: List[Dict[str, Any]],
+    ) -> List[str]:
+        """Sync add with Phase 5 document format.
+
+        Args:
+            collection: Collection name.
+            documents: List of dicts with 'id', 'document', 'embedding', 'metadata'.
+
+        Returns:
+            List of document IDs.
+        """
+        if not documents:
+            return []
+
+        ids = [d.get("id", "") for d in documents]
+        texts = [d.get("document", d.get("content", "")) for d in documents]
+        embeddings = [d.get("embedding", []) for d in documents]
+        metadata = [d.get("metadata", {}) for d in documents]
+
+        return self.add_documents(collection, texts, embeddings, metadata, ids)
+
+    def delete(
+        self,
+        collection: str,
+        ids: List[str],
+    ) -> int:
+        """Sync delete (Phase 5 compatibility alias).
+
+        Args:
+            collection: Collection name.
+            ids: List of document IDs to delete.
+
+        Returns:
+            Number of documents deleted.
+        """
+        return self.delete_documents(collection, ids)
 
 
 def get_storage_adapter(
