@@ -1,3 +1,4 @@
+# tests/fixtures/small_repo/database.py
 """
 Database module for testing semantiscan ingestion and query.
 

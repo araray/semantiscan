@@ -1,3 +1,4 @@
+# semantiscan/config/__init__.py
 """
 SemantiScan Configuration Package.
 

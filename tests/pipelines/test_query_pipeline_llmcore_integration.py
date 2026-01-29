@@ -1,4 +1,4 @@
-# semantiscan/tests/pipelines/test_query_pipeline_llmcore_integration.py
+# tests/pipelines/test_query_pipeline_llmcore_integration.py
 """
 Test suite for QueryPipeline integration with LLMCore.
 
@@ -13,18 +13,19 @@ by testing:
 These tests use a mock LLMCore instance to avoid external dependencies.
 """
 
-import pytest
 import asyncio
-from typing import Dict, Any, Optional, Union, AsyncGenerator
+from typing import Any, AsyncGenerator, Dict, Optional, Union
 from unittest.mock import AsyncMock, Mock, patch
 
-from semantiscan.pipelines.query import QueryPipeline
-from semantiscan.config_models import AppConfig
+import pytest
 
+from semantiscan.config_models import AppConfig
+from semantiscan.pipelines.query import QueryPipeline
 
 # ==============================================================================
 # Mock LLMCore Implementation
 # ==============================================================================
+
 
 class MockLLMCore:
     """Mock LLMCore instance for testing semantiscan integration."""
@@ -47,7 +48,7 @@ class MockLLMCore:
         stream: bool = False,
         save_session: bool = True,
         enable_rag: bool = False,
-        **kwargs
+        **kwargs,
     ) -> Union[str, AsyncGenerator[str, None]]:
         """Mock chat method that records calls and returns configurable responses."""
         # Record the call for inspection
@@ -58,7 +59,7 @@ class MockLLMCore:
             "enable_rag": enable_rag,
             "stream": stream,
             "save_session": save_session,
-            "kwargs": kwargs
+            "kwargs": kwargs,
         }
         self.chat_calls.append(call_info)
 
@@ -79,6 +80,7 @@ class MockLLMCore:
 # Fixtures
 # ==============================================================================
 
+
 @pytest.fixture
 def minimal_config_dict():
     """Minimal valid configuration for QueryPipeline testing."""
@@ -86,7 +88,7 @@ def minimal_config_dict():
         "database": {
             "type": "chromadb",
             "path": ":memory:",
-            "collection_name": "test_collection"
+            "collection_name": "test_collection",
         },
         "metadata_store": {
             "enable": False,
@@ -94,7 +96,7 @@ def minimal_config_dict():
             "path": ":memory:",
             "table_name": "test_metadata",
             "ingestion_log_table_name": "test_log",
-            "file_history_table_name": "test_history"
+            "file_history_table_name": "test_history",
         },
         "embeddings": {
             "default_model": "test_model",
@@ -105,23 +107,17 @@ def minimal_config_dict():
                     "device": "cpu",
                     "max_request_tokens": 8000,
                     "tokenizer_name": "",
-                    "uses_doc_query_prefixes": False
+                    "uses_doc_query_prefixes": False,
                 }
-            }
+            },
         },
         "chunking": {
             "default_strategy": "RecursiveSplitter",
             "strategies": {},
             "parameters": {
-                "RecursiveSplitter": {
-                    "chunk_size": 500,
-                    "chunk_overlap": 50
-                },
-                "SubChunker": {
-                    "chunk_size": 400,
-                    "chunk_overlap": 40
-                }
-            }
+                "RecursiveSplitter": {"chunk_size": 500, "chunk_overlap": 50},
+                "SubChunker": {"chunk_size": 400, "chunk_overlap": 40},
+            },
         },
         "llm": {
             "default_provider": "test_provider",
@@ -134,26 +130,22 @@ def minimal_config_dict():
                     "provider": "ollama",
                     "model_name": "test-model",
                     "base_url": "http://localhost:11434",
-                    "parameters": {
-                        "temperature": 0.7
-                    }
+                    "parameters": {"temperature": 0.7},
                 },
                 "test_rewrite": {
                     "provider": "ollama",
                     "model_name": "test-rewrite-model",
                     "base_url": "http://localhost:11434",
-                    "parameters": {
-                        "temperature": 0.3
-                    }
-                }
-            }
+                    "parameters": {"temperature": 0.3},
+                },
+            },
         },
         "retrieval": {
             "top_k": 5,
             "enable_hybrid_search": False,
             "bm25_k1": 1.5,
             "bm25_b": 0.75,
-            "enrich_with_external_metadata": False
+            "enrich_with_external_metadata": False,
         },
         "logging": {
             "log_level_console": "ERROR",
@@ -161,12 +153,12 @@ def minimal_config_dict():
             "log_directory": "/tmp",
             "log_filename_template": "test.log",
             "log_level_file": "ERROR",
-            "log_format": "%(message)s"
+            "log_format": "%(message)s",
         },
         "discovery": {
             "use_gitignore": False,
             "excluded_dirs": [],
-            "excluded_files": []
+            "excluded_files": [],
         },
         "ingestion": {
             "embedding_workers": 1,
@@ -176,9 +168,9 @@ def minimal_config_dict():
                 "default_ref": "HEAD",
                 "ingestion_mode": "snapshot",
                 "enable_commit_analysis": False,
-                "enable_commit_llm_analysis": False
-            }
-        }
+                "enable_commit_llm_analysis": False,
+            },
+        },
     }
 
 
@@ -192,6 +184,7 @@ def mock_llmcore():
 # Constructor Tests
 # ==============================================================================
 
+
 class TestQueryPipelineConstructor:
     """Test QueryPipeline initialization with llmcore_instance."""
 
@@ -199,8 +192,7 @@ class TestQueryPipelineConstructor:
         """Test that QueryPipeline constructor accepts llmcore_instance parameter."""
         # This should not raise any errors
         pipeline = QueryPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
 
         assert pipeline is not None
@@ -210,10 +202,7 @@ class TestQueryPipelineConstructor:
     def test_init_requires_llmcore_instance(self, minimal_config_dict):
         """Test that QueryPipeline raises TypeError if llmcore_instance is None."""
         with pytest.raises(TypeError, match="llmcore_instance cannot be None"):
-            QueryPipeline(
-                config=minimal_config_dict,
-                llmcore_instance=None
-            )
+            QueryPipeline(config=minimal_config_dict, llmcore_instance=None)
 
     def test_init_validates_config(self, mock_llmcore):
         """Test that QueryPipeline validates configuration on initialization."""
@@ -223,15 +212,13 @@ class TestQueryPipelineConstructor:
         }
 
         with pytest.raises(Exception):  # Should raise validation error
-            QueryPipeline(
-                config=invalid_config,
-                llmcore_instance=mock_llmcore
-            )
+            QueryPipeline(config=invalid_config, llmcore_instance=mock_llmcore)
 
 
 # ==============================================================================
 # Query Rewriting Tests
 # ==============================================================================
+
 
 class TestQueryRewriting:
     """Test query rewriting integration with llmcore."""
@@ -243,12 +230,9 @@ class TestQueryRewriting:
         config["llm"]["enable_query_rewriting"] = True
         return QueryPipeline(config=config, llmcore_instance=mock_llmcore)
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_rewriting_calls_llmcore(
-        self,
-        mock_retriever,
-        pipeline_with_rewriting,
-        mock_llmcore
+        self, mock_retriever, pipeline_with_rewriting, mock_llmcore
     ):
         """Test that query rewriting calls llmcore.chat()."""
         # Configure mocks
@@ -263,7 +247,8 @@ class TestQueryRewriting:
 
         # Find the rewriting call (should mention "rewrite" in prompt)
         rewrite_calls = [
-            call for call in mock_llmcore.chat_calls
+            call
+            for call in mock_llmcore.chat_calls
             if "rewrite" in call["message"].lower()
         ]
         assert len(rewrite_calls) == 1
@@ -273,12 +258,9 @@ class TestQueryRewriting:
         assert rewrite_call["save_session"] is False
         assert "how does auth work?" in rewrite_call["message"]
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_rewriting_uses_configured_provider(
-        self,
-        mock_retriever,
-        pipeline_with_rewriting,
-        mock_llmcore
+        self, mock_retriever, pipeline_with_rewriting, mock_llmcore
     ):
         """Test that query rewriting uses the configured provider and model."""
         # Configure mocks
@@ -289,7 +271,8 @@ class TestQueryRewriting:
 
         # Find the rewriting call
         rewrite_calls = [
-            call for call in mock_llmcore.chat_calls
+            call
+            for call in mock_llmcore.chat_calls
             if "rewrite" in call["message"].lower()
         ]
 
@@ -297,12 +280,9 @@ class TestQueryRewriting:
         assert rewrite_call["provider_name"] == "ollama"
         assert rewrite_call["model_name"] == "test-rewrite-model"
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_rewriting_failure_uses_original_query(
-        self,
-        mock_retriever,
-        pipeline_with_rewriting,
-        mock_llmcore
+        self, mock_retriever, pipeline_with_rewriting, mock_llmcore
     ):
         """Test that pipeline uses original query if rewriting fails."""
         # Configure mocks to simulate failure
@@ -321,23 +301,18 @@ class TestQueryRewriting:
 # Answer Generation Tests
 # ==============================================================================
 
+
 class TestAnswerGeneration:
     """Test answer generation integration with llmcore."""
 
     @pytest.fixture
     def pipeline(self, minimal_config_dict, mock_llmcore):
         """Create pipeline instance."""
-        return QueryPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
-        )
+        return QueryPipeline(config=minimal_config_dict, llmcore_instance=mock_llmcore)
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_answer_generation_calls_llmcore(
-        self,
-        mock_retriever,
-        pipeline,
-        mock_llmcore
+        self, mock_retriever, pipeline, mock_llmcore
     ):
         """Test that answer generation calls llmcore.chat()."""
         # Configure mocks
@@ -345,7 +320,7 @@ class TestAnswerGeneration:
             {
                 "content": "Sample code chunk",
                 "metadata": {"file_path": "test.py"},
-                "score": 0.95
+                "score": 0.95,
             }
         ]
         mock_llmcore.chat_response = "Based on the context, auth works by..."
@@ -367,12 +342,9 @@ class TestAnswerGeneration:
         assert "Sample code chunk" in answer_call["message"]
         assert "how does auth work?" in answer_call["message"]
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_answer_generation_uses_default_provider(
-        self,
-        mock_retriever,
-        pipeline,
-        mock_llmcore
+        self, mock_retriever, pipeline, mock_llmcore
     ):
         """Test that answer generation uses the default configured provider."""
         # Configure mocks
@@ -380,7 +352,7 @@ class TestAnswerGeneration:
             {
                 "content": "Sample code",
                 "metadata": {"file_path": "test.py"},
-                "score": 0.9
+                "score": 0.9,
             }
         ]
 
@@ -392,34 +364,23 @@ class TestAnswerGeneration:
         assert answer_call["provider_name"] == "ollama"
         assert answer_call["model_name"] == "test-model"
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_answer_generation_includes_retrieved_context(
-        self,
-        mock_retriever,
-        pipeline,
-        mock_llmcore
+        self, mock_retriever, pipeline, mock_llmcore
     ):
         """Test that answer generation prompt includes retrieved context."""
         # Configure mocks with specific content
         test_chunks = [
             {
                 "content": "def authenticate(user, password):\n    return True",
-                "metadata": {
-                    "file_path": "auth.py",
-                    "line_start": 10,
-                    "line_end": 11
-                },
-                "score": 0.95
+                "metadata": {"file_path": "auth.py", "line_start": 10, "line_end": 11},
+                "score": 0.95,
             },
             {
                 "content": "class User:\n    def __init__(self, name):\n        self.name = name",
-                "metadata": {
-                    "file_path": "models.py",
-                    "line_start": 5,
-                    "line_end": 7
-                },
-                "score": 0.88
-            }
+                "metadata": {"file_path": "models.py", "line_start": 5, "line_end": 7},
+                "score": 0.88,
+            },
         ]
         mock_retriever.retrieve.return_value = test_chunks
 
@@ -440,15 +401,13 @@ class TestAnswerGeneration:
 # End-to-End Integration Tests
 # ==============================================================================
 
+
 class TestEndToEndIntegration:
     """Test complete query pipeline with llmcore integration."""
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_complete_query_flow(
-        self,
-        mock_retriever,
-        minimal_config_dict,
-        mock_llmcore
+        self, mock_retriever, minimal_config_dict, mock_llmcore
     ):
         """Test complete query pipeline from query to formatted response."""
         # Configure mocks
@@ -456,15 +415,14 @@ class TestEndToEndIntegration:
             {
                 "content": "Authentication code here",
                 "metadata": {"file_path": "auth.py", "line_start": 1},
-                "score": 0.9
+                "score": 0.9,
             }
         ]
         mock_llmcore.chat_response = "Authentication is handled by the auth module."
 
         # Create pipeline
         pipeline = QueryPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
 
         # Run query
@@ -477,12 +435,9 @@ class TestEndToEndIntegration:
         # Verify llmcore was called
         assert len(mock_llmcore.chat_calls) > 0
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_json_output_format(
-        self,
-        mock_retriever,
-        minimal_config_dict,
-        mock_llmcore
+        self, mock_retriever, minimal_config_dict, mock_llmcore
     ):
         """Test query pipeline with JSON output format."""
         # Configure mocks
@@ -490,21 +445,21 @@ class TestEndToEndIntegration:
             {
                 "content": "Sample code",
                 "metadata": {"file_path": "test.py"},
-                "score": 0.9
+                "score": 0.9,
             }
         ]
         mock_llmcore.chat_response = "Test answer"
 
         # Create pipeline and run with JSON output
         pipeline = QueryPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
         result = pipeline.run(query="test", output_format="json")
 
         # Verify JSON response
         assert result is not None
         import json
+
         response_data = json.loads(result)
 
         assert "answer" in response_data
@@ -517,15 +472,13 @@ class TestEndToEndIntegration:
 # Error Handling Tests
 # ==============================================================================
 
+
 class TestErrorHandling:
     """Test error handling in llmcore integration."""
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_handles_llmcore_chat_failure(
-        self,
-        mock_retriever,
-        minimal_config_dict,
-        mock_llmcore
+        self, mock_retriever, minimal_config_dict, mock_llmcore
     ):
         """Test that pipeline handles llmcore.chat() failures gracefully."""
         # Configure mocks
@@ -533,7 +486,7 @@ class TestErrorHandling:
             {
                 "content": "Sample code",
                 "metadata": {"file_path": "test.py"},
-                "score": 0.9
+                "score": 0.9,
             }
         ]
         mock_llmcore.should_raise_error = True
@@ -541,8 +494,7 @@ class TestErrorHandling:
 
         # Create pipeline
         pipeline = QueryPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
 
         # Run query - should not crash
@@ -552,12 +504,9 @@ class TestErrorHandling:
         assert result is not None
         assert "ERROR" in result or "error" in result.lower()
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_handles_no_retrieval_results(
-        self,
-        mock_retriever,
-        minimal_config_dict,
-        mock_llmcore
+        self, mock_retriever, minimal_config_dict, mock_llmcore
     ):
         """Test that pipeline handles case when no chunks are retrieved."""
         # Configure mock to return no results
@@ -565,8 +514,7 @@ class TestErrorHandling:
 
         # Create pipeline
         pipeline = QueryPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
 
         # Run query
@@ -574,22 +522,23 @@ class TestErrorHandling:
 
         # Should return informative message
         assert result is not None
-        assert "no relevant context" in result.lower() or "could not find" in result.lower()
+        assert (
+            "no relevant context" in result.lower()
+            or "could not find" in result.lower()
+        )
 
 
 # ==============================================================================
 # Parameter Passing Tests
 # ==============================================================================
 
+
 class TestParameterPassing:
     """Test that parameters are correctly passed to llmcore.chat()."""
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_passes_provider_parameters(
-        self,
-        mock_retriever,
-        minimal_config_dict,
-        mock_llmcore
+        self, mock_retriever, minimal_config_dict, mock_llmcore
     ):
         """Test that provider-specific parameters are passed through."""
         # Configure mocks
@@ -597,14 +546,13 @@ class TestParameterPassing:
             {
                 "content": "Sample code",
                 "metadata": {"file_path": "test.py"},
-                "score": 0.9
+                "score": 0.9,
             }
         ]
 
         # Create pipeline
         pipeline = QueryPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
 
         # Run query
@@ -620,15 +568,13 @@ class TestParameterPassing:
 # Integration Pattern Tests
 # ==============================================================================
 
+
 class TestExternalRAGPattern:
     """Test that semantiscan follows external RAG integration pattern."""
 
-    @patch('semantiscan.pipelines.query.QueryPipeline.retriever')
+    @patch("semantiscan.pipelines.query.QueryPipeline.retriever")
     def test_three_step_pattern(
-        self,
-        mock_retriever,
-        minimal_config_dict,
-        mock_llmcore
+        self, mock_retriever, minimal_config_dict, mock_llmcore
     ):
         """
         Test that semantiscan follows the three-step external RAG pattern:
@@ -641,14 +587,13 @@ class TestExternalRAGPattern:
             {
                 "content": "Retrieved context",
                 "metadata": {"file_path": "test.py"},
-                "score": 0.9
+                "score": 0.9,
             }
         ]
 
         # Create pipeline
         pipeline = QueryPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
 
         # Run query

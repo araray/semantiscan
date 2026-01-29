@@ -1,3 +1,4 @@
+# semantiscan/core/chunking/antlr_parsers/Python3/Python3Lexer.py
 # Generated from Python3Lexer.g4 by ANTLR 4.13.2
 from antlr4 import *
 from io import StringIO

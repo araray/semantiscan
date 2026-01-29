@@ -1,3 +1,4 @@
+# scripts/build_antlr_parsers.py
 """
 ANTLR Parser Generator Script for Semantiscan
 

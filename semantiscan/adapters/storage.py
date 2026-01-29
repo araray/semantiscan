@@ -1,3 +1,4 @@
+# semantiscan/adapters/storage.py
 """
 Storage adapter for llmcore integration.
 

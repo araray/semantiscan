@@ -1,3 +1,4 @@
+# semantiscan/config/loader.py
 """
 Configuration loader for semantiscan.
 

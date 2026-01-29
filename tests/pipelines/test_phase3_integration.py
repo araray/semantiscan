@@ -1,4 +1,4 @@
-# semantiscan/pipelines/test_phase3_integration.py
+# tests/pipelines/test_phase3_integration.py
 """
 Phase 3 (SYMBIOSIS) Integration Tests.
 

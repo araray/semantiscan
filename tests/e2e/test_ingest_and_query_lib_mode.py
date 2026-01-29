@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# tests/e2e/test_ingest_and_query_lib_mode.py
 """
 End-to-End Test for Semantiscan Library Mode (Phase 4, Step 4.4)
 

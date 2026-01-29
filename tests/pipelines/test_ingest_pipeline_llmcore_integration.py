@@ -1,4 +1,4 @@
-# semantiscan/tests/pipelines/test_ingest_pipeline_llmcore_integration.py
+# tests/pipelines/test_ingest_pipeline_llmcore_integration.py
 """
 Test suite for IngestionPipeline integration with LLMCore.
 
@@ -13,19 +13,20 @@ by testing:
 These tests use a mock LLMCore instance to avoid external dependencies.
 """
 
-import pytest
 import asyncio
-from typing import Dict, Any, Optional, Union, AsyncGenerator
-from unittest.mock import AsyncMock, Mock, patch
 from pathlib import Path
+from typing import Any, AsyncGenerator, Dict, Optional, Union
+from unittest.mock import AsyncMock, Mock, patch
 
-from semantiscan.pipelines.ingest import IngestionPipeline
+import pytest
+
 from semantiscan.config_models import AppConfig
-
+from semantiscan.pipelines.ingest import IngestionPipeline
 
 # ==============================================================================
 # Mock LLMCore Implementation
 # ==============================================================================
+
 
 class MockLLMCore:
     """Mock LLMCore instance for testing semantiscan integration."""
@@ -48,7 +49,7 @@ class MockLLMCore:
         stream: bool = False,
         save_session: bool = True,
         enable_rag: bool = False,
-        **kwargs
+        **kwargs,
     ) -> Union[str, AsyncGenerator[str, None]]:
         """Mock chat method that records calls and returns configurable responses."""
         # Record the call for inspection
@@ -59,7 +60,7 @@ class MockLLMCore:
             "enable_rag": enable_rag,
             "stream": stream,
             "save_session": save_session,
-            "kwargs": kwargs
+            "kwargs": kwargs,
         }
         self.chat_calls.append(call_info)
 
@@ -80,6 +81,7 @@ class MockLLMCore:
 # Fixtures
 # ==============================================================================
 
+
 @pytest.fixture
 def minimal_config_dict():
     """Minimal valid configuration for IngestionPipeline testing."""
@@ -87,7 +89,7 @@ def minimal_config_dict():
         "database": {
             "type": "chromadb",
             "path": ":memory:",
-            "collection_name": "test_collection"
+            "collection_name": "test_collection",
         },
         "metadata_store": {
             "enable": False,
@@ -95,7 +97,7 @@ def minimal_config_dict():
             "path": ":memory:",
             "table_name": "test_metadata",
             "ingestion_log_table_name": "test_log",
-            "file_history_table_name": "test_history"
+            "file_history_table_name": "test_history",
         },
         "embeddings": {
             "default_model": "test_model",
@@ -106,23 +108,17 @@ def minimal_config_dict():
                     "device": "cpu",
                     "max_request_tokens": 8000,
                     "tokenizer_name": "",
-                    "uses_doc_query_prefixes": False
+                    "uses_doc_query_prefixes": False,
                 }
-            }
+            },
         },
         "chunking": {
             "default_strategy": "RecursiveSplitter",
             "strategies": {},
             "parameters": {
-                "RecursiveSplitter": {
-                    "chunk_size": 500,
-                    "chunk_overlap": 50
-                },
-                "SubChunker": {
-                    "chunk_size": 400,
-                    "chunk_overlap": 40
-                }
-            }
+                "RecursiveSplitter": {"chunk_size": 500, "chunk_overlap": 50},
+                "SubChunker": {"chunk_size": 400, "chunk_overlap": 40},
+            },
         },
         "llm": {
             "default_provider": "test_provider",
@@ -135,26 +131,22 @@ def minimal_config_dict():
                     "provider": "ollama",
                     "model_name": "test-model",
                     "base_url": "http://localhost:11434",
-                    "parameters": {
-                        "temperature": 0.7
-                    }
+                    "parameters": {"temperature": 0.7},
                 },
                 "commit_analyzer": {
                     "provider": "ollama",
                     "model_name": "commit-analyzer-model",
                     "base_url": "http://localhost:11434",
-                    "parameters": {
-                        "temperature": 0.3
-                    }
-                }
-            }
+                    "parameters": {"temperature": 0.3},
+                },
+            },
         },
         "retrieval": {
             "top_k": 5,
             "enable_hybrid_search": False,
             "bm25_k1": 1.5,
             "bm25_b": 0.75,
-            "enrich_with_external_metadata": False
+            "enrich_with_external_metadata": False,
         },
         "logging": {
             "log_level_console": "ERROR",
@@ -162,12 +154,12 @@ def minimal_config_dict():
             "log_directory": "/tmp",
             "log_filename_template": "test.log",
             "log_level_file": "ERROR",
-            "log_format": "%(message)s"
+            "log_format": "%(message)s",
         },
         "discovery": {
             "use_gitignore": False,
             "excluded_dirs": [],
-            "excluded_files": []
+            "excluded_files": [],
         },
         "ingestion": {
             "embedding_workers": 1,
@@ -180,9 +172,9 @@ def minimal_config_dict():
                 "enable_commit_llm_analysis": False,
                 "commit_llm_provider_key": None,
                 "commit_llm_prompt_template": None,
-                "commit_message_filter_regex": []
-            }
-        }
+                "commit_message_filter_regex": [],
+            },
+        },
     }
 
 
@@ -205,6 +197,7 @@ def mock_llmcore():
 # Constructor Tests
 # ==============================================================================
 
+
 class TestIngestionPipelineConstructor:
     """Test IngestionPipeline initialization with llmcore_instance."""
 
@@ -212,8 +205,7 @@ class TestIngestionPipelineConstructor:
         """Test that IngestionPipeline constructor accepts llmcore_instance parameter."""
         # This should not raise any errors
         pipeline = IngestionPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
 
         assert pipeline is not None
@@ -223,10 +215,7 @@ class TestIngestionPipelineConstructor:
     def test_init_requires_llmcore_instance(self, minimal_config_dict):
         """Test that IngestionPipeline raises TypeError if llmcore_instance is None."""
         with pytest.raises(TypeError, match="llmcore_instance cannot be None"):
-            IngestionPipeline(
-                config=minimal_config_dict,
-                llmcore_instance=None
-            )
+            IngestionPipeline(config=minimal_config_dict, llmcore_instance=None)
 
     def test_init_validates_config(self, mock_llmcore):
         """Test that IngestionPipeline validates configuration on initialization."""
@@ -236,31 +225,29 @@ class TestIngestionPipelineConstructor:
         }
 
         with pytest.raises(Exception):  # Should raise validation error
-            IngestionPipeline(
-                config=invalid_config,
-                llmcore_instance=mock_llmcore
-            )
+            IngestionPipeline(config=invalid_config, llmcore_instance=mock_llmcore)
 
 
 # ==============================================================================
 # Commit Analysis Tests
 # ==============================================================================
 
+
 class TestCommitAnalysis:
     """Test commit message analysis integration with llmcore."""
 
-    def test_commit_analysis_calls_llmcore(self, config_with_llm_analysis, mock_llmcore):
+    def test_commit_analysis_calls_llmcore(
+        self, config_with_llm_analysis, mock_llmcore
+    ):
         """Test that commit analysis calls llmcore.chat() when enabled."""
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Call the sync wrapper for commit analysis
         result = pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Implement authentication feature"
+            commit_hash="abc123", commit_message="Implement authentication feature"
         )
 
         # Verify llmcore.chat() was called
@@ -280,21 +267,17 @@ class TestCommitAnalysis:
         assert "authentication" in result.lower()
 
     def test_commit_analysis_uses_configured_provider(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, config_with_llm_analysis, mock_llmcore
     ):
         """Test that commit analysis uses the configured provider and model."""
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Perform analysis
         pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test commit"
+            commit_hash="abc123", commit_message="Test commit"
         )
 
         # Verify provider and model
@@ -303,21 +286,17 @@ class TestCommitAnalysis:
         assert call_info["model_name"] == "commit-analyzer-model"
 
     def test_commit_analysis_skipped_when_disabled(
-        self,
-        minimal_config_dict,
-        mock_llmcore
+        self, minimal_config_dict, mock_llmcore
     ):
         """Test that commit analysis is skipped when disabled in config."""
         # Create pipeline with analysis disabled
         pipeline = IngestionPipeline(
-            config=minimal_config_dict,
-            llmcore_instance=mock_llmcore
+            config=minimal_config_dict, llmcore_instance=mock_llmcore
         )
 
         # Call analysis
         result = pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test commit"
+            commit_hash="abc123", commit_message="Test commit"
         )
 
         # Should return None without calling llmcore
@@ -325,9 +304,7 @@ class TestCommitAnalysis:
         assert len(mock_llmcore.chat_calls) == 0
 
     def test_commit_analysis_with_custom_prompt_template(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, config_with_llm_analysis, mock_llmcore
     ):
         """Test that commit analysis uses custom prompt template if provided."""
         # Add custom template to config
@@ -337,15 +314,11 @@ class TestCommitAnalysis:
         )
 
         # Create pipeline
-        pipeline = IngestionPipeline(
-            config=config,
-            llmcore_instance=mock_llmcore
-        )
+        pipeline = IngestionPipeline(config=config, llmcore_instance=mock_llmcore)
 
         # Perform analysis
         pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Fix bug in parser"
+            commit_hash="abc123", commit_message="Fix bug in parser"
         )
 
         # Verify custom template was used
@@ -359,14 +332,11 @@ class TestCommitAnalysis:
 # Error Handling Tests
 # ==============================================================================
 
+
 class TestErrorHandling:
     """Test error handling in llmcore integration."""
 
-    def test_handles_llmcore_chat_failure(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
-    ):
+    def test_handles_llmcore_chat_failure(self, config_with_llm_analysis, mock_llmcore):
         """Test that pipeline handles llmcore.chat() failures gracefully."""
         # Configure mock to raise error
         mock_llmcore.should_raise_error = True
@@ -374,23 +344,19 @@ class TestErrorHandling:
 
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Call analysis - should not crash
         result = pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test commit"
+            commit_hash="abc123", commit_message="Test commit"
         )
 
         # Should return None on error
         assert result is None
 
     def test_handles_missing_provider_config(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, config_with_llm_analysis, mock_llmcore
     ):
         """Test that pipeline handles missing provider configuration gracefully."""
         # Configure with invalid provider key
@@ -398,15 +364,11 @@ class TestErrorHandling:
         config["ingestion"]["git"]["commit_llm_provider_key"] = "nonexistent_provider"
 
         # Create pipeline
-        pipeline = IngestionPipeline(
-            config=config,
-            llmcore_instance=mock_llmcore
-        )
+        pipeline = IngestionPipeline(config=config, llmcore_instance=mock_llmcore)
 
         # Call analysis - should not crash
         result = pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test commit"
+            commit_hash="abc123", commit_message="Test commit"
         )
 
         # Should return None and not call llmcore
@@ -418,13 +380,12 @@ class TestErrorHandling:
 # Integration Pattern Tests
 # ==============================================================================
 
+
 class TestCommitAnalysisPattern:
     """Test that commit analysis follows correct integration pattern."""
 
     def test_analysis_uses_enable_rag_false(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, config_with_llm_analysis, mock_llmcore
     ):
         """
         Test that commit analysis uses enable_rag=False.
@@ -434,14 +395,12 @@ class TestCommitAnalysisPattern:
         """
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Perform analysis
         pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test commit message"
+            commit_hash="abc123", commit_message="Test commit message"
         )
 
         # Verify enable_rag=False
@@ -449,9 +408,7 @@ class TestCommitAnalysisPattern:
         assert call_info["enable_rag"] is False
 
     def test_analysis_does_not_save_session(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, config_with_llm_analysis, mock_llmcore
     ):
         """
         Test that commit analysis doesn't save to session.
@@ -460,14 +417,12 @@ class TestCommitAnalysisPattern:
         """
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Perform analysis
         pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test commit"
+            commit_hash="abc123", commit_message="Test commit"
         )
 
         # Verify save_session=False
@@ -475,21 +430,17 @@ class TestCommitAnalysisPattern:
         assert call_info["save_session"] is False
 
     def test_analysis_passes_provider_parameters(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, config_with_llm_analysis, mock_llmcore
     ):
         """Test that provider-specific parameters are passed through."""
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Perform analysis
         pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test commit"
+            commit_hash="abc123", commit_message="Test commit"
         )
 
         # Verify provider parameters were passed
@@ -501,6 +452,7 @@ class TestCommitAnalysisPattern:
 # ==============================================================================
 # Configuration Validation Tests
 # ==============================================================================
+
 
 class TestConfigurationValidation:
     """Test configuration validation for LLM analysis."""
@@ -517,8 +469,7 @@ class TestConfigurationValidation:
             AppConfig.model_validate(config)
 
     def test_allows_missing_provider_key_when_analysis_disabled(
-        self,
-        minimal_config_dict
+        self, minimal_config_dict
     ):
         """Test that provider key is optional when LLM analysis is disabled."""
         # Disable analysis, no provider key needed
@@ -535,25 +486,22 @@ class TestConfigurationValidation:
 # Async/Sync Wrapper Tests
 # ==============================================================================
 
+
 class TestAsyncSyncWrappers:
     """Test that async/sync wrappers work correctly."""
 
     def test_sync_wrapper_calls_async_method(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, config_with_llm_analysis, mock_llmcore
     ):
         """Test that sync wrapper correctly calls async method."""
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Call sync wrapper
         result = pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test"
+            commit_hash="abc123", commit_message="Test"
         )
 
         # Verify it called the async method (via llmcore.chat())
@@ -561,9 +509,7 @@ class TestAsyncSyncWrappers:
         assert result is not None
 
     def test_sync_wrapper_handles_async_exceptions(
-        self,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, config_with_llm_analysis, mock_llmcore
     ):
         """Test that sync wrapper handles exceptions from async method."""
         # Configure mock to raise error
@@ -571,14 +517,12 @@ class TestAsyncSyncWrappers:
 
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Call sync wrapper - should not crash
         result = pipeline._analyze_commit_message_sync(
-            commit_hash="abc123",
-            commit_message="Test"
+            commit_hash="abc123", commit_message="Test"
         )
 
         # Should return None on error
@@ -589,15 +533,13 @@ class TestAsyncSyncWrappers:
 # Complete Integration Tests
 # ==============================================================================
 
+
 class TestCompleteIngestionFlow:
     """Test complete ingestion flow with commit analysis."""
 
-    @patch('semantiscan.pipelines.ingest.IngestionPipeline._extract_basic_commit_data')
+    @patch("semantiscan.pipelines.ingest.IngestionPipeline._extract_basic_commit_data")
     def test_get_commit_info_includes_llm_analysis(
-        self,
-        mock_extract,
-        config_with_llm_analysis,
-        mock_llmcore
+        self, mock_extract, config_with_llm_analysis, mock_llmcore
     ):
         """Test that _get_commit_info includes LLM analysis when enabled."""
         # Configure mock
@@ -605,19 +547,17 @@ class TestCompleteIngestionFlow:
             "hash": "abc123",
             "message": "Implement feature X",
             "author": "Test Author",
-            "date": "2025-01-01"
+            "date": "2025-01-01",
         }
 
         # Create pipeline
         pipeline = IngestionPipeline(
-            config=config_with_llm_analysis,
-            llmcore_instance=mock_llmcore
+            config=config_with_llm_analysis, llmcore_instance=mock_llmcore
         )
 
         # Get commit info
         commit_info = pipeline._get_commit_info(
-            repo_path=Path("/test/repo"),
-            git_ref="main"
+            repo_path=Path("/test/repo"), git_ref="main"
         )
 
         # Verify commit info includes LLM analysis

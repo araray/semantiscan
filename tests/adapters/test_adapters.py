@@ -1,3 +1,4 @@
+# tests/adapters/test_adapters.py
 """
 Tests for semantiscan adapters.
 

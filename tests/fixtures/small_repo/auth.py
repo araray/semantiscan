@@ -1,3 +1,4 @@
+# tests/fixtures/small_repo/auth.py
 """
 Authentication module for testing semantiscan ingestion and query.
 

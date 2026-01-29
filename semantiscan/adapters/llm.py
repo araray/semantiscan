@@ -1,3 +1,4 @@
+# semantiscan/adapters/llm.py
 """
 LLM adapter for llmcore integration.
 
