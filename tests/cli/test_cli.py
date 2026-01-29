@@ -1,3 +1,4 @@
+# tests/cli/test_cli.py
 """
 Tests for semantiscan CLI.
 

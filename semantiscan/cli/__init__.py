@@ -1,3 +1,4 @@
+# semantiscan/cli/__init__.py
 """
 semantiscan CLI - Intelligent code analysis and retrieval.
 
