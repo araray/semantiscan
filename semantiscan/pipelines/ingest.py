@@ -16,16 +16,25 @@ import logging
 import queue
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 # Import Pydantic models
 from semantiscan.config_models import AppConfig
 
 # Import core components
 from semantiscan.core.chunking.engine import ChunkingEngine
+
+# Note: RecursiveCharacterTextSplitter may not be available without langchain
 from semantiscan.core.chunking.strategies.agnostic_strategy import (
-    RecursiveCharacterTextSplitter,
+    LANGCHAIN_SPLITTERS_AVAILABLE,
 )
+
+if LANGCHAIN_SPLITTERS_AVAILABLE:
+    from semantiscan.core.chunking.strategies.agnostic_strategy import (
+        RecursiveCharacterTextSplitter,
+    )
+else:
+    RecursiveCharacterTextSplitter = None  # type: ignore
 from semantiscan.core.embedding.manager import EmbeddingManager
 from semantiscan.core.metadata.store_client import MetadataStoreClient
 
@@ -160,9 +169,7 @@ class IngestionPipeline:
         self.embedding_config = self.config.embeddings.models[self.default_emb_key]
         # Initialize one instance for main thread (token estimation)
         self.embedding_manager = EmbeddingManager(self.embedding_config)
-        logger.info(
-            f"Embedding Manager initialized with model: {self.embedding_config.model_name}"
-        )
+        logger.info(f"Embedding Manager initialized with model: {self.embedding_config.model_name}")
 
         # Token estimator for chunk size checking
         tokenizer_name = self.embedding_config.tokenizer_name
@@ -188,9 +195,7 @@ class IngestionPipeline:
         self.metadata_store_client: Optional[MetadataStoreClient] = None
         if self.config.metadata_store.enable:
             try:
-                self.metadata_store_client = MetadataStoreClient(
-                    self.config.metadata_store
-                )
+                self.metadata_store_client = MetadataStoreClient(self.config.metadata_store)
                 logger.info("Metadata Store Client initialized.")
             except Exception as e:
                 logger.warning(
@@ -220,9 +225,7 @@ class IngestionPipeline:
         self.emb_worker_task_ids: List = []
         self.storage_worker_task_id: Optional = None
 
-        logger.info(
-            "Ingestion Pipeline initialization complete with llmcore integration."
-        )
+        logger.info("Ingestion Pipeline initialization complete with llmcore integration.")
 
     def run(
         self,
@@ -306,21 +309,15 @@ class IngestionPipeline:
 
             # Process repository based on mode
             if mode == "snapshot":
-                success = self._process_snapshot(
-                    repo_path_obj, repo_name, effective_git_ref
-                )
+                success = self._process_snapshot(repo_path_obj, repo_name, effective_git_ref)
             elif mode == "historical":
-                success = self._process_historical(
-                    repo_path_obj, repo_name, effective_git_ref
-                )
+                success = self._process_historical(repo_path_obj, repo_name, effective_git_ref)
             elif mode == "historical_delta":
                 success = self._process_historical_delta(
                     repo_path_obj, repo_name, effective_git_ref
                 )
             elif mode == "incremental":
-                success = self._process_incremental(
-                    repo_path_obj, repo_name, effective_git_ref
-                )
+                success = self._process_incremental(repo_path_obj, repo_name, effective_git_ref)
             else:
                 logger.error(f"Unknown ingestion mode: {mode}")
                 success = False
@@ -396,9 +393,7 @@ class IngestionPipeline:
 
         return True
 
-    def _process_historical(
-        self, repo_path: Path, repo_name: str, git_ref: str
-    ) -> bool:
+    def _process_historical(self, repo_path: Path, repo_name: str, git_ref: str) -> bool:
         """
         Processes full commit history.
 
@@ -417,9 +412,7 @@ class IngestionPipeline:
 
         return True
 
-    def _process_historical_delta(
-        self, repo_path: Path, repo_name: str, git_ref: str
-    ) -> bool:
+    def _process_historical_delta(self, repo_path: Path, repo_name: str, git_ref: str) -> bool:
         """
         Processes commit history efficiently (only changed files).
 
@@ -438,9 +431,7 @@ class IngestionPipeline:
 
         return True
 
-    def _process_incremental(
-        self, repo_path: Path, repo_name: str, git_ref: str
-    ) -> bool:
+    def _process_incremental(self, repo_path: Path, repo_name: str, git_ref: str) -> bool:
         """
         Processes only new commits since last ingestion.
 
@@ -461,9 +452,7 @@ class IngestionPipeline:
 
         return True
 
-    def _get_commit_info(
-        self, repo_path: Path, git_ref: str
-    ) -> Optional[Dict[str, Any]]:
+    def _get_commit_info(self, repo_path: Path, git_ref: str) -> Optional[Dict[str, Any]]:
         """
         Retrieves and optionally analyzes commit information.
 
@@ -496,10 +485,7 @@ class IngestionPipeline:
             }
 
             # Perform LLM analysis if enabled
-            if (
-                self.config.ingestion.git.enable_commit_llm_analysis
-                and commit_info["message"]
-            ):
+            if self.config.ingestion.git.enable_commit_llm_analysis and commit_info["message"]:
                 analysis = self._analyze_commit_message_sync(
                     commit_hash=commit_info["hash"],
                     commit_message=commit_info["message"],
@@ -512,9 +498,7 @@ class IngestionPipeline:
             logger.error(f"Failed to get commit info for {git_ref}: {e}", exc_info=True)
             return None
 
-    def _extract_basic_commit_data(
-        self, repo_path: Path, git_ref: str
-    ) -> Optional[Dict[str, Any]]:
+    def _extract_basic_commit_data(self, repo_path: Path, git_ref: str) -> Optional[Dict[str, Any]]:
         """
         Extracts basic commit data using Git commands.
 
@@ -536,9 +520,7 @@ class IngestionPipeline:
             "date": "2025-01-01",
         }
 
-    def _analyze_commit_message_sync(
-        self, commit_hash: str, commit_message: str
-    ) -> Optional[str]:
+    def _analyze_commit_message_sync(self, commit_hash: str, commit_message: str) -> Optional[str]:
         """
         Synchronous wrapper for commit message analysis.
 
@@ -552,18 +534,12 @@ class IngestionPipeline:
         try:
             import asyncio
 
-            return asyncio.run(
-                self._analyze_commit_message(commit_hash, commit_message)
-            )
+            return asyncio.run(self._analyze_commit_message(commit_hash, commit_message))
         except Exception as e:
-            logger.error(
-                f"Commit analysis failed for {commit_hash}: {e}", exc_info=True
-            )
+            logger.error(f"Commit analysis failed for {commit_hash}: {e}", exc_info=True)
             return None
 
-    async def _analyze_commit_message(
-        self, commit_hash: str, commit_message: str
-    ) -> Optional[str]:
+    async def _analyze_commit_message(self, commit_hash: str, commit_message: str) -> Optional[str]:
         """
         Analyzes a commit message using llmcore.
 
@@ -593,9 +569,7 @@ class IngestionPipeline:
 
         provider_config = self.config.llm.providers.get(provider_key)
         if not provider_config:
-            logger.warning(
-                f"Commit analysis provider '{provider_key}' not found in configuration."
-            )
+            logger.warning(f"Commit analysis provider '{provider_key}' not found in configuration.")
             return None
 
         # Build analysis prompt
@@ -632,7 +606,5 @@ Analysis:"""
             return analysis.strip()
 
         except Exception as e:
-            logger.error(
-                f"Commit message analysis failed for {commit_hash}: {e}", exc_info=True
-            )
+            logger.error(f"Commit message analysis failed for {commit_hash}: {e}", exc_info=True)
             return None

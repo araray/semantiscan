@@ -1,7 +1,4 @@
 # semantiscan/pipelines/query_formatting.py
-# semantiscan/pipelines/query_formatt
-
-ing.py
 """
 Response and context formatting for the Query Pipeline.
 
@@ -9,16 +6,15 @@ This module handles formatting of retrieved context, LLM responses,
 and error messages in both text and JSON formats.
 """
 
-import logging
 import json
-from typing import List, Dict, Any, Optional
+import logging
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
 
 def format_retrieved_context(
-    chunks_with_metadata: List[Dict[str, Any]],
-    show_sources_in_text: bool = True
+    chunks_with_metadata: List[Dict[str, Any]], show_sources_in_text: bool = True
 ) -> str:
     """
     Formats retrieved chunks into a context string for the LLM.
@@ -43,18 +39,18 @@ def format_retrieved_context(
     context_parts = []
 
     for i, chunk_data in enumerate(chunks_with_metadata, 1):
-        content = chunk_data.get('content', '')
-        metadata = chunk_data.get('metadata', {})
-        score = chunk_data.get('score')
+        content = chunk_data.get("content", "")
+        metadata = chunk_data.get("metadata", {})
+        score = chunk_data.get("score")
 
         # Build the context entry
         context_entry = []
 
         if show_sources_in_text:
             # Add source header
-            source_path = metadata.get('file_path', 'Unknown')
-            line_start = metadata.get('line_start')
-            line_end = metadata.get('line_end')
+            source_path = metadata.get("file_path", "Unknown")
+            line_start = metadata.get("line_start")
+            line_end = metadata.get("line_end")
 
             source_header = f"[Source {i}: {source_path}"
             if line_start is not None:
@@ -83,7 +79,7 @@ def format_response_text(
     query_original: str,
     query_rewritten: Optional[str],
     sources: List[Dict[str, Any]],
-    show_sources: bool = True
+    show_sources: bool = True,
 ) -> str:
     """
     Formats the complete response in plain text format.
@@ -115,12 +111,12 @@ def format_response_text(
         output_parts.append("")  # Blank line
         output_parts.append("Sources:")
         for i, source in enumerate(sources, 1):
-            metadata = source.get('metadata', {})
-            score = source.get('score')
+            metadata = source.get("metadata", {})
+            score = source.get("score")
 
-            source_path = metadata.get('file_path', 'Unknown')
-            line_start = metadata.get('line_start')
-            line_end = metadata.get('line_end')
+            source_path = metadata.get("file_path", "Unknown")
+            line_start = metadata.get("line_start")
+            line_end = metadata.get("line_end")
 
             source_line = f"  {i}. {source_path}"
             if line_start is not None:
@@ -137,10 +133,7 @@ def format_response_text(
 
 
 def format_response_json(
-    answer: str,
-    query_original: str,
-    query_rewritten: Optional[str],
-    sources: List[Dict[str, Any]]
+    answer: str, query_original: str, query_rewritten: Optional[str], sources: List[Dict[str, Any]]
 ) -> str:
     """
     Formats the complete response in JSON format.
@@ -169,14 +162,14 @@ def format_response_json(
     # Format sources for JSON output
     formatted_sources = []
     for source in sources:
-        metadata = source.get('metadata', {})
+        metadata = source.get("metadata", {})
         formatted_source = {
-            "file_path": metadata.get('file_path', 'Unknown'),
-            "line_start": metadata.get('line_start'),
-            "line_end": metadata.get('line_end'),
-            "chunk_type": metadata.get('chunk_type'),
-            "score": source.get('score'),
-            "content_preview": source.get('content', '')[:200]  # First 200 chars
+            "file_path": metadata.get("file_path", "Unknown"),
+            "line_start": metadata.get("line_start"),
+            "line_end": metadata.get("line_end"),
+            "chunk_type": metadata.get("chunk_type"),
+            "score": source.get("score"),
+            "content_preview": source.get("content", "")[:200],  # First 200 chars
         }
         formatted_sources.append(formatted_source)
 
@@ -187,10 +180,7 @@ def format_response_json(
 
 
 def format_error_response(
-    error_message: str,
-    format: str,
-    query_original: str,
-    query_rewritten: Optional[str] = None
+    error_message: str, format: str, query_original: str, query_rewritten: Optional[str] = None
 ) -> str:
     """
     Formats an error response in the requested format.
@@ -211,7 +201,7 @@ def format_error_response(
             "answer": None,  # Indicate no answer was generated
             "query_original": query_original,
             "query_rewritten": query_rewritten if query_original != query_rewritten else None,
-            "sources": []  # No sources were successfully used
+            "sources": [],  # No sources were successfully used
         }
         # Serialize to JSON string
         return json.dumps(output_data, indent=2)
@@ -220,9 +210,7 @@ def format_error_response(
         return f"\nError: {error_message}"
 
 
-def prepare_sources_for_output(
-    chunks_with_metadata: List[Dict[str, Any]]
-) -> List[Dict[str, Any]]:
+def prepare_sources_for_output(chunks_with_metadata: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Prepares source chunk data for inclusion in output.
 
@@ -238,19 +226,16 @@ def prepare_sources_for_output(
     sources = []
     for chunk_data in chunks_with_metadata:
         source = {
-            'content': chunk_data.get('content', ''),
-            'score': chunk_data.get('score'),
-            'metadata': chunk_data.get('metadata', {})
+            "content": chunk_data.get("content", ""),
+            "score": chunk_data.get("score"),
+            "metadata": chunk_data.get("metadata", {}),
         }
         sources.append(source)
     return sources
 
 
 def truncate_context_to_token_limit(
-    context_str: str,
-    max_context_tokens: int,
-    token_estimator,
-    buffer_tokens: int = 200
+    context_str: str, max_context_tokens: int, token_estimator, buffer_tokens: int = 200
 ) -> str:
     """
     Truncates the context string to fit within a token limit.

@@ -1,4 +1,5 @@
-# pyproject.toml
+# pyproject.toml - SemantiScan v0.11.0
+# Lightweight RAG library with adapter-based architecture
 
 [build-system]
 requires = ["setuptools>=61.0", "wheel"]
@@ -6,41 +7,97 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.10.0"
-description = "RAG library for codebase querying (pure library - no CLI)"
+version = "0.11.0"
+description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
 requires-python = ">=3.11"
+license = {text = "MIT"}
+keywords = ["rag", "retrieval", "code-analysis", "llm", "embeddings"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 
-# Core dependencies for semantiscan as a library
+# Core dependencies - LIGHTWEIGHT (no torch, transformers, sentence-transformers, langchain)
+# Total install size: ~100MB vs previous ~4GB
 dependencies = [
-    "chromadb>=1.0.0",
-    "pydantic>=2.0",                 # For configuration models and validation
-    "python-dotenv>=1.0.0",          # For loading environment variables (e.g., API keys)
-    "rank-bm25>=0.2.1",              # For optional BM25 keyword search in hybrid retrieval
-    "gitignorefile>=1.1.1",          # For parsing .gitignore files during discovery
-    "toml>=0.10.2",                  # For parsing TOML configuration files (still used internally)
-    "pyyaml>=6.0.1",                 # For parsing YAML files (chunking strategy)
-    "tqdm>=4.66.2",                  # Progress bars (basic fallback, Rich removed from core deps)
-    "tabulate>=0.9.0",               # For formatting summary tables
-    "langchain>=0.1.17",             # Core LangChain library
-    "langchain-text-splitters>=0.0.1",  # Used for RecursiveCharacterTextSplitter
-    "antlr4-python3-runtime==4.13.2",   # ANTLR runtime dependency
-    "py-cpuinfo>=9.0.0"              # To detect CPU cores for default worker count
+    "pydantic>=2.0",
+    "toml>=0.10.2",
+    "gitpython>=3.1.0",
+    "pathspec>=0.12.0",
+    "chardet>=5.0.0",
+    "tree-sitter>=0.21.0",
+    "tiktoken>=0.5.0",
+    "xxhash>=3.4.0",
+    "rank-bm25>=0.2.1",
+    "tqdm>=4.66.0",
+    "tabulate>=0.9.0",
+    "pyyaml>=6.0.1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "black", "isort", "ruff"]
+llmcore = ["llmcore>=0.26.0"]
+standalone = ["chromadb>=0.4.0", "openai>=1.0.0"]
+cli = ["rich>=13.0.0", "click>=8.0.0"]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-mock>=3.12.0",
+    "pytest-cov>=4.1.0",
+    "black>=24.0.0",
+    "isort>=5.13.0",
+    "ruff>=0.1.0",
+    "mypy>=1.8.0",
+]
+all = ["semantiscan[llmcore,standalone,cli,dev]"]
 
-# Optional: rich can still be used by consumers if they want enhanced progress bars
-# but it's no longer a core dependency
-extras = ["rich>=12.0.0"]
+[project.urls]
+Homepage = "https://github.com/araray/semantiscan"
 
-# Optional: Setuptools package finding configuration
+[project.scripts]
+semantiscan = "semantiscan.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["semantiscan*"]
 exclude = ["tests*", "grammars*", "scripts*"]
 
 [tool.setuptools.package-data]
-semantiscan = ["py.typed"]  # Include type hint marker file
+semantiscan = ["py.typed"]
+
+# Pytest configuration - pythonpath solves the import issue
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["semantiscan"]
+asyncio_mode = "auto"
+addopts = "-v --tb=short"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::PendingDeprecationWarning",
+]
+
+[tool.black]
+line-length = 100
+target-version = ['py311', 'py312']
+
+[tool.isort]
+profile = "black"
+line_length = 100
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true

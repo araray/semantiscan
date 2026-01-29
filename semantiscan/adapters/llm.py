@@ -124,9 +124,7 @@ class LLMCoreLLMAdapter:
         self.llmcore = llmcore_instance
         self._model = model
         self._provider = provider
-        self._executor = ThreadPoolExecutor(
-            max_workers=2, thread_name_prefix="llm_adapter"
-        )
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm_adapter")
 
         # Try to get provider info from llmcore
         if hasattr(llmcore_instance, "default_model"):

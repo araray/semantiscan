@@ -127,9 +127,7 @@ class LLMCoreEmbeddingAdapter:
         self._model_info_cache: Optional[Dict[str, Any]] = None
 
         # Thread pool for async-to-sync bridging
-        self._executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="embedding_adapter"
-        )
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="embedding_adapter")
 
         logger.debug("Initialized LLMCoreEmbeddingAdapter")
 
@@ -182,9 +180,7 @@ class LLMCoreEmbeddingAdapter:
         """
 
         async def _embed_batch_async():
-            return await self._embedding_manager.generate_embeddings(
-                texts, batch_size=batch_size
-            )
+            return await self._embedding_manager.generate_embeddings(texts, batch_size=batch_size)
 
         return self._run_async(_embed_batch_async())
 
@@ -369,6 +365,4 @@ def get_embedding_adapter(
         return LLMCoreEmbeddingAdapter(llmcore_instance)
     else:
         logger.info("Using standalone embedding adapter (OpenAI direct)")
-        return StandaloneEmbeddingAdapter(
-            api_key=standalone_api_key, model=standalone_model
-        )
+        return StandaloneEmbeddingAdapter(api_key=standalone_api_key, model=standalone_model)

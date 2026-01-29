@@ -181,8 +181,7 @@ class LLMCoreStorageAdapter:
 
         if self._storage_manager is None:
             logger.warning(
-                "llmcore instance doesn't have storage_manager, "
-                "storage operations may not work"
+                "llmcore instance doesn't have storage_manager, storage operations may not work"
             )
 
     def create_collection(
@@ -325,9 +324,7 @@ class LLMCoreStorageAdapter:
                                 "id": doc_id,
                                 "text": documents[i] if i < len(documents) else "",
                                 "metadata": metadatas[i] if i < len(metadatas) else {},
-                                "score": 1.0 - distances[i]
-                                if i < len(distances)
-                                else 0.0,
+                                "score": 1.0 - distances[i] if i < len(distances) else 0.0,
                             }
                         )
             else:

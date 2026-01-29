@@ -492,9 +492,7 @@ def validate_config(config: Dict[str, Any]) -> List[str]:
             if not (0.0 <= bm25 <= 1.0):
                 errors.append(f"bm25_weight must be between 0.0 and 1.0, got {bm25}")
             if not (0.0 <= vector <= 1.0):
-                errors.append(
-                    f"vector_weight must be between 0.0 and 1.0, got {vector}"
-                )
+                errors.append(f"vector_weight must be between 0.0 and 1.0, got {vector}")
 
     # Validate indexing
     if "indexing" in config:
@@ -502,33 +500,24 @@ def validate_config(config: Dict[str, Any]) -> List[str]:
         if i.get("batch_size", 1) < 1:
             errors.append(f"batch_size must be >= 1, got {i.get('batch_size')}")
         if i.get("parallel_workers", 1) < 1:
-            errors.append(
-                f"parallel_workers must be >= 1, got {i.get('parallel_workers')}"
-            )
+            errors.append(f"parallel_workers must be >= 1, got {i.get('parallel_workers')}")
         if i.get("max_file_size_mb", 1) < 1:
-            errors.append(
-                f"max_file_size_mb must be >= 1, got {i.get('max_file_size_mb')}"
-            )
+            errors.append(f"max_file_size_mb must be >= 1, got {i.get('max_file_size_mb')}")
 
     # Validate embedding
     if "embedding" in config:
         e = config["embedding"]
         if e.get("dimensions", 1) < 1:
-            errors.append(
-                f"embedding dimensions must be >= 1, got {e.get('dimensions')}"
-            )
+            errors.append(f"embedding dimensions must be >= 1, got {e.get('dimensions')}")
         if e.get("batch_size", 1) < 1:
-            errors.append(
-                f"embedding batch_size must be >= 1, got {e.get('batch_size')}"
-            )
+            errors.append(f"embedding batch_size must be >= 1, got {e.get('batch_size')}")
 
     # Validate LLM
     if "llm" in config:
         l = config["llm"]
         if not (0.0 <= l.get("temperature", 0.7) <= 2.0):
             errors.append(
-                f"LLM temperature must be between 0.0 and 2.0, "
-                f"got {l.get('temperature')}"
+                f"LLM temperature must be between 0.0 and 2.0, got {l.get('temperature')}"
             )
         if l.get("max_tokens", 1) < 1:
             errors.append(f"LLM max_tokens must be >= 1, got {l.get('max_tokens')}")

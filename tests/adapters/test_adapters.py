@@ -607,9 +607,7 @@ class TestEmbeddingAdapterEdgeCases:
         """Test dimension property returns correct value for known models."""
         mock_openai_class.return_value = Mock()
 
-        adapter = StandaloneEmbeddingAdapter(
-            api_key="test-key", model="text-embedding-3-small"
-        )
+        adapter = StandaloneEmbeddingAdapter(api_key="test-key", model="text-embedding-3-small")
 
         assert adapter.dimension == 1536
 
@@ -677,9 +675,7 @@ class TestLLMAdapterEdgeCases:
         """Test StandaloneLLMAdapter with custom base_url."""
         mock_openai_class.return_value = Mock()
 
-        adapter = StandaloneLLMAdapter(
-            api_key="test-key", base_url="http://localhost:8000/v1"
-        )
+        adapter = StandaloneLLMAdapter(api_key="test-key", base_url="http://localhost:8000/v1")
 
         assert "localhost" in adapter.provider_name
 
