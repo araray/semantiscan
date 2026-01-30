@@ -89,9 +89,7 @@ class DatabaseConfig(BaseModel):
     by ChromaDB, PostgreSQL+pgvector, or other backends.
     """
 
-    type: str = Field(
-        "chromadb", description="Type of vector database (chromadb or llmcore)."
-    )
+    type: str = Field("chromadb", description="Type of vector database (chromadb or llmcore).")
     path: DirectoryPath = Field(
         "./semantiscan_db",
         description="Path to the directory where ChromaDB stores its data. "
@@ -163,9 +161,7 @@ class MetadataStoreConfig(BaseModel):
         None,
         description="Connection string for PostgreSQL (required if type is postgresql).",
     )
-    table_name: str = Field(
-        "chunk_metadata", description="Table name for storing chunk metadata."
-    )
+    table_name: str = Field("chunk_metadata", description="Table name for storing chunk metadata.")
     ingestion_log_table_name: str = Field(
         "ingestion_log", description="Table name for logging ingestion runs."
     )
@@ -178,9 +174,7 @@ class MetadataStoreConfig(BaseModel):
         """Validate that appropriate connection info is provided based on type."""
         if self.enable:
             if self.type == "sqlite" and not self.path:
-                raise ValueError(
-                    "Metadata store enabled with type 'sqlite' but 'path' is not set."
-                )
+                raise ValueError("Metadata store enabled with type 'sqlite' but 'path' is not set.")
             elif self.type == "postgresql" and not self.connection_string:
                 raise ValueError(
                     "Metadata store enabled with type 'postgresql' but "
@@ -202,9 +196,7 @@ class EmbeddingModelConfig(BaseModel):
     api_key_env: Optional[str] = Field(
         None, description="Environment variable name holding the API key"
     )
-    max_request_tokens: int = Field(
-        8000, gt=0, description="Maximum tokens per embedding request"
-    )
+    max_request_tokens: int = Field(8000, gt=0, description="Maximum tokens per embedding request")
     base_url: Optional[str] = Field(None, description="Base URL for API")
     tokenizer_name: Optional[str] = Field(
         None, description="Specific tokenizer name for token counting"
@@ -213,21 +205,15 @@ class EmbeddingModelConfig(BaseModel):
         False,
         description="Whether this model uses different prefixes for documents vs queries",
     )
-    query_prefix: Optional[str] = Field(
-        None, description="Prefix to prepend to query texts"
-    )
-    document_prefix: Optional[str] = Field(
-        None, description="Prefix to prepend to document texts"
-    )
+    query_prefix: Optional[str] = Field(None, description="Prefix to prepend to query texts")
+    document_prefix: Optional[str] = Field(None, description="Prefix to prepend to document texts")
 
 
 # --- Embeddings Config ---
 class EmbeddingsConfig(BaseModel):
     """Embeddings configuration with multiple model support."""
 
-    default_model: str = Field(
-        ..., description="Key of the default embedding model to use"
-    )
+    default_model: str = Field(..., description="Key of the default embedding model to use")
     models: Dict[str, EmbeddingModelConfig] = Field(
         default_factory=dict, description="Dictionary of available embedding models"
     )
@@ -247,9 +233,7 @@ class EmbeddingsConfig(BaseModel):
 class ChunkingConfig(BaseModel):
     """Chunking strategy configuration."""
 
-    default_strategy: str = Field(
-        "RecursiveSplitter", description="Default chunking strategy name"
-    )
+    default_strategy: str = Field("RecursiveSplitter", description="Default chunking strategy name")
     strategies: Dict[str, str] = Field(
         default_factory=dict,
         description="Mapping of file extensions/patterns to strategy names",
@@ -263,9 +247,7 @@ class ChunkingConfig(BaseModel):
 class LLMProviderConfig(BaseModel):
     """Configuration for a single LLM provider."""
 
-    provider: str = Field(
-        ..., description="LLM provider (ollama, openai, anthropic, etc.)"
-    )
+    provider: str = Field(..., description="LLM provider (ollama, openai, anthropic, etc.)")
     model_name: str = Field(..., description="Name of the specific LLM model")
     base_url: Optional[str] = Field("", description="Base URL for API")
     api_key_env: Optional[str] = Field(
@@ -293,32 +275,25 @@ class LLMConfig(BaseModel):
     so this configuration may be deprecated in favor of llmcore's LLM config.
     """
 
-    default_provider: str = Field(
-        ..., description="Key of the default LLM provider to use"
-    )
+    default_provider: str = Field(..., description="Key of the default LLM provider to use")
     providers: Dict[str, LLMProviderConfig] = Field(
         default_factory=dict, description="Dictionary of available LLM providers"
     )
-    enable_query_rewriting: bool = Field(
-        False, description="Enable query rewriting using an LLM"
-    )
+    enable_query_rewriting: bool = Field(False, description="Enable query rewriting using an LLM")
     query_rewrite_provider_key: Optional[str] = Field(
         None, description="LLM provider key for query rewriting"
     )
     prompt_template_path: Optional[Path] = Field(
         None, description="Path to custom prompt template file"
     )
-    show_sources_in_text: bool = Field(
-        True, description="Show sources section in text output"
-    )
+    show_sources_in_text: bool = Field(True, description="Show sources section in text output")
 
     @model_validator(mode="after")
     def check_default_provider_exists(self) -> "LLMConfig":
         """Ensure the default provider is defined in providers dict."""
         if self.default_provider not in self.providers:
             raise ValueError(
-                f"Default LLM provider '{self.default_provider}' is not defined "
-                f"in llm.providers."
+                f"Default LLM provider '{self.default_provider}' is not defined in llm.providers."
             )
         return self
 
@@ -328,12 +303,8 @@ class RetrievalConfig(BaseModel):
     """Retrieval configuration for RAG queries."""
 
     top_k: int = Field(5, gt=0, description="Number of top chunks to retrieve")
-    enable_hybrid_search: bool = Field(
-        False, description="Enable hybrid search (vector + BM25)"
-    )
-    bm25_k1: float = Field(
-        1.5, ge=0.0, description="BM25 k1 parameter (term frequency saturation)"
-    )
+    enable_hybrid_search: bool = Field(False, description="Enable hybrid search (vector + BM25)")
+    bm25_k1: float = Field(1.5, ge=0.0, description="BM25 k1 parameter (term frequency saturation)")
     bm25_b: float = Field(
         0.75, ge=0.0, le=1.0, description="BM25 b parameter (length normalization)"
     )
@@ -341,15 +312,46 @@ class RetrievalConfig(BaseModel):
         False,
         description="Enrich retrieved chunks with detailed metadata from external store",
     )
+    # Phase 5: Advanced retrieval strategies
+    strategy: Literal["dense", "sparse", "hybrid", "hyde", "multiquery"] = Field(
+        "dense",
+        description="Retrieval strategy: dense (vector), sparse (BM25), hybrid (RRF), hyde, multiquery",
+    )
+    hybrid_dense_weight: float = Field(
+        0.5,
+        ge=0.0,
+        le=1.0,
+        description="Weight for dense retrieval in hybrid mode (sparse weight = 1 - dense_weight)",
+    )
+    hyde_num_hypothetical_docs: int = Field(
+        1,
+        ge=1,
+        le=5,
+        description="Number of hypothetical documents to generate for HyDE",
+    )
+    multiquery_num_queries: int = Field(
+        3,
+        ge=1,
+        le=10,
+        description="Number of query variations to generate for MultiQuery",
+    )
+    multiquery_aggregation: Literal["average", "max", "rrf"] = Field(
+        "rrf",
+        description="Score aggregation method for MultiQuery retrieval",
+    )
+    min_score: Optional[float] = Field(
+        None,
+        ge=0.0,
+        le=1.0,
+        description="Minimum similarity score threshold for results (None = no filtering)",
+    )
 
 
 # --- Discovery Config ---
 class DiscoveryConfig(BaseModel):
     """File discovery configuration for ingestion."""
 
-    use_gitignore: bool = Field(
-        True, description="Respect .gitignore files during file discovery"
-    )
+    use_gitignore: bool = Field(True, description="Respect .gitignore files during file discovery")
     excluded_dirs: List[str] = Field(
         default_factory=lambda: [
             "__pycache__",
@@ -371,18 +373,12 @@ class IngestionGitConfig(BaseModel):
     """Git-aware ingestion configuration."""
 
     enabled: bool = Field(True, description="Enable Git-aware ingestion features")
-    default_ref: str = Field(
-        "HEAD", description="Default Git reference to use for ingestion"
-    )
-    ingestion_mode: Literal[
-        "snapshot", "historical", "historical_delta", "incremental"
-    ] = Field(
+    default_ref: str = Field("HEAD", description="Default Git reference to use for ingestion")
+    ingestion_mode: Literal["snapshot", "historical", "historical_delta", "incremental"] = Field(
         "snapshot",
         description="Git ingestion mode (snapshot, historical, historical_delta, incremental)",
     )
-    enable_commit_analysis: bool = Field(
-        False, description="Enable Git commit history tracking"
-    )
+    enable_commit_analysis: bool = Field(False, description="Enable Git commit history tracking")
     enable_commit_llm_analysis: bool = Field(
         False, description="Enable LLM-based commit message analysis"
     )
@@ -398,10 +394,53 @@ class IngestionGitConfig(BaseModel):
         """Validate that LLM provider is specified if LLM analysis is enabled."""
         if self.enable_commit_llm_analysis and not self.commit_llm_provider_key:
             raise ValueError(
-                "If 'enable_commit_llm_analysis' is true, "
-                "'commit_llm_provider_key' must be set."
+                "If 'enable_commit_llm_analysis' is true, 'commit_llm_provider_key' must be set."
             )
         return self
+
+
+# --- Incremental Indexing Config ---
+class IncrementalIndexConfig(BaseModel):
+    """Configuration for incremental indexing state tracking."""
+
+    state_dir: Path = Field(
+        default=Path("~/.local/share/semantiscan/index_state"),
+        description="Directory for storing index state files",
+    )
+    batch_size: int = Field(
+        50,
+        gt=0,
+        description="Number of chunks to process per batch during incremental indexing",
+    )
+    file_patterns: List[str] = Field(
+        default=[
+            "**/*.py",
+            "**/*.js",
+            "**/*.ts",
+            "**/*.java",
+            "**/*.go",
+            "**/*.rs",
+            "**/*.cpp",
+            "**/*.c",
+            "**/*.h",
+            "**/*.hpp",
+            "**/*.md",
+            "**/*.txt",
+        ],
+        description="Glob patterns for files to include in indexing",
+    )
+    exclude_patterns: List[str] = Field(
+        default=[],
+        description="Additional glob patterns to exclude (beyond defaults like __pycache__, .git)",
+    )
+
+    @field_validator("state_dir", mode="before")
+    @classmethod
+    def expand_state_dir(cls, v):
+        """Expand user home directory in path."""
+        if isinstance(v, str):
+            return Path(v).expanduser()
+        return Path(v).expanduser() if v else v
 
 
 # --- Ingestion Config ---
@@ -419,6 +458,10 @@ class IngestionConfig(BaseModel):
     git: IngestionGitConfig = Field(
         default_factory=IngestionGitConfig,
         description="Git-aware ingestion configuration",
+    )
+    incremental: IncrementalIndexConfig = Field(
+        default_factory=IncrementalIndexConfig,
+        description="Incremental indexing configuration",
     )
 
 
@@ -457,10 +500,7 @@ class AppConfig(BaseModel):
     @model_validator(mode="after")
     def check_enrichment_requires_store(self) -> "AppConfig":
         """Ensure metadata store is enabled if enrichment is requested."""
-        if (
-            self.retrieval.enrich_with_external_metadata
-            and not self.metadata_store.enable
-        ):
+        if self.retrieval.enrich_with_external_metadata and not self.metadata_store.enable:
             raise ValueError(
                 "Cannot enable 'enrich_with_external_metadata' in [retrieval] "
                 "if [metadata_store] is not enabled."

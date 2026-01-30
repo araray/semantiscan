@@ -433,7 +433,11 @@ class IngestionPipeline:
 
     def _process_incremental(self, repo_path: Path, repo_name: str, git_ref: str) -> bool:
         """
-        Processes only new commits since last ingestion.
+        Processes only changed files since last ingestion using incremental indexing.
+
+        This method uses the Phase 5 IncrementalIndexer to efficiently detect and
+        process only files that have been added, modified, or deleted since the
+        last indexing run.
 
         Args:
             repo_path: Path to repository.
@@ -445,12 +449,74 @@ class IngestionPipeline:
         """
         logger.info(f"Processing incremental mode to ref: {git_ref}")
 
-        # Implementation would:
-        # 1. Check metadata store for last processed commit
-        # 2. Get commits between last processed and current
-        # 3. Process only those commits (delta mode)
+        try:
+            # Lazy import to avoid circular dependencies
+            from semantiscan.adapters import get_embedding_adapter, get_storage_adapter
+            from semantiscan.core.indexing.incremental import IncrementalIndexer
+            from semantiscan.core.indexing.state import IndexStateManager
 
-        return True
+            # Get incremental config
+            incr_config = self.config.ingestion.incremental
+
+            # Initialize state manager
+            state_dir = incr_config.state_dir.expanduser()
+            state_dir.mkdir(parents=True, exist_ok=True)
+            state_manager = IndexStateManager(state_dir=state_dir)
+
+            # Get adapters using llmcore instance
+            embedding_adapter = get_embedding_adapter(llmcore_instance=self.llmcore_instance)
+            storage_adapter = get_storage_adapter(llmcore_instance=self.llmcore_instance)
+
+            # Create chunking function wrapper for the IncrementalIndexer
+            def chunk_file_wrapper(file_path: Path):
+                return self.chunking_engine.chunk_file(str(file_path))
+
+            # Initialize incremental indexer
+            indexer = IncrementalIndexer(
+                state_manager=state_manager,
+                embedding_adapter=embedding_adapter,
+                storage_adapter=storage_adapter,
+                chunking_fn=chunk_file_wrapper,
+                batch_size=incr_config.batch_size,
+            )
+
+            # Determine collection name
+            collection_name = self.config.database.collection_name or repo_name
+
+            # Progress callback to update stats
+            def progress_callback(current: int, total: int, message: str) -> None:
+                logger.debug(f"Incremental indexing: {message} ({current}/{total})")
+
+            # Run incremental indexing (sync version for compatibility with existing pipeline)
+            result = indexer.index_sync(
+                collection=collection_name,
+                root_path=repo_path,
+                file_patterns=incr_config.file_patterns,
+                exclude_patterns=incr_config.exclude_patterns,
+                force_full=False,
+            )
+
+            # Update statistics
+            self.stats.processed_files_total += result.files_indexed
+            # Note: files_skipped tracked but not in existing stats schema
+            self.stats.total_final_chunks += result.chunks_added
+            # Note: files_deleted is tracked in result but not in IngestionStats
+
+            if result.success:
+                logger.info(f"Incremental indexing complete: {result.summary()}")
+                return True
+            else:
+                logger.error(f"Incremental indexing failed: {result.error_message}")
+                return False
+
+        except ImportError as e:
+            logger.error(f"Failed to import incremental indexing components: {e}")
+            logger.error("Falling back to snapshot mode")
+            # Fall back to snapshot mode if incremental indexing not available
+            return self._process_snapshot(repo_path, repo_name, git_ref)
+        except Exception as e:
+            logger.error(f"Incremental indexing failed with error: {e}", exc_info=True)
+            return False
 
     def _get_commit_info(self, repo_path: Path, git_ref: str) -> Optional[Dict[str, Any]]:
         """
