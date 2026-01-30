@@ -81,6 +81,10 @@ filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::PendingDeprecationWarning",
 ]
+markers = [
+    "requires_postgres: Tests that require PostgreSQL database",
+    "requires_pgvector: Tests that require pgvector extension",
+]
 
 [tool.black]
 line-length = 100
