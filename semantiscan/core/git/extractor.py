@@ -1,17 +1,20 @@
 # semantiscan/core/git/extractor.py
 
-import subprocess
 import logging
-from pathlib import Path
-from typing import Optional, Dict, List, Tuple, Any
-from datetime import datetime, timezone
 import re
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+
 class GitExtractorError(Exception):
     """Custom exception for Git extraction errors."""
+
     pass
+
 
 def _run_git_command(repo_path: Path, command: List[str]) -> str:
     """Helper function to run a Git command and return its stdout."""
@@ -19,23 +22,25 @@ def _run_git_command(repo_path: Path, command: List[str]) -> str:
         # Log the command being run, masking sensitive info if necessary in future
         logger.debug(f"Running Git command in '{repo_path}': git {' '.join(command)}")
         result = subprocess.run(
-            ['git'] + command,
+            ["git"] + command,
             cwd=repo_path,
             capture_output=True,
             text=True,
-            check=True, # Raise CalledProcessError on non-zero exit code
-            encoding='utf-8',
-            errors='replace' # Replace characters that can't be decoded
+            check=True,  # Raise CalledProcessError on non-zero exit code
+            encoding="utf-8",
+            errors="replace",  # Replace characters that can't be decoded
         )
         # Log stdout only at debug level to avoid flooding logs
         logger.debug(f"Git command successful. stdout:\n{result.stdout[:500]}...")
         if result.stderr:
-             # Log stderr as warning as it might contain non-fatal info (e.g., progress)
-             logger.warning(f"Git command stderr:\n{result.stderr[:500]}...")
+            # Log stderr as warning as it might contain non-fatal info (e.g., progress)
+            logger.warning(f"Git command stderr:\n{result.stderr[:500]}...")
         return result.stdout.strip()
     except FileNotFoundError:
         # This error means the 'git' command itself wasn't found
-        logger.error("Git command not found. Please ensure Git is installed and in your system's PATH.")
+        logger.error(
+            "Git command not found. Please ensure Git is installed and in your system's PATH."
+        )
         raise GitExtractorError("Git command not found.")
     except subprocess.CalledProcessError as e:
         # This error means the git command ran but returned a non-zero exit code
@@ -49,8 +54,11 @@ def _run_git_command(repo_path: Path, command: List[str]) -> str:
         raise GitExtractorError(f"Git command failed with stderr: {e.stderr.strip()}") from e
     except Exception as e:
         # Catch any other unexpected exceptions
-        logger.error(f"Unexpected error running Git command: git {' '.join(command)}", exc_info=True)
+        logger.error(
+            f"Unexpected error running Git command: git {' '.join(command)}", exc_info=True
+        )
         raise GitExtractorError(f"Unexpected error running Git: {e}") from e
+
 
 def is_git_repository(path: Path) -> bool:
     """Checks if the given path contains a .git directory."""
@@ -59,6 +67,7 @@ def is_git_repository(path: Path) -> bool:
     git_dir = path / ".git"
     # Check if .git exists and is either a directory (normal repo) or a file (worktree)
     return git_dir.exists() and (git_dir.is_dir() or git_dir.is_file())
+
 
 def get_commit_details(repo_path: Path, ref: str = "HEAD") -> Optional[Dict[str, Any]]:
     """
@@ -89,37 +98,54 @@ def get_commit_details(repo_path: Path, ref: str = "HEAD") -> Optional[Dict[str,
         # %P: parent hashes (space separated) - NEW
         # %B: raw body (message)
         # Use null byte as separator - robust against newlines in names/emails/messages
-        log_format = "%H%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%P%x00%B" # Added %P
+        log_format = "%H%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%P%x00%B"  # Added %P
         # Use -1 to ensure only one commit is returned
         output = _run_git_command(repo_path, ["log", "-1", f"--format={log_format}", ref])
 
         if not output:
-            logger.warning(f"No commit details found for ref '{ref}' in repo '{repo_path}'. Is the ref valid?")
+            logger.warning(
+                f"No commit details found for ref '{ref}' in repo '{repo_path}'. Is the ref valid?"
+            )
             return None
 
         # Split only 8 times to get 9 parts (hash, ..., parents, message)
-        parts = output.split('\x00', 8)
+        parts = output.split("\x00", 8)
         if len(parts) != 9:
-            logger.error(f"Unexpected output format from git log for ref '{ref}'. Expected 9 parts separated by null bytes, got {len(parts)}. Output preview: {output[:500]}...")
+            logger.error(
+                f"Unexpected output format from git log for ref '{ref}'. Expected 9 parts separated by null bytes, got {len(parts)}. Output preview: {output[:500]}..."
+            )
             return None
 
-        commit_hash, author_name, author_email, author_timestamp_str, \
-        committer_name, committer_email, committer_timestamp_str, parent_hashes_str, message = parts
+        (
+            commit_hash,
+            author_name,
+            author_email,
+            author_timestamp_str,
+            committer_name,
+            committer_email,
+            committer_timestamp_str,
+            parent_hashes_str,
+            message,
+        ) = parts
 
         # Safely convert timestamps to datetime objects
         try:
             author_timestamp = int(author_timestamp_str)
             commit_date = datetime.fromtimestamp(author_timestamp, tz=timezone.utc)
         except (ValueError, TypeError):
-            logger.warning(f"Could not parse author timestamp '{author_timestamp_str}' for commit {commit_hash}. Setting date to None.")
+            logger.warning(
+                f"Could not parse author timestamp '{author_timestamp_str}' for commit {commit_hash}. Setting date to None."
+            )
             commit_date = None
 
         try:
             committer_timestamp = int(committer_timestamp_str)
             committer_date = datetime.fromtimestamp(committer_timestamp, tz=timezone.utc)
         except (ValueError, TypeError):
-             logger.warning(f"Could not parse committer timestamp '{committer_timestamp_str}' for commit {commit_hash}. Setting date to None.")
-             committer_date = None
+            logger.warning(
+                f"Could not parse committer timestamp '{committer_timestamp_str}' for commit {commit_hash}. Setting date to None."
+            )
+            committer_date = None
 
         # Process parent hashes
         parent_hashes = parent_hashes_str.split() if parent_hashes_str else []
@@ -132,10 +158,12 @@ def get_commit_details(repo_path: Path, ref: str = "HEAD") -> Optional[Dict[str,
             "committer_name": committer_name.strip(),
             "committer_email": committer_email.strip(),
             "committer_date": committer_date,
-            "parent_hashes": parent_hashes, # List of parent commit hashes
-            "message": message.strip()
+            "parent_hashes": parent_hashes,  # List of parent commit hashes
+            "message": message.strip(),
         }
-        logger.debug(f"Extracted commit details for ref '{ref}': {details['commit_hash']}, Parents: {len(parent_hashes)}, Author: {details['author_name']}, Date: {details['commit_date']}")
+        logger.debug(
+            f"Extracted commit details for ref '{ref}': {details['commit_hash']}, Parents: {len(parent_hashes)}, Author: {details['author_name']}, Date: {details['commit_date']}"
+        )
         return details
 
     except GitExtractorError as e:
@@ -144,6 +172,7 @@ def get_commit_details(repo_path: Path, ref: str = "HEAD") -> Optional[Dict[str,
     except Exception as e:
         logger.error(f"Unexpected error getting commit details for ref '{ref}': {e}", exc_info=True)
         return None
+
 
 def checkout_ref(repo_path: Path, ref: str) -> bool:
     """
@@ -170,19 +199,24 @@ def checkout_ref(repo_path: Path, ref: str) -> bool:
         current_head = get_current_commit_hash(repo_path)
         target_commit = resolve_ref_to_commit(repo_path, ref)
         if current_head == target_commit:
-            logger.info(f"Successfully checked out ref '{ref}' (Commit: {current_head[:7]}) in '{repo_path}'.")
+            logger.info(
+                f"Successfully checked out ref '{ref}' (Commit: {current_head[:7]}) in '{repo_path}'."
+            )
             return True
         else:
             # This can happen legitimately if ref was a branch name that moved during checkout
             # Log as warning instead of error
-            logger.warning(f"Checkout command ran for ref '{ref}', but HEAD ({current_head[:7]}) differs from initial resolved target ({target_commit[:7]}). This might be expected for branches.")
-            return True # Consider successful if command didn't error
+            logger.warning(
+                f"Checkout command ran for ref '{ref}', but HEAD ({current_head[:7]}) differs from initial resolved target ({target_commit[:7]}). This might be expected for branches."
+            )
+            return True  # Consider successful if command didn't error
     except GitExtractorError as e:
         logger.error(f"Failed to checkout ref '{ref}' in '{repo_path}': {e}")
         return False
     except Exception as e:
         logger.error(f"Unexpected error checking out ref '{ref}': {e}", exc_info=True)
         return False
+
 
 def get_current_commit_hash(repo_path: Path) -> Optional[str]:
     """Gets the full commit hash of the current HEAD."""
@@ -196,6 +230,7 @@ def get_current_commit_hash(repo_path: Path) -> Optional[str]:
         logger.error(f"Failed to get current commit hash in '{repo_path}': {e}")
         return None
 
+
 def resolve_ref_to_commit(repo_path: Path, ref: str) -> Optional[str]:
     """Resolves any Git reference (branch, tag, short hash) to its full commit hash."""
     if not is_git_repository(repo_path):
@@ -208,7 +243,10 @@ def resolve_ref_to_commit(repo_path: Path, ref: str) -> Optional[str]:
         logger.error(f"Failed to resolve ref '{ref}' to commit hash in '{repo_path}': {e}")
         return None
 
-def get_commit_history(repo_path: Path, end_ref: str, start_ref: Optional[str] = None) -> Optional[List[str]]:
+
+def get_commit_history(
+    repo_path: Path, end_ref: str, start_ref: Optional[str] = None
+) -> Optional[List[str]]:
     """
     Gets a list of commit hashes between start_ref (exclusive) and end_ref (inclusive),
     in chronological order (oldest first).
@@ -241,7 +279,7 @@ def get_commit_history(repo_path: Path, end_ref: str, start_ref: Optional[str] =
                 return None
 
         # Construct the rev-list command
-        rev_list_cmd = ["rev-list", "--reverse"] # --reverse gives chronological order
+        rev_list_cmd = ["rev-list", "--reverse"]  # --reverse gives chronological order
 
         if start_commit:
             # Use range notation: start_commit..end_commit
@@ -272,6 +310,7 @@ def get_commit_history(repo_path: Path, end_ref: str, start_ref: Optional[str] =
     except Exception as e:
         logger.error(f"Unexpected error getting commit history: {e}", exc_info=True)
         return None
+
 
 # --- New Function: get_changed_files ---
 def get_changed_files(repo_path: Path, commit_hash: str) -> Optional[Dict[str, str]]:
@@ -305,26 +344,30 @@ def get_changed_files(repo_path: Path, commit_hash: str) -> Optional[Dict[str, s
         diff_cmd = [
             "diff-tree",
             "--no-commit-id",  # Don't include commit ID in output
-            "--name-status",   # Show only names and status
-            "-r",              # Recurse into subtrees
+            "--name-status",  # Show only names and status
+            "-r",  # Recurse into subtrees
             # "--find-renames",  # Detect renames (optional, adds complexity)
             # "-M",              # Shorthand for --find-renames
-            commit_hash         # The commit to analyze
+            commit_hash,  # The commit to analyze
         ]
 
         # Handle initial commit (no parents)
         if not parent_hashes:
-            logger.info(f"Commit {commit_hash[:7]} is the initial commit. Listing all files as Added ('A').")
+            logger.info(
+                f"Commit {commit_hash[:7]} is the initial commit. Listing all files as Added ('A')."
+            )
             # Use ls-tree to list all files in the commit's tree
             ls_tree_cmd = ["ls-tree", "-r", "--name-only", commit_hash]
             output = _run_git_command(repo_path, ls_tree_cmd)
-            changed_files = {file_path: 'A' for file_path in output.splitlines() if file_path}
+            changed_files = {file_path: "A" for file_path in output.splitlines() if file_path}
             return changed_files
         else:
             # For regular or merge commits, diff against the first parent by default
             # Git diff-tree <commit> implicitly diffs against the first parent if parents exist.
             # If you need to diff against other parents for merges, the command needs adjustment.
-            logger.debug(f"Diffing commit {commit_hash[:7]} against its first parent ({parent_hashes[0][:7]})...")
+            logger.debug(
+                f"Diffing commit {commit_hash[:7]} against its first parent ({parent_hashes[0][:7]})..."
+            )
             # No need to explicitly add parent_hashes[0] to diff_cmd when diffing commit_hash
 
         # Run the diff-tree command
@@ -333,39 +376,46 @@ def get_changed_files(repo_path: Path, commit_hash: str) -> Optional[Dict[str, s
         # Parse the output (Status<TAB>FilePath)
         changed_files: Dict[str, str] = {}
         for line in output.splitlines():
-            if not line: continue
-            parts = line.split('\t', 1)
+            if not line:
+                continue
+            parts = line.split("\t", 1)
             if len(parts) == 2:
                 status_code = parts[0].strip()
                 file_path = parts[1].strip()
                 # Handle potential rename status (RXXX) -> just use 'R'
-                if status_code.startswith('R'):
-                    status = 'R'
+                if status_code.startswith("R"):
+                    status = "R"
                     # The output for rename is R<score>\t<old_path>\t<new_path>
                     # We need to re-parse this line
-                    rename_parts = line.split('\t')
+                    rename_parts = line.split("\t")
                     if len(rename_parts) == 3:
-                        file_path = rename_parts[2].strip() # Use the new path
+                        file_path = rename_parts[2].strip()  # Use the new path
                     else:
                         logger.warning(f"Could not parse rename line: '{line}'. Skipping.")
                         continue
-                elif status_code.startswith('C'): # Handle copy status (CXXX) -> treat as 'A' (Added)
-                     status = 'A'
-                     copy_parts = line.split('\t')
-                     if len(copy_parts) == 3:
-                         file_path = copy_parts[2].strip() # Use the new path
-                     else:
-                         logger.warning(f"Could not parse copy line: '{line}'. Skipping.")
-                         continue
+                elif status_code.startswith(
+                    "C"
+                ):  # Handle copy status (CXXX) -> treat as 'A' (Added)
+                    status = "A"
+                    copy_parts = line.split("\t")
+                    if len(copy_parts) == 3:
+                        file_path = copy_parts[2].strip()  # Use the new path
+                    else:
+                        logger.warning(f"Could not parse copy line: '{line}'. Skipping.")
+                        continue
                 else:
-                    status = status_code[0] # Take the first letter (A, M, D, T)
+                    status = status_code[0]  # Take the first letter (A, M, D, T)
 
-                if status in ['A', 'M', 'D', 'R', 'T']:
+                if status in ["A", "M", "D", "R", "T"]:
                     changed_files[file_path] = status
                 else:
-                    logger.warning(f"Unrecognized status code '{status_code}' for file '{file_path}' in commit {commit_hash[:7]}. Skipping.")
+                    logger.warning(
+                        f"Unrecognized status code '{status_code}' for file '{file_path}' in commit {commit_hash[:7]}. Skipping."
+                    )
             else:
-                logger.warning(f"Could not parse diff-tree line: '{line}' for commit {commit_hash[:7]}. Skipping.")
+                logger.warning(
+                    f"Could not parse diff-tree line: '{line}' for commit {commit_hash[:7]}. Skipping."
+                )
 
         logger.debug(f"Found {len(changed_files)} changed files for commit {commit_hash[:7]}.")
         return changed_files
@@ -374,8 +424,11 @@ def get_changed_files(repo_path: Path, commit_hash: str) -> Optional[Dict[str, s
         logger.error(f"Failed to get changed files for commit {commit_hash}: {e}")
         return None
     except Exception as e:
-        logger.error(f"Unexpected error getting changed files for commit {commit_hash}: {e}", exc_info=True)
+        logger.error(
+            f"Unexpected error getting changed files for commit {commit_hash}: {e}", exc_info=True
+        )
         return None
+
 
 # --- Optional: Add functions for blame or file history later if needed ---
 # def get_file_blame(repo_path: Path, file_path_relative: str, ref: str = "HEAD") -> Optional[List[Dict]]:
