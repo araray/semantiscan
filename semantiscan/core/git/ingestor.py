@@ -531,20 +531,63 @@ class GitIngestor:
     def _should_process_file(self, file_path: str) -> bool:
         """
         Check if a file should be processed based on patterns.
+
+        Handles glob patterns including ** for recursive directory matching.
+        Supports patterns like:
+        - **/dirname/** (matches dirname anywhere in path)
+        - **/*.ext (matches files with extension anywhere)
+        - dirname/* (matches files directly in dirname)
         """
+        from pathlib import PurePath
+
+        path = PurePath(file_path)
+        path_parts = path.parts
+
         # Check excludes
         for pattern in self.exclude_patterns:
-            if fnmatch.fnmatch(file_path, pattern):
+            if self._matches_glob_pattern(file_path, path_parts, pattern):
                 return False
 
         # Check includes (if specified)
         if self.include_patterns:
             for pattern in self.include_patterns:
-                if fnmatch.fnmatch(file_path, pattern):
+                if self._matches_glob_pattern(file_path, path_parts, pattern):
                     return True
             return False
 
         return True
+
+    def _matches_glob_pattern(self, file_path: str, path_parts: tuple, pattern: str) -> bool:
+        """
+        Check if a file path matches a glob pattern.
+
+        Handles:
+        - **/dirname/** patterns (directory anywhere in path)
+        - **/*.ext patterns (extension anywhere)
+        - Simple fnmatch patterns
+        """
+        import re
+
+        # Handle **/dirname/** patterns (directory anywhere in path)
+        dir_match = re.match(r"^\*\*/([^/*]+)/\*\*$", pattern)
+        if dir_match:
+            dir_name = dir_match.group(1)
+            return dir_name in path_parts
+
+        # Handle **/*.ext patterns (extension anywhere in path)
+        ext_match = re.match(r"^\*\*/\*(\.[^/]+)$", pattern)
+        if ext_match:
+            ext = ext_match.group(1)
+            return file_path.endswith(ext)
+
+        # Handle **/filename patterns (specific filename anywhere)
+        filename_match = re.match(r"^\*\*/([^/*]+)$", pattern)
+        if filename_match:
+            filename = filename_match.group(1)
+            return path_parts[-1] == filename if path_parts else False
+
+        # Fallback to fnmatch for simpler patterns
+        return fnmatch.fnmatch(file_path, pattern)
 
     async def _create_file_to_ingest(
         self,
