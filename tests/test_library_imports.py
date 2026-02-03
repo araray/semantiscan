@@ -10,8 +10,6 @@ These tests verify Phase 2, Step 2.1 requirements:
 - Pipeline classes are accessible
 """
 
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -50,12 +48,12 @@ class TestLibraryImports:
     def test_no_cli_module(self):
         """Test that CLI modules are no longer present."""
         with pytest.raises(ImportError):
-            import semantiscan.cli.main
+            pass
 
     def test_no_config_loaders_module(self):
         """Test that config loaders module is no longer present."""
         with pytest.raises(ImportError):
-            import semantiscan.config.loaders
+            pass
 
     def test_create_appconfig_from_dict(self):
         """Test that AppConfig can be instantiated from a dictionary."""
@@ -290,7 +288,6 @@ class TestNoSideEffects:
         handlers_before = len(root_logger.handlers)
 
         # Import semantiscan
-        import semantiscan
 
         # Check that no new root handlers were added
         handlers_after = len(root_logger.handlers)

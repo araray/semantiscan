@@ -48,7 +48,7 @@ def _check_cli_deps():
 
 
 # Create console for rich output (lazy)
-_console: Optional[Console] = None
+_console: Console | None = None
 
 
 def get_console() -> Console:
@@ -207,7 +207,7 @@ if CLI_AVAILABLE:
 
                 # The actual pipeline call depends on the existing API
                 # This is a placeholder that shows the intended flow
-                console.print(f"\n[yellow]Note:[/yellow] Full pipeline integration pending.")
+                console.print("\n[yellow]Note:[/yellow] Full pipeline integration pending.")
                 console.print(f"Collection: [cyan]{collection_name}[/cyan]")
                 console.print(f"Source: [cyan]{source_path}[/cyan]")
                 console.print(f"Mode: [cyan]{mode}[/cyan]")
@@ -263,7 +263,7 @@ if CLI_AVAILABLE:
             table.add_row("...", "...", f"(+{len(files) - 20} more)")
 
         console.print(table)
-        console.print(f"\n[dim]Dry run complete. No files were indexed.[/dim]")
+        console.print("\n[dim]Dry run complete. No files were indexed.[/dim]")
 
     # =============================================================================
     # QUERY COMMAND

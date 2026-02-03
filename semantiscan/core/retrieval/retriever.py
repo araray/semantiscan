@@ -1,13 +1,12 @@
 # semantiscan/core/retrieval/retriever.py
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from semantiscan.core.embedding.manager import EmbeddingManager
 
 # Import necessary components
 # Phase 3 (SYMBIOSIS): Use protocol for backend-agnostic type hint
 from semantiscan.core.vector_db.client_factory import VectorClientProtocol
-from semantiscan.data_models import Chunk  # Assuming Chunk model is accessible
 
 # Import for BM25
 try:
@@ -50,8 +49,8 @@ class Retriever:
         self.enable_hybrid_search = enable_hybrid_search and RANK_BM25_AVAILABLE
         self.bm25_k1 = bm25_k1
         self.bm25_b = bm25_b
-        self.bm25_index: Optional[BM25Okapi] = None
-        self.bm25_corpus_ids: Optional[List[str]] = None
+        self.bm25_index: BM25Okapi | None = None
+        self.bm25_corpus_ids: list[str] | None = None
 
         if self.enable_hybrid_search:
             logger.info(
@@ -126,7 +125,7 @@ class Retriever:
         logger.info("BM25 index built successfully.")
 
     # _perform_bm25_search (unchanged)
-    def _perform_bm25_search(self, query: str, top_k: int) -> List[Dict[str, Any]]:
+    def _perform_bm25_search(self, query: str, top_k: int) -> list[dict[str, Any]]:
         """Performs BM25 search if the index is available."""
         if not self.bm25_index or not self.bm25_corpus_ids:
             logger.debug("BM25 index not available, skipping keyword search.")
@@ -181,12 +180,12 @@ class Retriever:
     # _fuse_results_rrf (unchanged)
     def _fuse_results_rrf(
         self,
-        vector_results: List[Dict[str, Any]],
-        bm25_results: List[Dict[str, Any]],
+        vector_results: list[dict[str, Any]],
+        bm25_results: list[dict[str, Any]],
         k: int = 60,
-    ) -> Dict[str, float]:
+    ) -> dict[str, float]:
         """Fuses results using Reciprocal Rank Fusion (RRF)."""
-        fused_scores: Dict[str, float] = {}
+        fused_scores: dict[str, float] = {}
 
         # Sort vector results by distance (ascending)
         vector_results.sort(key=lambda x: x.get("distance", float("inf")))
@@ -208,8 +207,8 @@ class Retriever:
 
     # retrieve method (unchanged from previous fix)
     def retrieve(
-        self, query: str, top_k: int, where_filter: Optional[Dict[str, Any]] = None
-    ) -> List[Dict[str, Any]]:
+        self, query: str, top_k: int, where_filter: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
         """
         Retrieves the top_k most relevant chunks for a given query.
         Uses hybrid search (Vector + BM25 with RRF fusion) if enabled and available.
@@ -220,7 +219,7 @@ class Retriever:
             log_msg += f" Filter: {where_filter}"
         logger.info(log_msg)
 
-        query_embedding: Optional[List[float]] = None
+        query_embedding: list[float] | None = None
         try:
             query_embedding = self.embedding_manager.get_embedding(query)
             if not query_embedding:
@@ -256,7 +255,7 @@ class Retriever:
                 f"BM25 search retrieved {len(bm25_results)} chunks (unfiltered)."
             )
 
-        final_results_map: Dict[str, Dict[str, Any]] = {}
+        final_results_map: dict[str, dict[str, Any]] = {}
 
         if self.enable_hybrid_search and (vector_results_raw or bm25_results):
             logger.info("Fusing Vector and BM25 results using RRF...")

@@ -15,7 +15,6 @@ Phase 8 Implementation - UNIFIED_IMPLEMENTATION_PLAN.md Section 10
 """
 
 from enum import Enum
-from typing import Optional
 
 
 class IngestionMode(str, Enum):
@@ -150,9 +149,9 @@ DEFAULT_INGESTION_MODE = IngestionMode.SNAPSHOT
 def validate_mode_for_operation(
     mode: IngestionMode,
     has_state_file: bool = False,
-    start_ref: Optional[str] = None,
-    end_ref: Optional[str] = None,
-) -> tuple[bool, Optional[str]]:
+    start_ref: str | None = None,
+    end_ref: str | None = None,
+) -> tuple[bool, str | None]:
     """
     Validate that an ingestion mode is appropriate for the given operation.
 

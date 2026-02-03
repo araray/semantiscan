@@ -1,10 +1,8 @@
 # tests/core/git/test_blame.py
 """Tests for Git blame functionality."""
 
-import asyncio
-from datetime import datetime, timezone
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import UTC, datetime
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -113,8 +111,8 @@ filename test.py
 
     def test_get_blame_summary(self, provider):
         """Test blame summary generation."""
-        now = datetime.now(tz=timezone.utc)
-        earlier = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        now = datetime.now(tz=UTC)
+        earlier = datetime(2024, 1, 1, tzinfo=UTC)
 
         blame_lines = [
             BlameLine(1, "a1", "Author1", "a1@test.com", earlier, "line1"),
@@ -144,7 +142,7 @@ filename test.py
     async def test_get_file_blame_cached(self, provider):
         """Test that cached blame is returned."""
         cached_lines = [
-            BlameLine(1, "cached", "Cache", "c@c.com", datetime.now(tz=timezone.utc), "cached")
+            BlameLine(1, "cached", "Cache", "c@c.com", datetime.now(tz=UTC), "cached")
         ]
         provider._cache["HEAD:cached.py"] = cached_lines
 
@@ -162,7 +160,7 @@ filename test.py
                 f"sha{i}",
                 f"Author{i}",
                 f"a{i}@test.com",
-                datetime.now(tz=timezone.utc),
+                datetime.now(tz=UTC),
                 f"line{i}",
             )
             for i in range(1, 11)
@@ -214,7 +212,7 @@ filename sync.py
     @patch("subprocess.run")
     def test_get_file_blame_sync_cached(self, mock_run, provider):
         """Test that sync method uses cache."""
-        cached = [BlameLine(1, "c", "C", "c@c.com", datetime.now(tz=timezone.utc), "c")]
+        cached = [BlameLine(1, "c", "C", "c@c.com", datetime.now(tz=UTC), "c")]
         provider._cache["HEAD:cached.py"] = cached
 
         result = provider.get_file_blame_sync("cached.py")
@@ -244,7 +242,7 @@ class TestGetBlameForChunk:
     @patch.object(GitBlameProvider, "get_blame_for_range")
     async def test_success(self, mock_get_range, tmp_path):
         """Test successful blame retrieval for chunk."""
-        expected = [BlameLine(10, "abc", "A", "a@a.com", datetime.now(tz=timezone.utc), "code")]
+        expected = [BlameLine(10, "abc", "A", "a@a.com", datetime.now(tz=UTC), "code")]
         mock_get_range.return_value = expected
 
         result = await get_blame_for_chunk(tmp_path, "test.py", start_line=10, end_line=20)

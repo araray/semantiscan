@@ -1,11 +1,10 @@
 # semantiscan/core/git/extractor.py
 
 import logging
-import re
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +15,7 @@ class GitExtractorError(Exception):
     pass
 
 
-def _run_git_command(repo_path: Path, command: List[str]) -> str:
+def _run_git_command(repo_path: Path, command: list[str]) -> str:
     """Helper function to run a Git command and return its stdout."""
     try:
         # Log the command being run, masking sensitive info if necessary in future
@@ -69,7 +68,7 @@ def is_git_repository(path: Path) -> bool:
     return git_dir.exists() and (git_dir.is_dir() or git_dir.is_file())
 
 
-def get_commit_details(repo_path: Path, ref: str = "HEAD") -> Optional[Dict[str, Any]]:
+def get_commit_details(repo_path: Path, ref: str = "HEAD") -> dict[str, Any] | None:
     """
     Gets details for a specific commit reference (hash, author, date, message).
 
@@ -131,7 +130,7 @@ def get_commit_details(repo_path: Path, ref: str = "HEAD") -> Optional[Dict[str,
         # Safely convert timestamps to datetime objects
         try:
             author_timestamp = int(author_timestamp_str)
-            commit_date = datetime.fromtimestamp(author_timestamp, tz=timezone.utc)
+            commit_date = datetime.fromtimestamp(author_timestamp, tz=UTC)
         except (ValueError, TypeError):
             logger.warning(
                 f"Could not parse author timestamp '{author_timestamp_str}' for commit {commit_hash}. Setting date to None."
@@ -140,7 +139,7 @@ def get_commit_details(repo_path: Path, ref: str = "HEAD") -> Optional[Dict[str,
 
         try:
             committer_timestamp = int(committer_timestamp_str)
-            committer_date = datetime.fromtimestamp(committer_timestamp, tz=timezone.utc)
+            committer_date = datetime.fromtimestamp(committer_timestamp, tz=UTC)
         except (ValueError, TypeError):
             logger.warning(
                 f"Could not parse committer timestamp '{committer_timestamp_str}' for commit {commit_hash}. Setting date to None."
@@ -218,7 +217,7 @@ def checkout_ref(repo_path: Path, ref: str) -> bool:
         return False
 
 
-def get_current_commit_hash(repo_path: Path) -> Optional[str]:
+def get_current_commit_hash(repo_path: Path) -> str | None:
     """Gets the full commit hash of the current HEAD."""
     if not is_git_repository(repo_path):
         logger.warning(f"Cannot get current commit hash, path is not a Git repository: {repo_path}")
@@ -231,7 +230,7 @@ def get_current_commit_hash(repo_path: Path) -> Optional[str]:
         return None
 
 
-def resolve_ref_to_commit(repo_path: Path, ref: str) -> Optional[str]:
+def resolve_ref_to_commit(repo_path: Path, ref: str) -> str | None:
     """Resolves any Git reference (branch, tag, short hash) to its full commit hash."""
     if not is_git_repository(repo_path):
         logger.warning(f"Cannot resolve ref, path is not a Git repository: {repo_path}")
@@ -245,8 +244,8 @@ def resolve_ref_to_commit(repo_path: Path, ref: str) -> Optional[str]:
 
 
 def get_commit_history(
-    repo_path: Path, end_ref: str, start_ref: Optional[str] = None
-) -> Optional[List[str]]:
+    repo_path: Path, end_ref: str, start_ref: str | None = None
+) -> list[str] | None:
     """
     Gets a list of commit hashes between start_ref (exclusive) and end_ref (inclusive),
     in chronological order (oldest first).
@@ -313,7 +312,7 @@ def get_commit_history(
 
 
 # --- New Function: get_changed_files ---
-def get_changed_files(repo_path: Path, commit_hash: str) -> Optional[Dict[str, str]]:
+def get_changed_files(repo_path: Path, commit_hash: str) -> dict[str, str] | None:
     """
     Gets a dictionary of files changed in a specific commit compared to its parent(s).
 
@@ -374,7 +373,7 @@ def get_changed_files(repo_path: Path, commit_hash: str) -> Optional[Dict[str, s
         output = _run_git_command(repo_path, diff_cmd)
 
         # Parse the output (Status<TAB>FilePath)
-        changed_files: Dict[str, str] = {}
+        changed_files: dict[str, str] = {}
         for line in output.splitlines():
             if not line:
                 continue

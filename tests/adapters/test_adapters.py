@@ -16,8 +16,7 @@ _semantiscan_pkg = Path(__file__).parent.parent.parent / "semantiscan"
 if str(_semantiscan_pkg) not in sys.path:
     sys.path.insert(0, str(_semantiscan_pkg))
 
-from typing import List
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 

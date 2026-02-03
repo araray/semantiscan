@@ -8,20 +8,13 @@ ingestion modes: snapshot, incremental, historical, and historical_delta.
 Phase 8 Implementation - UNIFIED_IMPLEMENTATION_PLAN.md Section 10
 """
 
-import asyncio
 import fnmatch
 import logging
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import (
     Any,
-    AsyncIterator,
-    Callable,
-    Dict,
-    List,
-    Optional,
-    Set,
-    Tuple,
 )
 
 from .blame import GitBlameError, GitBlameProvider
@@ -39,7 +32,6 @@ from .extractor import (
 )
 from .modes import DEFAULT_INGESTION_MODE, IngestionMode
 from .state import (
-    IngestionRecord,
     IngestionState,
     StateStore,
     create_ingestion_record,
@@ -89,12 +81,12 @@ class GitIngestor:
         repo_path: Path,
         mode: IngestionMode = DEFAULT_INGESTION_MODE,
         ref: str = "HEAD",
-        start_ref: Optional[str] = None,
-        end_ref: Optional[str] = None,
+        start_ref: str | None = None,
+        end_ref: str | None = None,
         enable_blame: bool = True,
-        include_patterns: Optional[List[str]] = None,
-        exclude_patterns: Optional[List[str]] = None,
-        state_dir: Optional[str] = None,
+        include_patterns: list[str] | None = None,
+        exclude_patterns: list[str] | None = None,
+        state_dir: str | None = None,
         collection_name: str = "default",
         max_file_size: int = 1_048_576,  # 1MB default
     ):
@@ -133,16 +125,16 @@ class GitIngestor:
             raise GitIngestorError(f"Path is not a Git repository: {self.repo_path}")
 
         # Initialize components
-        self._blame_provider: Optional[GitBlameProvider] = None
+        self._blame_provider: GitBlameProvider | None = None
         if enable_blame:
             self._blame_provider = GitBlameProvider(self.repo_path, ref=ref)
 
         # State management for incremental mode
         self._state_store = StateStore(state_dir or "~/.local/share/semantiscan/state")
-        self._state: Optional[IngestionState] = None
+        self._state: IngestionState | None = None
 
         # Caches
-        self._commit_cache: Dict[str, GitCommit] = {}
+        self._commit_cache: dict[str, GitCommit] = {}
 
         # Statistics
         self._stats = {
@@ -153,7 +145,7 @@ class GitIngestor:
         }
 
     @staticmethod
-    def _default_excludes() -> List[str]:
+    def _default_excludes() -> list[str]:
         """Default file patterns to exclude."""
         return [
             "**/node_modules/**",
@@ -185,7 +177,7 @@ class GitIngestor:
         except GitExtractorError:
             return self.repo_path.name
 
-    def get_current_branch(self) -> Optional[str]:
+    def get_current_branch(self) -> str | None:
         """Get current branch name."""
         try:
             return _run_git_command(self.repo_path, ["rev-parse", "--abbrev-ref", "HEAD"])
@@ -326,7 +318,7 @@ class GitIngestor:
         logger.info(f"Processing {len(commits)} commits")
 
         # Track all changed files across commits
-        changed_files: Dict[str, str] = {}  # path -> latest status
+        changed_files: dict[str, str] = {}  # path -> latest status
 
         for commit_sha in commits:
             changes = get_changed_files(self.repo_path, commit_sha)
@@ -500,7 +492,7 @@ class GitIngestor:
         # Update state with final commit
         await self._update_state(end_sha)
 
-    async def _get_commit(self, ref: str) -> Optional[GitCommit]:
+    async def _get_commit(self, ref: str) -> GitCommit | None:
         """
         Get commit information, with caching.
         """
@@ -517,7 +509,7 @@ class GitIngestor:
 
         return commit
 
-    async def _get_tracked_files(self, ref: str) -> List[str]:
+    async def _get_tracked_files(self, ref: str) -> list[str]:
         """
         Get list of tracked files at a specific ref.
         """
@@ -593,9 +585,9 @@ class GitIngestor:
         self,
         file_path: str,
         commit: GitCommit,
-        file_status: Optional[str] = None,
-        ref: Optional[str] = None,
-    ) -> Optional[FileToIngest]:
+        file_status: str | None = None,
+        ref: str | None = None,
+    ) -> FileToIngest | None:
         """
         Create a FileToIngest object with content and context.
         """
@@ -641,7 +633,7 @@ class GitIngestor:
         self,
         file_path: str,
         ref: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         """
         Get file content from a specific ref.
         """
@@ -678,7 +670,7 @@ class GitIngestor:
 
         logger.debug(f"Updated state with commit {commit_sha[:8]}")
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         """
         Get ingestion statistics.
         """

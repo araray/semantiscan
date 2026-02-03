@@ -27,7 +27,7 @@ import asyncio
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ class EmbeddingAdapterProtocol(Protocol):
     which are aliases for embed_batch. Both interfaces are supported.
     """
 
-    def embed(self, text: str) -> List[float]:
+    def embed(self, text: str) -> list[float]:
         """Generate embedding for a single text.
 
         Args:
@@ -54,7 +54,7 @@ class EmbeddingAdapterProtocol(Protocol):
         """
         ...
 
-    def embed_batch(self, texts: List[str], batch_size: int = 100) -> List[List[float]]:
+    def embed_batch(self, texts: list[str], batch_size: int = 100) -> list[list[float]]:
         """Generate embeddings for multiple texts.
 
         Args:
@@ -66,7 +66,7 @@ class EmbeddingAdapterProtocol(Protocol):
         """
         ...
 
-    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+    def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
         """Alias for embed_batch (Phase 5 compatibility).
 
         Args:
@@ -77,7 +77,7 @@ class EmbeddingAdapterProtocol(Protocol):
         """
         ...
 
-    async def generate_embeddings_async(self, texts: List[str]) -> List[List[float]]:
+    async def generate_embeddings_async(self, texts: list[str]) -> list[list[float]]:
         """Async version of generate_embeddings (Phase 5 compatibility).
 
         Args:
@@ -94,7 +94,7 @@ class EmbeddingAdapterProtocol(Protocol):
         ...
 
     @property
-    def model_info(self) -> Dict[str, Any]:
+    def model_info(self) -> dict[str, Any]:
         """Get information about the embedding model.
 
         Returns:
@@ -149,7 +149,7 @@ class LLMCoreEmbeddingAdapter:
             )
 
         # Cache for model info
-        self._model_info_cache: Optional[Dict[str, Any]] = None
+        self._model_info_cache: dict[str, Any] | None = None
 
         # Thread pool for async-to-sync bridging
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="embedding_adapter")
@@ -178,7 +178,7 @@ class LLMCoreEmbeddingAdapter:
             # No running event loop, we can use asyncio.run directly
             return asyncio.run(coro)
 
-    def embed(self, text: str) -> List[float]:
+    def embed(self, text: str) -> list[float]:
         """Generate embedding for a single text.
 
         Args:
@@ -193,7 +193,7 @@ class LLMCoreEmbeddingAdapter:
 
         return self._run_async(_embed_async())
 
-    def embed_batch(self, texts: List[str], batch_size: int = 100) -> List[List[float]]:
+    def embed_batch(self, texts: list[str], batch_size: int = 100) -> list[list[float]]:
         """Generate embeddings for multiple texts.
 
         Args:
@@ -213,7 +213,7 @@ class LLMCoreEmbeddingAdapter:
     # Phase 5 Compatibility Methods
     # -------------------------------------------------------------------------
 
-    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+    def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
         """Alias for embed_batch (Phase 5 compatibility).
 
         Args:
@@ -224,7 +224,7 @@ class LLMCoreEmbeddingAdapter:
         """
         return self.embed_batch(texts)
 
-    async def generate_embeddings_async(self, texts: List[str]) -> List[List[float]]:
+    async def generate_embeddings_async(self, texts: list[str]) -> list[list[float]]:
         """Async version of generate_embeddings (Phase 5 compatibility).
 
         Args:
@@ -241,7 +241,7 @@ class LLMCoreEmbeddingAdapter:
         return self._embedding_manager.get_dimension()
 
     @property
-    def model_info(self) -> Dict[str, Any]:
+    def model_info(self) -> dict[str, Any]:
         """Get model information with caching."""
         if self._model_info_cache is None:
             info = self._embedding_manager.get_model_info()
@@ -282,14 +282,14 @@ class StandaloneEmbeddingAdapter:
     """
 
     # Known model dimensions for common OpenAI embedding models
-    KNOWN_DIMENSIONS: Dict[str, int] = {
+    KNOWN_DIMENSIONS: dict[str, int] = {
         "text-embedding-3-small": 1536,
         "text-embedding-3-large": 3072,
         "text-embedding-ada-002": 1536,
     }
 
     def __init__(
-        self, api_key: Optional[str] = None, model: str = "text-embedding-3-small"
+        self, api_key: str | None = None, model: str = "text-embedding-3-small"
     ) -> None:
         """Initialize standalone adapter.
 
@@ -317,7 +317,7 @@ class StandaloneEmbeddingAdapter:
 
         logger.debug(f"Initialized StandaloneEmbeddingAdapter with model={model}")
 
-    def embed(self, text: str) -> List[float]:
+    def embed(self, text: str) -> list[float]:
         """Generate embedding for a single text.
 
         Args:
@@ -329,7 +329,7 @@ class StandaloneEmbeddingAdapter:
         response = self._client.embeddings.create(input=text, model=self._model)
         return response.data[0].embedding
 
-    def embed_batch(self, texts: List[str], batch_size: int = 100) -> List[List[float]]:
+    def embed_batch(self, texts: list[str], batch_size: int = 100) -> list[list[float]]:
         """Generate embeddings for multiple texts.
 
         Processes texts in batches to respect API limits.
@@ -341,7 +341,7 @@ class StandaloneEmbeddingAdapter:
         Returns:
             List of embedding vectors, one per input text.
         """
-        all_embeddings: List[List[float]] = []
+        all_embeddings: list[list[float]] = []
 
         for i in range(0, len(texts), batch_size):
             batch = texts[i : i + batch_size]
@@ -356,7 +356,7 @@ class StandaloneEmbeddingAdapter:
     # Phase 5 Compatibility Methods
     # -------------------------------------------------------------------------
 
-    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+    def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
         """Alias for embed_batch (Phase 5 compatibility).
 
         Args:
@@ -367,7 +367,7 @@ class StandaloneEmbeddingAdapter:
         """
         return self.embed_batch(texts)
 
-    async def generate_embeddings_async(self, texts: List[str]) -> List[List[float]]:
+    async def generate_embeddings_async(self, texts: list[str]) -> list[list[float]]:
         """Async version of generate_embeddings (Phase 5 compatibility).
 
         Note: This runs synchronously under the hood since the OpenAI client
@@ -388,7 +388,7 @@ class StandaloneEmbeddingAdapter:
         return self.KNOWN_DIMENSIONS.get(self._model, 1536)
 
     @property
-    def model_info(self) -> Dict[str, Any]:
+    def model_info(self) -> dict[str, Any]:
         """Get model information."""
         return {
             "provider": "openai",
@@ -402,8 +402,8 @@ EmbeddingAdapter = EmbeddingAdapterProtocol
 
 
 def get_embedding_adapter(
-    llmcore_instance: Optional[Any] = None,
-    standalone_api_key: Optional[str] = None,
+    llmcore_instance: Any | None = None,
+    standalone_api_key: str | None = None,
     standalone_model: str = "text-embedding-3-small",
 ) -> EmbeddingAdapter:
     """

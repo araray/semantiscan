@@ -14,9 +14,8 @@ Phase 2, Step 2.2: Integrated with llmcore for LLM-based commit analysis.
 
 import logging
 import queue
-import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 # Import Pydantic models
 from semantiscan.config_models import AppConfig
@@ -40,17 +39,11 @@ from semantiscan.core.metadata.store_client import MetadataStoreClient
 
 # Phase 3 (SYMBIOSIS): Use client factory for backend flexibility
 from semantiscan.core.vector_db.client_factory import (
-    VectorClientProtocol,
     create_vector_client,
-)
-from semantiscan.pipelines.ingest_processors import (
-    extract_commit_metadata,
-    process_files_for_commit,
 )
 
 # Import refactored utility modules
 from semantiscan.pipelines.ingest_stats import IngestionStats
-from semantiscan.pipelines.ingest_workers import SENTINEL, start_workers, stop_workers
 from semantiscan.pipelines.query_utils import estimate_tokens_heuristic, get_tokenizer
 
 # Type hint for LLMCore - using Protocol for loose coupling
@@ -60,7 +53,8 @@ try:
     LLMCoreType = LLMCoreProtocol
 except ImportError:
     # Fallback if llmcore not installed - for type checking only
-    from typing import AsyncGenerator, Protocol, Union
+    from collections.abc import AsyncGenerator
+    from typing import Protocol
 
     class LLMCoreType(Protocol):
         """Protocol defining the minimal LLMCore interface needed by semantiscan."""
@@ -69,12 +63,12 @@ except ImportError:
             self,
             message: str,
             *,
-            session_id: Optional[str] = None,
-            provider_name: Optional[str] = None,
-            model_name: Optional[str] = None,
+            session_id: str | None = None,
+            provider_name: str | None = None,
+            model_name: str | None = None,
             enable_rag: bool = False,
             **kwargs,
-        ) -> Union[str, AsyncGenerator[str, None]]: ...
+        ) -> str | AsyncGenerator[str, None]: ...
 
 
 try:
@@ -121,9 +115,9 @@ class IngestionPipeline:
 
     def __init__(
         self,
-        config: Dict[str, Any],
+        config: dict[str, Any],
         llmcore_instance: LLMCoreType,
-        progress_context: Optional[Progress] = None,
+        progress_context: Progress | None = None,
     ):
         """
         Initializes the Ingestion Pipeline with configuration and llmcore instance.
@@ -192,7 +186,7 @@ class IngestionPipeline:
         )
 
         # Metadata Store Client (Optional)
-        self.metadata_store_client: Optional[MetadataStoreClient] = None
+        self.metadata_store_client: MetadataStoreClient | None = None
         if self.config.metadata_store.enable:
             try:
                 self.metadata_store_client = MetadataStoreClient(self.config.metadata_store)
@@ -216,26 +210,26 @@ class IngestionPipeline:
         self.storage_queue = queue.Queue(maxsize=STORAGE_QUEUE_MAX_SIZE)
 
         # Worker thread references (will be populated by _start_workers)
-        self.embedding_workers: List = []
+        self.embedding_workers: list = []
         self.storage_worker_thread: Optional = None
 
         # Progress task IDs (if using Rich progress)
         self.emb_queue_task_id: Optional = None
         self.storage_queue_task_id: Optional = None
-        self.emb_worker_task_ids: List = []
+        self.emb_worker_task_ids: list = []
         self.storage_worker_task_id: Optional = None
 
         logger.info("Ingestion Pipeline initialization complete with llmcore integration.")
 
     def run(
         self,
-        target_path: Optional[Path] = None,
-        repo_path: Optional[str] = None,
-        branch: Optional[str] = None,
-        repo_name: Optional[str] = None,
-        git_ref: Optional[str] = None,
+        target_path: Path | None = None,
+        repo_path: str | None = None,
+        branch: str | None = None,
+        repo_name: str | None = None,
+        git_ref: str | None = None,
         mode: str = "snapshot",
-        collection_name: Optional[str] = None,
+        collection_name: str | None = None,
         **kwargs,
     ) -> bool:
         """
@@ -518,7 +512,7 @@ class IngestionPipeline:
             logger.error(f"Incremental indexing failed with error: {e}", exc_info=True)
             return False
 
-    def _get_commit_info(self, repo_path: Path, git_ref: str) -> Optional[Dict[str, Any]]:
+    def _get_commit_info(self, repo_path: Path, git_ref: str) -> dict[str, Any] | None:
         """
         Retrieves and optionally analyzes commit information.
 
@@ -564,7 +558,7 @@ class IngestionPipeline:
             logger.error(f"Failed to get commit info for {git_ref}: {e}", exc_info=True)
             return None
 
-    def _extract_basic_commit_data(self, repo_path: Path, git_ref: str) -> Optional[Dict[str, Any]]:
+    def _extract_basic_commit_data(self, repo_path: Path, git_ref: str) -> dict[str, Any] | None:
         """
         Extracts basic commit data using Git commands.
 
@@ -586,7 +580,7 @@ class IngestionPipeline:
             "date": "2025-01-01",
         }
 
-    def _analyze_commit_message_sync(self, commit_hash: str, commit_message: str) -> Optional[str]:
+    def _analyze_commit_message_sync(self, commit_hash: str, commit_message: str) -> str | None:
         """
         Synchronous wrapper for commit message analysis.
 
@@ -605,7 +599,7 @@ class IngestionPipeline:
             logger.error(f"Commit analysis failed for {commit_hash}: {e}", exc_info=True)
             return None
 
-    async def _analyze_commit_message(self, commit_hash: str, commit_message: str) -> Optional[str]:
+    async def _analyze_commit_message(self, commit_hash: str, commit_message: str) -> str | None:
         """
         Analyzes a commit message using llmcore.
 

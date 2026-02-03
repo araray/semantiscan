@@ -30,13 +30,13 @@ import logging
 import os
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
 # Default configuration values
-DEFAULT_CONFIG: Dict[str, Any] = {
+DEFAULT_CONFIG: dict[str, Any] = {
     # Chunking configuration
     "chunking": {
         "chunk_size": 1500,  # Target chunk size in tokens
@@ -165,7 +165,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 }
 
 
-def get_default_config() -> Dict[str, Any]:
+def get_default_config() -> dict[str, Any]:
     """Get a deep copy of the default configuration.
 
     Returns:
@@ -174,7 +174,7 @@ def get_default_config() -> Dict[str, Any]:
     return deepcopy(DEFAULT_CONFIG)
 
 
-def merge_configs(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+def merge_configs(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Deep merge two configuration dictionaries.
 
     Args:
@@ -195,7 +195,7 @@ def merge_configs(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, A
     return result
 
 
-def expand_path(path: Optional[str]) -> Optional[str]:
+def expand_path(path: str | None) -> str | None:
     """Expand path with ~ and environment variables.
 
     Args:
@@ -209,7 +209,7 @@ def expand_path(path: Optional[str]) -> Optional[str]:
     return os.path.expandvars(os.path.expanduser(path))
 
 
-def load_from_toml(filepath: Union[str, Path]) -> Dict[str, Any]:
+def load_from_toml(filepath: str | Path) -> dict[str, Any]:
     """Load configuration from a TOML file.
 
     Args:
@@ -229,7 +229,7 @@ def load_from_toml(filepath: Union[str, Path]) -> Dict[str, Any]:
         raise FileNotFoundError(f"Configuration file not found: {filepath}")
 
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             config = toml.load(f)
 
         # Look for semantiscan-specific section if present
@@ -244,7 +244,7 @@ def load_from_toml(filepath: Union[str, Path]) -> Dict[str, Any]:
         raise ValueError(f"Failed to parse TOML file {filepath}: {e}") from e
 
 
-def load_from_env() -> Dict[str, Any]:
+def load_from_env() -> dict[str, Any]:
     """Load configuration from environment variables.
 
     Environment variables should be prefixed with SEMANTISCAN_ and use
@@ -255,7 +255,7 @@ def load_from_env() -> Dict[str, Any]:
     Returns:
         Configuration dict from environment.
     """
-    config: Dict[str, Any] = {}
+    config: dict[str, Any] = {}
     prefix = "SEMANTISCAN_"
 
     for key, value in os.environ.items():
@@ -291,9 +291,9 @@ def load_from_env() -> Dict[str, Any]:
 
 
 def find_config_file(
-    start_dir: Optional[Union[str, Path]] = None,
-    filenames: Optional[List[str]] = None,
-) -> Optional[Path]:
+    start_dir: str | Path | None = None,
+    filenames: list[str] | None = None,
+) -> Path | None:
     """Find a configuration file by searching upward from start_dir.
 
     Args:
@@ -322,7 +322,7 @@ def find_config_file(
                     try:
                         import toml
 
-                        with open(candidate, "r") as f:
+                        with open(candidate) as f:
                             data = toml.load(f)
                         if "tool" in data and "semantiscan" in data["tool"]:
                             return candidate
@@ -341,12 +341,12 @@ def find_config_file(
 
 
 def load_config(
-    config_file: Optional[Union[str, Path]] = None,
-    llmcore_config: Optional[Dict[str, Any]] = None,
-    overrides: Optional[Dict[str, Any]] = None,
+    config_file: str | Path | None = None,
+    llmcore_config: dict[str, Any] | None = None,
+    overrides: dict[str, Any] | None = None,
     auto_discover: bool = True,
     include_env: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Load configuration from multiple sources.
 
     Configuration is merged in order (later overrides earlier):
@@ -424,7 +424,7 @@ def load_config(
     return config
 
 
-def _expand_paths_in_config(config: Dict[str, Any]) -> None:
+def _expand_paths_in_config(config: dict[str, Any]) -> None:
     """Expand paths in configuration (modifies in place).
 
     Args:
@@ -441,7 +441,7 @@ def _expand_paths_in_config(config: Dict[str, Any]) -> None:
             config[section][key] = expand_path(config[section][key])
 
 
-def validate_config(config: Dict[str, Any]) -> List[str]:
+def validate_config(config: dict[str, Any]) -> list[str]:
     """Validate configuration values.
 
     Args:

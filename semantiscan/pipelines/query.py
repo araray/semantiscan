@@ -14,7 +14,7 @@ Phase 2, Step 2.2: Integrated with llmcore for all LLM operations.
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # Import Pydantic models and configuration
 from semantiscan.config_models import AppConfig
@@ -26,7 +26,6 @@ from semantiscan.core.retrieval.retriever import Retriever
 
 # Phase 3 (SYMBIOSIS): Use client factory for backend flexibility
 from semantiscan.core.vector_db.client_factory import (
-    VectorClientProtocol,
     create_vector_client,
 )
 from semantiscan.data_models import RetrievedChunk
@@ -54,7 +53,8 @@ try:
     LLMCoreType = LLMCoreProtocol
 except ImportError:
     # Fallback if llmcore not installed - for type checking only
-    from typing import AsyncGenerator, Protocol, Union
+    from collections.abc import AsyncGenerator
+    from typing import Protocol
 
     class LLMCoreType(Protocol):
         """Protocol defining the minimal LLMCore interface needed by semantiscan."""
@@ -63,12 +63,12 @@ except ImportError:
             self,
             message: str,
             *,
-            session_id: Optional[str] = None,
-            provider_name: Optional[str] = None,
-            model_name: Optional[str] = None,
+            session_id: str | None = None,
+            provider_name: str | None = None,
+            model_name: str | None = None,
             enable_rag: bool = False,
             **kwargs,
-        ) -> Union[str, AsyncGenerator[str, None]]: ...
+        ) -> str | AsyncGenerator[str, None]: ...
 
 
 logger = logging.getLogger(__name__)
@@ -101,7 +101,7 @@ class QueryPipeline:
         semantiscan performs only RAG retrieval and context preparation.
     """
 
-    def __init__(self, config: Dict[str, Any], llmcore_instance: LLMCoreType):
+    def __init__(self, config: dict[str, Any], llmcore_instance: LLMCoreType):
         """
         Initializes the Query Pipeline with configuration and llmcore instance.
 
@@ -148,7 +148,7 @@ class QueryPipeline:
         )
 
         # --- Metadata Store Client Initialization (Optional) ---
-        self.metadata_store_client: Optional[MetadataStoreClient] = None
+        self.metadata_store_client: MetadataStoreClient | None = None
         if self.config.metadata_store.enable:
             try:
                 self.metadata_store_client = MetadataStoreClient(self.config.metadata_store)
@@ -195,11 +195,11 @@ class QueryPipeline:
     def retrieve(
         self,
         query: str,
-        top_k: Optional[int] = None,
-        where_filter: Optional[Dict[str, Any]] = None,
+        top_k: int | None = None,
+        where_filter: dict[str, Any] | None = None,
         enable_query_rewriting: bool = None,
-        strategy: Optional[str] = None,
-    ) -> List[RetrievedChunk]:
+        strategy: str | None = None,
+    ) -> list[RetrievedChunk]:
         """
         Retrieves relevant chunks for a query without generating an LLM answer.
 
@@ -294,7 +294,7 @@ class QueryPipeline:
         logger.info(f"Retrieved {len(retrieved_chunks_raw)} chunks.")
 
         # Step 3: Convert raw dicts to RetrievedChunk objects
-        retrieved_chunks: List[RetrievedChunk] = []
+        retrieved_chunks: list[RetrievedChunk] = []
 
         for i, chunk_dict in enumerate(retrieved_chunks_raw):
             try:
@@ -343,9 +343,9 @@ class QueryPipeline:
         self,
         query: str,
         top_k: int,
-        where_filter: Optional[Dict[str, Any]],
+        where_filter: dict[str, Any] | None,
         strategy: str,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Retrieve chunks using the specified strategy.
 
@@ -442,7 +442,7 @@ class QueryPipeline:
             logger.error(f"Strategy '{strategy}' failed: {e}. Falling back to dense.")
             return self.retriever.retrieve(query=query, top_k=top_k, where_filter=where_filter)
 
-    def _convert_retrieval_results(self, results) -> List[Dict[str, Any]]:
+    def _convert_retrieval_results(self, results) -> list[dict[str, Any]]:
         """Convert Phase 5 RetrievalResult objects to dict format."""
         converted = []
         for r in results:
@@ -462,9 +462,9 @@ class QueryPipeline:
         self,
         query: str,
         output_format: str = "text",
-        where_filter: Optional[Dict[str, Any]] = None,
-        prompt_template_values: Optional[Dict[str, Any]] = None,
-    ) -> Optional[str]:
+        where_filter: dict[str, Any] | None = None,
+        prompt_template_values: dict[str, Any] | None = None,
+    ) -> str | None:
         """
         Executes the complete query pipeline.
 
@@ -504,7 +504,7 @@ class QueryPipeline:
 
         # === Step 2: Retrieval ===
         top_k = self.config.retrieval.top_k
-        retrieved_chunks_core: List[Dict[str, Any]] = []
+        retrieved_chunks_core: list[dict[str, Any]] = []
 
         try:
             if top_k > 0:
@@ -792,7 +792,7 @@ class QueryPipeline:
 # ============================================================================
 
 
-def chunks_to_context_string(chunks: List[RetrievedChunk], include_sources: bool = True) -> str:
+def chunks_to_context_string(chunks: list[RetrievedChunk], include_sources: bool = True) -> str:
     """
         Convert a list of RetrievedChunk objects to a formatted context string.
 

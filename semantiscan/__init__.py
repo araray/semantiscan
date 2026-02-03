@@ -31,28 +31,27 @@ Phase 4 Updates:
 """
 
 # Export main pipeline classes
-from semantiscan.pipelines.ingest import IngestionPipeline
-from semantiscan.pipelines.query import QueryPipeline
-
 # Export configuration models
 from semantiscan.config_models import (
     AppConfig,
-    DatabaseConfig,
-    MetadataStoreConfig,
-    EmbeddingsConfig,
-    EmbeddingModelConfig,
     ChunkingConfig,
-    LLMConfig,
-    LLMProviderConfig,
-    RetrievalConfig,
-    LoggingConfig,
+    DatabaseConfig,
     DiscoveryConfig,
+    EmbeddingModelConfig,
+    EmbeddingsConfig,
     IngestionConfig,
     IngestionGitConfig,
+    LLMConfig,
+    LLMProviderConfig,
+    LoggingConfig,
+    MetadataStoreConfig,
+    RetrievalConfig,
 )
 
 # Export data models
 from semantiscan.data_models import Chunk, RetrievedChunk
+from semantiscan.pipelines.ingest import IngestionPipeline
+from semantiscan.pipelines.query import QueryPipeline
 
 # Version - bumped to 0.10.0 for Phase 4 library release
 __version__ = "0.10.0"

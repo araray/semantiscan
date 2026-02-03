@@ -13,10 +13,9 @@ by testing:
 These tests use a mock LLMCore instance to avoid external dependencies.
 """
 
-import asyncio
+from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Any, AsyncGenerator, Dict, Optional, Union
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -42,15 +41,15 @@ class MockLLMCore:
         self,
         message: str,
         *,
-        session_id: Optional[str] = None,
-        system_message: Optional[str] = None,
-        provider_name: Optional[str] = None,
-        model_name: Optional[str] = None,
+        session_id: str | None = None,
+        system_message: str | None = None,
+        provider_name: str | None = None,
+        model_name: str | None = None,
         stream: bool = False,
         save_session: bool = True,
         enable_rag: bool = False,
         **kwargs,
-    ) -> Union[str, AsyncGenerator[str, None]]:
+    ) -> str | AsyncGenerator[str, None]:
         """Mock chat method that records calls and returns configurable responses."""
         # Record the call for inspection
         call_info = {

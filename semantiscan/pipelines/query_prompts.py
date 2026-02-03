@@ -7,12 +7,12 @@ for RAG queries, including built-in placeholders and custom user values.
 """
 
 import logging
-import re
 import os
-from typing import Dict, Any, Optional
+import re
+import socket
 from datetime import datetime
 from pathlib import Path
-import socket
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ Rewritten Query:
 DEFAULT_TEMPLATE_FILENAME = "default_rag.tmpl"
 
 
-def load_prompt_template(config_template_path: Optional[str]) -> str:
+def load_prompt_template(config_template_path: str | None) -> str:
     """
     Loads the prompt template from configuration or default locations.
 
@@ -134,7 +134,7 @@ def load_prompt_template(config_template_path: Optional[str]) -> str:
     return DEFAULT_PROMPT_TEMPLATE
 
 
-def get_builtin_placeholder_values(run_metadata: Dict[str, Any]) -> Dict[str, str]:
+def get_builtin_placeholder_values(run_metadata: dict[str, Any]) -> dict[str, str]:
     """
     Generates values for built-in placeholders that are automatically provided.
 
@@ -171,8 +171,8 @@ def render_prompt_template(
     template_content: str,
     context_str: str,
     question: str,
-    prompt_template_values: Dict[str, Any],
-    run_metadata: Dict[str, Any]
+    prompt_template_values: dict[str, Any],
+    run_metadata: dict[str, Any]
 ) -> str:
     """
     Renders the prompt template by substituting all placeholders with their values.

@@ -1,12 +1,14 @@
 # semantiscan/core/chunking/strategies/format_strategy.py
 import json
+import logging
+from typing import Any
+
 import toml
 import yaml
-import logging
-from typing import List, Dict, Any
 
 # Import base data model
 from semantiscan.data_models import Chunk
+
 # Import fallback strategy
 from .agnostic_strategy import chunk_as_whole_file
 
@@ -14,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 # --- Format-Specific Chunking Strategies ---
 
-def chunk_yaml(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]:
+def chunk_yaml(content: str, file_path: str, params: dict[str, Any]) -> list[Chunk]:
     """
     Chunks a YAML file. Current strategy: one chunk per document in the stream.
     Alternative: could chunk based on top-level keys if only one document.
@@ -59,7 +61,7 @@ def chunk_yaml(content: str, file_path: str, params: Dict[str, Any]) -> List[Chu
          return []
 
 
-def chunk_json(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]:
+def chunk_json(content: str, file_path: str, params: dict[str, Any]) -> list[Chunk]:
     """
     Chunks a JSON file. Current strategy: treat the whole file as one chunk.
     Includes fallback for JSONDecodeError.
@@ -93,7 +95,7 @@ def chunk_json(content: str, file_path: str, params: Dict[str, Any]) -> List[Chu
          return []
 
 
-def chunk_toml(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]:
+def chunk_toml(content: str, file_path: str, params: dict[str, Any]) -> list[Chunk]:
     """
     Chunks a TOML file. Current strategy: treat the whole file as one chunk.
     Includes fallback for TomlDecodeError.

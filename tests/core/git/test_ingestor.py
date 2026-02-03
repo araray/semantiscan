@@ -1,14 +1,12 @@
 # tests/core/git/test_ingestor.py
 """Tests for GitIngestor class."""
 
-import asyncio
-from datetime import datetime, timezone
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+from datetime import UTC, datetime
+from unittest.mock import patch
 
 import pytest
 
-from semantiscan.core.git.context import FileToIngest, GitCommit, GitContext
+from semantiscan.core.git.context import FileToIngest
 from semantiscan.core.git.ingestor import (
     GitIngestor,
     GitIngestorError,
@@ -163,10 +161,10 @@ class TestGitIngestorSnapshot:
             "commit_hash": "a" * 40,
             "author_name": "Test",
             "author_email": "test@test.com",
-            "commit_date": datetime.now(tz=timezone.utc),
+            "commit_date": datetime.now(tz=UTC),
             "committer_name": "Test",
             "committer_email": "test@test.com",
-            "committer_date": datetime.now(tz=timezone.utc),
+            "committer_date": datetime.now(tz=UTC),
             "message": "test commit",
             "parent_hashes": [],
         }
@@ -220,7 +218,7 @@ class TestGitIngestorIncremental:
     ):
         """Test incremental ingestion with existing state."""
         # Setup state
-        from semantiscan.core.git.state import IngestionRecord, IngestionState
+        from semantiscan.core.git.state import IngestionState
 
         mock_ingestor._state = IngestionState(
             repo_path=str(mock_ingestor.repo_path),
@@ -236,10 +234,10 @@ class TestGitIngestorIncremental:
             "commit_hash": "new456" + "0" * 34,
             "author_name": "Test",
             "author_email": "t@t.com",
-            "commit_date": datetime.now(tz=timezone.utc),
+            "commit_date": datetime.now(tz=UTC),
             "committer_name": "Test",
             "committer_email": "t@t.com",
-            "committer_date": datetime.now(tz=timezone.utc),
+            "committer_date": datetime.now(tz=UTC),
             "message": "new commit",
             "parent_hashes": ["old123" + "0" * 34],
         }

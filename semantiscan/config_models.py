@@ -11,13 +11,12 @@ is provided by the parent application (llmchat) via llmcore's unified config.
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
     DirectoryPath,
     Field,
-    FilePath,
     field_validator,
     model_validator,
 )
@@ -106,11 +105,11 @@ class DatabaseConfig(BaseModel):
         description="Vector storage backend: 'chromadb' (direct) or 'llmcore' (delegation). "
         "When 'llmcore', all vector operations go through LLMCore's storage layer.",
     )
-    user_id: Optional[str] = Field(
+    user_id: str | None = Field(
         None,
         description="User ID for multi-tenant isolation when using LLMCore backend.",
     )
-    namespace: Optional[str] = Field(
+    namespace: str | None = Field(
         None, description="Collection namespace prefix when using LLMCore backend."
     )
     batch_size: int = Field(
@@ -153,11 +152,11 @@ class MetadataStoreConfig(BaseModel):
         "sqlite",
         description="Type of external store (sqlite or postgresql - postgresql future).",
     )
-    path: Optional[Path] = Field(
+    path: Path | None = Field(
         None,
         description="Path to the SQLite database file (required if type is sqlite).",
     )
-    connection_string: Optional[str] = Field(
+    connection_string: str | None = Field(
         None,
         description="Connection string for PostgreSQL (required if type is postgresql).",
     )
@@ -193,20 +192,20 @@ class EmbeddingModelConfig(BaseModel):
     )
     model_name: str = Field(..., description="Name of the specific embedding model")
     device: str = Field("cpu", description="Device for local models (cpu, cuda, mps)")
-    api_key_env: Optional[str] = Field(
+    api_key_env: str | None = Field(
         None, description="Environment variable name holding the API key"
     )
     max_request_tokens: int = Field(8000, gt=0, description="Maximum tokens per embedding request")
-    base_url: Optional[str] = Field(None, description="Base URL for API")
-    tokenizer_name: Optional[str] = Field(
+    base_url: str | None = Field(None, description="Base URL for API")
+    tokenizer_name: str | None = Field(
         None, description="Specific tokenizer name for token counting"
     )
     uses_doc_query_prefixes: bool = Field(
         False,
         description="Whether this model uses different prefixes for documents vs queries",
     )
-    query_prefix: Optional[str] = Field(None, description="Prefix to prepend to query texts")
-    document_prefix: Optional[str] = Field(None, description="Prefix to prepend to document texts")
+    query_prefix: str | None = Field(None, description="Prefix to prepend to query texts")
+    document_prefix: str | None = Field(None, description="Prefix to prepend to document texts")
 
 
 # --- Embeddings Config ---
@@ -214,7 +213,7 @@ class EmbeddingsConfig(BaseModel):
     """Embeddings configuration with multiple model support."""
 
     default_model: str = Field(..., description="Key of the default embedding model to use")
-    models: Dict[str, EmbeddingModelConfig] = Field(
+    models: dict[str, EmbeddingModelConfig] = Field(
         default_factory=dict, description="Dictionary of available embedding models"
     )
 
@@ -234,11 +233,11 @@ class ChunkingConfig(BaseModel):
     """Chunking strategy configuration."""
 
     default_strategy: str = Field("RecursiveSplitter", description="Default chunking strategy name")
-    strategies: Dict[str, str] = Field(
+    strategies: dict[str, str] = Field(
         default_factory=dict,
         description="Mapping of file extensions/patterns to strategy names",
     )
-    parameters: Dict[str, Any] = Field(
+    parameters: dict[str, Any] = Field(
         default_factory=dict, description="Parameters for each chunking strategy"
     )
 
@@ -249,11 +248,11 @@ class LLMProviderConfig(BaseModel):
 
     provider: str = Field(..., description="LLM provider (ollama, openai, anthropic, etc.)")
     model_name: str = Field(..., description="Name of the specific LLM model")
-    base_url: Optional[str] = Field("", description="Base URL for API")
-    api_key_env: Optional[str] = Field(
+    base_url: str | None = Field("", description="Base URL for API")
+    api_key_env: str | None = Field(
         "", description="Environment variable name holding the API key"
     )
-    tokenizer_name: Optional[str] = Field(
+    tokenizer_name: str | None = Field(
         "", description="Specific tokenizer name for context estimation"
     )
     context_buffer: int = Field(
@@ -261,7 +260,7 @@ class LLMProviderConfig(BaseModel):
         ge=0,
         description="Safety buffer (in tokens) below the LLM's context window limit",
     )
-    parameters: Dict[str, Any] = Field(
+    parameters: dict[str, Any] = Field(
         default_factory=dict, description="Parameters passed directly to the LLM API"
     )
 
@@ -276,14 +275,14 @@ class LLMConfig(BaseModel):
     """
 
     default_provider: str = Field(..., description="Key of the default LLM provider to use")
-    providers: Dict[str, LLMProviderConfig] = Field(
+    providers: dict[str, LLMProviderConfig] = Field(
         default_factory=dict, description="Dictionary of available LLM providers"
     )
     enable_query_rewriting: bool = Field(False, description="Enable query rewriting using an LLM")
-    query_rewrite_provider_key: Optional[str] = Field(
+    query_rewrite_provider_key: str | None = Field(
         None, description="LLM provider key for query rewriting"
     )
-    prompt_template_path: Optional[Path] = Field(
+    prompt_template_path: Path | None = Field(
         None, description="Path to custom prompt template file"
     )
     show_sources_in_text: bool = Field(True, description="Show sources section in text output")
@@ -339,7 +338,7 @@ class RetrievalConfig(BaseModel):
         "rrf",
         description="Score aggregation method for MultiQuery retrieval",
     )
-    min_score: Optional[float] = Field(
+    min_score: float | None = Field(
         None,
         ge=0.0,
         le=1.0,
@@ -352,7 +351,7 @@ class DiscoveryConfig(BaseModel):
     """File discovery configuration for ingestion."""
 
     use_gitignore: bool = Field(True, description="Respect .gitignore files during file discovery")
-    excluded_dirs: List[str] = Field(
+    excluded_dirs: list[str] = Field(
         default_factory=lambda: [
             "__pycache__",
             "node_modules",
@@ -363,7 +362,7 @@ class DiscoveryConfig(BaseModel):
         ],
         description="Directory names to exclude from scanning",
     )
-    excluded_files: List[str] = Field(
+    excluded_files: list[str] = Field(
         default_factory=list, description="File names to exclude from scanning"
     )
 
@@ -382,10 +381,10 @@ class IngestionGitConfig(BaseModel):
     enable_commit_llm_analysis: bool = Field(
         False, description="Enable LLM-based commit message analysis"
     )
-    commit_llm_provider_key: Optional[str] = Field(
+    commit_llm_provider_key: str | None = Field(
         None, description="LLM provider key for commit analysis"
     )
-    historical_start_ref: Optional[str] = Field(
+    historical_start_ref: str | None = Field(
         None, description="Starting Git reference for historical modes"
     )
 
@@ -412,7 +411,7 @@ class IncrementalIndexConfig(BaseModel):
         gt=0,
         description="Number of chunks to process per batch during incremental indexing",
     )
-    file_patterns: List[str] = Field(
+    file_patterns: list[str] = Field(
         default=[
             "**/*.py",
             "**/*.js",
@@ -429,7 +428,7 @@ class IncrementalIndexConfig(BaseModel):
         ],
         description="Glob patterns for files to include in indexing",
     )
-    exclude_patterns: List[str] = Field(
+    exclude_patterns: list[str] = Field(
         default=[],
         description="Additional glob patterns to exclude (beyond defaults like __pycache__, .git)",
     )

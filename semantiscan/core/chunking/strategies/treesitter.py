@@ -31,7 +31,7 @@ import hashlib
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
+from typing import Any
 
 # Lazy import tree-sitter to allow graceful fallback
 TSL_AVAILABLE = False
@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 # Map file extensions to tree-sitter language names
-EXTENSION_LANGUAGE_MAP: Dict[str, str] = {
+EXTENSION_LANGUAGE_MAP: dict[str, str] = {
     # Python
     ".py": "python",
     ".pyi": "python",
@@ -124,7 +124,7 @@ EXTENSION_LANGUAGE_MAP: Dict[str, str] = {
 
 # Map languages to their semantic node types
 # These are the AST node types we recognize as chunk boundaries
-LANGUAGE_NODE_TYPES: Dict[str, Dict[str, List[str]]] = {
+LANGUAGE_NODE_TYPES: dict[str, dict[str, list[str]]] = {
     "python": {
         "function": ["function_definition"],
         "class": ["class_definition"],
@@ -234,7 +234,7 @@ LANGUAGE_NODE_TYPES: Dict[str, Dict[str, List[str]]] = {
 }
 
 # Default node types for languages without specific config
-DEFAULT_NODE_TYPES: Dict[str, List[str]] = {
+DEFAULT_NODE_TYPES: dict[str, list[str]] = {
     "function": ["function", "function_definition", "method", "function_declaration"],
     "class": ["class", "class_definition", "class_declaration"],
     "comment": ["comment", "line_comment", "block_comment"],
@@ -265,15 +265,15 @@ class ASTNode:
     """
 
     type: str
-    name: Optional[str]
+    name: str | None
     start_line: int
     end_line: int
     start_byte: int
     end_byte: int
     content: str
-    docstring: Optional[str] = None
-    parent_name: Optional[str] = None
-    children: List["ASTNode"] = field(default_factory=list)
+    docstring: str | None = None
+    parent_name: str | None = None
+    children: list["ASTNode"] = field(default_factory=list)
 
 
 @dataclass
@@ -364,7 +364,7 @@ class TreeSitterChunker:
     # Public Interface
     # -------------------------------------------------------------------------
 
-    def chunk_file(self, file_path: Path) -> List[Chunk]:
+    def chunk_file(self, file_path: Path) -> list[Chunk]:
         """
         Chunk a source file using tree-sitter.
 
@@ -403,8 +403,8 @@ class TreeSitterChunker:
         self,
         content: str,
         file_path: str,
-        language: Optional[str] = None,
-    ) -> List[Chunk]:
+        language: str | None = None,
+    ) -> list[Chunk]:
         """
         Chunk source code content.
 
@@ -460,12 +460,12 @@ class TreeSitterChunker:
     # Language Detection
     # -------------------------------------------------------------------------
 
-    def _detect_language(self, file_path: Path) -> Optional[str]:
+    def _detect_language(self, file_path: Path) -> str | None:
         """Detect language from file extension."""
         suffix = file_path.suffix.lower()
         return EXTENSION_LANGUAGE_MAP.get(suffix)
 
-    def _has_parser(self, language: Optional[str]) -> bool:
+    def _has_parser(self, language: str | None) -> bool:
         """Check if tree-sitter has a parser for this language."""
         if not language or not TSL_AVAILABLE:
             return False
@@ -490,7 +490,7 @@ class TreeSitterChunker:
     # AST Parsing
     # -------------------------------------------------------------------------
 
-    def _parse_ast(self, content: str, language: str) -> List[ASTNode]:
+    def _parse_ast(self, content: str, language: str) -> list[ASTNode]:
         """
         Parse content and extract semantic AST nodes.
 
@@ -513,7 +513,7 @@ class TreeSitterChunker:
 
         nodes = []
 
-        def walk(node, parent_name: Optional[str] = None):
+        def walk(node, parent_name: str | None = None):
             """Recursively walk AST and extract relevant nodes."""
             node_content = source_bytes[node.start_byte : node.end_byte].decode("utf-8")
 
@@ -554,7 +554,7 @@ class TreeSitterChunker:
         walk(tree.root_node)
         return nodes
 
-    def _extract_name(self, node, source_bytes: bytes) -> Optional[str]:
+    def _extract_name(self, node, source_bytes: bytes) -> str | None:
         """Extract identifier name from an AST node."""
         # Common patterns for finding the name
         name_types = ["identifier", "name", "property_identifier", "type_identifier"]
@@ -576,7 +576,7 @@ class TreeSitterChunker:
         node,
         source_bytes: bytes,
         language: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         """Extract docstring following a function/class definition."""
         if not self.config.include_docstrings:
             return None
@@ -616,10 +616,10 @@ class TreeSitterChunker:
 
     def _nodes_to_chunks(
         self,
-        nodes: List[ASTNode],
+        nodes: list[ASTNode],
         file_path: str,
         language: str,
-    ) -> List[Chunk]:
+    ) -> list[Chunk]:
         """Convert AST nodes to Chunk objects."""
         chunks = []
 
@@ -691,7 +691,7 @@ class TreeSitterChunker:
         file_path: str,
         language: str,
         start_index: int,
-    ) -> List[Chunk]:
+    ) -> list[Chunk]:
         """Split a large AST node into multiple chunks with overlap."""
         chunks = []
         lines = node.content.split("\n")
@@ -764,7 +764,7 @@ class TreeSitterChunker:
 
         return chunks
 
-    def _merge_small_chunks(self, chunks: List[Chunk]) -> List[Chunk]:
+    def _merge_small_chunks(self, chunks: list[Chunk]) -> list[Chunk]:
         """Merge adjacent small chunks to meet minimum size."""
         if not chunks:
             return chunks
@@ -819,8 +819,8 @@ class TreeSitterChunker:
         self,
         content: str,
         file_path: str,
-        language: Optional[str],
-    ) -> List[Chunk]:
+        language: str | None,
+    ) -> list[Chunk]:
         """
         Fallback to simple line-based chunking.
 
@@ -906,8 +906,8 @@ class TreeSitterChunker:
 def chunk_with_treesitter(
     content: str,
     file_path: str,
-    params: Dict[str, Any],
-) -> List[Chunk]:
+    params: dict[str, Any],
+) -> list[Chunk]:
     """
     Factory function for ChunkingEngine integration.
 

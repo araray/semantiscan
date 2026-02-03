@@ -9,8 +9,9 @@ This module defines the core data structures used throughout semantiscan:
 Phase 4, Step 4.3: Added RetrievedChunk for query pipeline results.
 """
 
+from typing import Any
+
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List
 
 
 class Chunk(BaseModel):
@@ -31,7 +32,7 @@ class Chunk(BaseModel):
         description="The actual text content of the chunk"
     )
 
-    metadata: Dict[str, Any] = Field(
+    metadata: dict[str, Any] = Field(
         default_factory=dict,
         description="Metadata associated with the chunk"
     )
@@ -85,22 +86,22 @@ class RetrievedChunk(BaseModel):
     )
 
     # Additional metadata that might be useful
-    chunk_type: Optional[str] = Field(
+    chunk_type: str | None = Field(
         default=None,
         description="Type of chunk (e.g., 'function', 'class', 'text')"
     )
 
-    language: Optional[str] = Field(
+    language: str | None = Field(
         default=None,
         description="Programming language of the chunk"
     )
 
-    repo_name: Optional[str] = Field(
+    repo_name: str | None = Field(
         default=None,
         description="Repository name if available"
     )
 
-    commit_hash: Optional[str] = Field(
+    commit_hash: str | None = Field(
         default=None,
         description="Git commit hash if available"
     )

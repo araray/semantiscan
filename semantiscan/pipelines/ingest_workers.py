@@ -13,11 +13,11 @@ to signal completion.
 import logging
 import queue
 import threading
-from typing import List, Dict, Any, Optional, Tuple, Callable
+from typing import Any
 
 from semantiscan.core.embedding.manager import EmbeddingManager
-from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 from semantiscan.core.metadata.store_client import MetadataStoreClient
+from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 from semantiscan.data_models import Chunk
 
 try:
@@ -37,8 +37,8 @@ def embedding_worker(
     embedding_queue: queue.Queue,
     storage_queue: queue.Queue,
     config,
-    progress_context: Optional[Progress] = None,
-    task_id: Optional[TaskID] = None
+    progress_context: Progress | None = None,
+    task_id: TaskID | None = None
 ):
     """
     Worker function that generates embeddings for chunks from the embedding queue.
@@ -84,7 +84,7 @@ def embedding_worker(
 
     # Process chunks in batches for potentially better performance
     batch_size = 50  # TODO: Make this configurable?
-    batch: List[Tuple[Chunk, Dict[str, Any]]] = []  # (chunk, rich_metadata) tuples
+    batch: list[tuple[Chunk, dict[str, Any]]] = []  # (chunk, rich_metadata) tuples
 
     while True:  # Loop indefinitely until sentinel is received
         item = None  # Ensure item is defined for task_done in exception block
@@ -163,11 +163,11 @@ def embedding_worker(
 
 
 def _process_embedding_batch(
-    batch: List[Tuple[Chunk, Dict[str, Any]]],
+    batch: list[tuple[Chunk, dict[str, Any]]],
     embedding_manager: EmbeddingManager,
     storage_queue: queue.Queue,
-    progress_context: Optional[Progress],
-    task_id: Optional[TaskID],
+    progress_context: Progress | None,
+    task_id: TaskID | None,
     worker_id: int
 ):
     """
@@ -220,9 +220,9 @@ def _process_embedding_batch(
 def storage_worker(
     storage_queue: queue.Queue,
     db_client: ChromaDBClient,
-    metadata_store_client: Optional[MetadataStoreClient],
-    progress_context: Optional[Progress] = None,
-    task_id: Optional[TaskID] = None
+    metadata_store_client: MetadataStoreClient | None,
+    progress_context: Progress | None = None,
+    task_id: TaskID | None = None
 ):
     """
     Worker function that stores chunks with embeddings in the database.
@@ -249,9 +249,9 @@ def storage_worker(
     logger.info("Storage Worker started.")
 
     batch_size = 100  # Batch size for database writes
-    chunk_batch: List[Chunk] = []
-    embedding_batch: List[List[float]] = []
-    rich_metadata_batch: List[Dict[str, Any]] = []
+    chunk_batch: list[Chunk] = []
+    embedding_batch: list[list[float]] = []
+    rich_metadata_batch: list[dict[str, Any]] = []
     total_processed = 0
 
     while True:
@@ -348,13 +348,13 @@ def storage_worker(
 
 
 def _write_storage_batch(
-    chunk_batch: List[Chunk],
-    embedding_batch: List[List[float]],
-    rich_metadata_batch: List[Dict[str, Any]],
+    chunk_batch: list[Chunk],
+    embedding_batch: list[list[float]],
+    rich_metadata_batch: list[dict[str, Any]],
     db_client: ChromaDBClient,
-    metadata_store_client: Optional[MetadataStoreClient],
-    progress_context: Optional[Progress],
-    task_id: Optional[TaskID]
+    metadata_store_client: MetadataStoreClient | None,
+    progress_context: Progress | None,
+    task_id: TaskID | None
 ):
     """
     Helper function to write a batch to storage.
@@ -396,10 +396,10 @@ def start_workers(
     storage_queue: queue.Queue,
     config,
     db_client: ChromaDBClient,
-    metadata_store_client: Optional[MetadataStoreClient],
-    progress_context: Optional[Progress] = None,
-    emb_worker_task_ids: Optional[List[TaskID]] = None
-) -> Tuple[List[threading.Thread], threading.Thread]:
+    metadata_store_client: MetadataStoreClient | None,
+    progress_context: Progress | None = None,
+    emb_worker_task_ids: list[TaskID] | None = None
+) -> tuple[list[threading.Thread], threading.Thread]:
     """
     Creates and starts all worker threads.
 
@@ -445,7 +445,7 @@ def start_workers(
 
 
 def stop_workers(
-    embedding_workers: List[threading.Thread],
+    embedding_workers: list[threading.Thread],
     storage_worker_thread: threading.Thread,
     embedding_queue: queue.Queue,
     storage_queue: queue.Queue

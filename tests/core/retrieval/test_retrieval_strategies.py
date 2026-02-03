@@ -17,8 +17,8 @@ Uses direct module loading to avoid cascading package imports.
 import importlib.util
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -67,14 +67,14 @@ class MockEmbeddingAdapter:
         self.dimension = dimension
         self.call_count = 0
 
-    def generate_embedding(self, text: str) -> List[float]:
+    def generate_embedding(self, text: str) -> list[float]:
         """Generate deterministic mock embedding."""
         self.call_count += 1
         # Create deterministic embedding based on text hash
         hash_val = hash(text) % 1000000
         return [float(i + hash_val) / 1000000 for i in range(self.dimension)]
 
-    async def generate_embedding_async(self, text: str) -> List[float]:
+    async def generate_embedding_async(self, text: str) -> list[float]:
         """Async version."""
         return self.generate_embedding(text)
 
@@ -82,11 +82,11 @@ class MockEmbeddingAdapter:
 class MockStorageAdapter:
     """Mock storage adapter for testing."""
 
-    def __init__(self, documents: List[Dict[str, Any]] = None):
+    def __init__(self, documents: list[dict[str, Any]] = None):
         self.documents = documents or []
         self.query_count = 0
 
-    def add_documents(self, docs: List[Dict[str, Any]]) -> None:
+    def add_documents(self, docs: list[dict[str, Any]]) -> None:
         """Add documents to mock storage."""
         for doc in docs:
             self.documents.append(doc)
@@ -94,10 +94,10 @@ class MockStorageAdapter:
     def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filter: Dict = None,
-    ) -> List[Dict[str, Any]]:
+        filter: dict = None,
+    ) -> list[dict[str, Any]]:
         """Mock query returning stored documents with fake scores."""
         self.query_count += 1
 
@@ -117,14 +117,14 @@ class MockStorageAdapter:
     async def query_async(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filter: Dict = None,
-    ) -> List[Dict[str, Any]]:
+        filter: dict = None,
+    ) -> list[dict[str, Any]]:
         """Async version."""
         return self.query(collection, query_embedding, top_k, filter)
 
-    def get_all_documents(self, collection: str) -> Dict[str, Any]:
+    def get_all_documents(self, collection: str) -> dict[str, Any]:
         """Return all documents for BM25 indexing."""
         ids = [d.get("id", f"doc_{i}") for i, d in enumerate(self.documents)]
         documents = [d.get("content", d.get("document", "")) for d in self.documents]
@@ -136,7 +136,7 @@ class MockStorageAdapter:
             "metadatas": metadatas,
         }
 
-    async def get_all_documents_async(self, collection: str) -> Dict[str, Any]:
+    async def get_all_documents_async(self, collection: str) -> dict[str, Any]:
         """Async version."""
         return self.get_all_documents(collection)
 
@@ -350,7 +350,7 @@ class TestRetrievalBatch:
         self.RetrievalResult = retrieval_models.RetrievalResult
         self.RetrievalBatch = retrieval_models.RetrievalBatch
 
-    def _create_results(self, scores: List[float]) -> List["RetrievalResult"]:
+    def _create_results(self, scores: list[float]) -> list["RetrievalResult"]:
         """Helper to create results with given scores."""
         return [
             self.RetrievalResult(

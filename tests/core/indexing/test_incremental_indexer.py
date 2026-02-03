@@ -15,17 +15,13 @@ Tests cover:
 Uses direct module loading to avoid cascading package imports.
 """
 
-import asyncio
 import importlib.util
-import os
 import shutil
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Any
 
 import pytest
 
@@ -83,12 +79,12 @@ class MockEmbeddingAdapter:
         self.call_count = 0
         self.total_texts_embedded = 0
 
-    def _generate_embedding(self, text: str) -> List[float]:
+    def _generate_embedding(self, text: str) -> list[float]:
         """Generate deterministic embedding based on text hash."""
         hash_val = hash(text) & 0xFFFFFFFF
         return [((hash_val * (i + 1)) % 1000) / 1000.0 for i in range(self.dimension)]
 
-    async def generate_embeddings_async(self, texts: List[str]) -> List[List[float]]:
+    async def generate_embeddings_async(self, texts: list[str]) -> list[list[float]]:
         """Generate embeddings asynchronously."""
         self.call_count += 1
         self.total_texts_embedded += len(texts)
@@ -98,7 +94,7 @@ class MockEmbeddingAdapter:
 
         return [self._generate_embedding(t) for t in texts]
 
-    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+    def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
         """Synchronous version."""
         self.call_count += 1
         self.total_texts_embedded += len(texts)
@@ -115,13 +111,13 @@ class MockStorageAdapter:
     def __init__(self, fail_on_add: bool = False, fail_on_delete: bool = False):
         self.fail_on_add = fail_on_add
         self.fail_on_delete = fail_on_delete
-        self.collections: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        self.collections: dict[str, dict[str, dict[str, Any]]] = {}
         self.add_count = 0
         self.delete_count = 0
         self.total_docs_added = 0
         self.total_docs_deleted = 0
 
-    async def add_async(self, collection: str, documents: List[Dict[str, Any]]) -> None:
+    async def add_async(self, collection: str, documents: list[dict[str, Any]]) -> None:
         """Add documents to storage."""
         self.add_count += 1
         self.total_docs_added += len(documents)
@@ -135,7 +131,7 @@ class MockStorageAdapter:
         for doc in documents:
             self.collections[collection][doc["id"]] = doc
 
-    def add(self, collection: str, documents: List[Dict[str, Any]]) -> None:
+    def add(self, collection: str, documents: list[dict[str, Any]]) -> None:
         """Synchronous version."""
         self.add_count += 1
         self.total_docs_added += len(documents)
@@ -149,7 +145,7 @@ class MockStorageAdapter:
         for doc in documents:
             self.collections[collection][doc["id"]] = doc
 
-    async def delete_async(self, collection: str, ids: List[str]) -> None:
+    async def delete_async(self, collection: str, ids: list[str]) -> None:
         """Delete documents from storage."""
         self.delete_count += 1
         self.total_docs_deleted += len(ids)
@@ -161,7 +157,7 @@ class MockStorageAdapter:
             for doc_id in ids:
                 self.collections[collection].pop(doc_id, None)
 
-    def delete(self, collection: str, ids: List[str]) -> None:
+    def delete(self, collection: str, ids: list[str]) -> None:
         """Synchronous version."""
         self.delete_count += 1
         self.total_docs_deleted += len(ids)
@@ -235,7 +231,7 @@ def state_manager(state_dir):
     return IndexStateManager(state_dir=str(state_dir))
 
 
-def simple_chunker(file_path: Path) -> List[Chunk]:
+def simple_chunker(file_path: Path) -> list[Chunk]:
     """Simple chunker that creates one chunk per file."""
     try:
         content = file_path.read_text()
@@ -939,7 +935,7 @@ class TestEdgeCases:
     ):
         """Test handling when chunker returns no chunks."""
 
-        def empty_chunker(file_path: Path) -> List[Chunk]:
+        def empty_chunker(file_path: Path) -> list[Chunk]:
             return []
 
         indexer = IncrementalIndexer(
@@ -965,7 +961,7 @@ class TestEdgeCases:
         """Test partial failure when chunker fails on some files."""
         call_count = [0]
 
-        def flaky_chunker(file_path: Path) -> List[Chunk]:
+        def flaky_chunker(file_path: Path) -> list[Chunk]:
             call_count[0] += 1
             if call_count[0] == 2:
                 raise RuntimeError("Chunking failed")

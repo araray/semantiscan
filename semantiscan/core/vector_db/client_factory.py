@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, Optional, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from llmcore.api import LLMCore
@@ -62,8 +62,8 @@ class VectorClientProtocol(Protocol):
         self,
         query_embedding: list[float],
         top_k: int = 5,
-        where_filter: Optional[Dict[str, Any]] = None,
-    ) -> list[Dict[str, Any]]:
+        where_filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query the vector store for similar chunks."""
         ...
 
@@ -74,8 +74,8 @@ class VectorClientProtocol(Protocol):
 
 
 def create_vector_client(
-    config: "DatabaseConfig",
-    llmcore_instance: Optional["LLMCore"] = None,
+    config: DatabaseConfig,
+    llmcore_instance: LLMCore | None = None,
 ) -> VectorClientProtocol:
     """
     Create a vector database client based on configuration.
@@ -110,7 +110,7 @@ def create_vector_client(
         )
 
 
-def _create_chromadb_client(config: "DatabaseConfig") -> VectorClientProtocol:
+def _create_chromadb_client(config: DatabaseConfig) -> VectorClientProtocol:
     """
     Create a ChromaDB client (existing implementation).
 
@@ -133,8 +133,8 @@ def _create_chromadb_client(config: "DatabaseConfig") -> VectorClientProtocol:
 
 
 def _create_llmcore_client(
-    config: "DatabaseConfig",
-    llmcore_instance: Optional["LLMCore"],
+    config: DatabaseConfig,
+    llmcore_instance: LLMCore | None,
 ) -> VectorClientProtocol:
     """
     Create an LLMCore vector client.
@@ -215,8 +215,8 @@ def _create_llmcore_client(
 
 
 async def create_vector_client_async(
-    config: "DatabaseConfig",
-    llmcore_instance: Optional["LLMCore"] = None,
+    config: DatabaseConfig,
+    llmcore_instance: LLMCore | None = None,
 ) -> VectorClientProtocol:
     """
     Create a vector database client asynchronously.
@@ -274,8 +274,8 @@ async def create_vector_client_async(
 def create_vector_client_by_backend(
     backend: str,
     collection_name: str,
-    path: Optional[str] = None,
-    llmcore_instance: Optional["LLMCore"] = None,
+    path: str | None = None,
+    llmcore_instance: LLMCore | None = None,
     **kwargs,
 ) -> VectorClientProtocol:
     """
@@ -294,7 +294,7 @@ def create_vector_client_by_backend(
     Returns:
         Vector client implementing VectorClientProtocol.
     """
-    from dataclasses import dataclass, field
+    from dataclasses import dataclass
 
     @dataclass
     class _Config:
@@ -303,8 +303,8 @@ def create_vector_client_by_backend(
         collection_name: str
         path: str = "./semantiscan_db"
         vector_backend: str = "chromadb"
-        user_id: Optional[str] = None
-        namespace: Optional[str] = None
+        user_id: str | None = None
+        namespace: str | None = None
         batch_size: int = 100
         enable_hybrid_search: bool = False
 

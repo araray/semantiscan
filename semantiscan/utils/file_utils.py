@@ -1,9 +1,9 @@
 # semantiscan/utils/file_utils.py
-import os
-from pathlib import Path
+import fnmatch  # Import fnmatch for glob pattern matching
 import logging
-from typing import List, Generator, Optional, Callable
-import fnmatch # Import fnmatch for glob pattern matching
+import os
+from collections.abc import Callable, Generator
+from pathlib import Path
 
 # --- Use gitignore-parser library ---
 try:
@@ -20,7 +20,7 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 # --- Helper function for glob matching ---
-def _matches_any_glob(name: str, patterns: List[str]) -> bool:
+def _matches_any_glob(name: str, patterns: list[str]) -> bool:
     """Checks if a name matches any glob pattern in a list."""
     if not patterns:
         return False
@@ -33,8 +33,8 @@ def _matches_any_glob(name: str, patterns: List[str]) -> bool:
 
 def discover_files(
     start_path: str,
-    excluded_dirs: Optional[List[str]] = None,
-    excluded_files: Optional[List[str]] = None,
+    excluded_dirs: list[str] | None = None,
+    excluded_files: list[str] | None = None,
     use_gitignore: bool = True
 ) -> Generator[str, None, None]:
     """
@@ -64,7 +64,7 @@ def discover_files(
         return
 
     # --- Load gitignore using gitignore-parser ---
-    gitignore_matches: Optional[Callable[[str], bool]] = None
+    gitignore_matches: Callable[[str], bool] | None = None
     should_check_gitignore = use_gitignore and GITIGNORE_PARSER_AVAILABLE
     if should_check_gitignore:
         root_gitignore_path = start_path_obj / ".gitignore"

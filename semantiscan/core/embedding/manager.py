@@ -16,7 +16,7 @@ Install with: pip install semantiscan[standalone]
 import logging
 import os
 import time
-from typing import TYPE_CHECKING, Callable, List, Optional
+from collections.abc import Callable
 
 # Import config models (at package level, not config/models)
 from semantiscan.config_models import EmbeddingModelConfig
@@ -94,9 +94,9 @@ class EmbeddingManager:
 
     def __init__(self, config: EmbeddingModelConfig):
         self.config = config
-        self.model: Optional[SentenceTransformer] = None
-        self.openai_client: Optional[OpenAI] = None
-        self.ollama_client: Optional[ollama.Client] = None
+        self.model: SentenceTransformer | None = None
+        self.openai_client: OpenAI | None = None
+        self.ollama_client: ollama.Client | None = None
         self.tokenizer = None  # For token counting (loaded if needed)
         self._load_model()
 
@@ -137,7 +137,7 @@ class EmbeddingManager:
             logger.info(f"Initializing OpenAI client for embedding model: '{model_name}'")
             try:
                 self.openai_client = OpenAI(api_key=api_key, timeout=60.0)
-                logger.info(f"Successfully initialized OpenAI client.")
+                logger.info("Successfully initialized OpenAI client.")
             except Exception as e:
                 logger.error(f"Failed to initialize OpenAI client: {e}", exc_info=True)
                 raise RuntimeError("Could not initialize OpenAI client") from e
@@ -163,7 +163,7 @@ class EmbeddingManager:
                     logger.warning(
                         f"Ollama embedding model '{model_name}' not found or client error (URL: {base_url}, Status: {status_code}, Error: {error_message}). You may need to run 'ollama pull {model_name}'."
                     )
-                logger.info(f"Successfully initialized Ollama client for embeddings.")
+                logger.info("Successfully initialized Ollama client for embeddings.")
             except Exception as e:
                 logger.error(
                     f"Failed to initialize Ollama client for embeddings: {e}", exc_info=True
@@ -236,13 +236,13 @@ class EmbeddingManager:
             logger.debug("Using fallback token estimator (char count / 4).")
             return lambda text: max(1, len(text) // 4)
 
-    def get_embedding(self, text: str) -> List[float]:
+    def get_embedding(self, text: str) -> list[float]:
         """
         Generates an embedding for a single text string (typically a query).
         Applies query_prefix if configured.
         """
         # (Logic largely unchanged, but ensure robust conversion)
-        embedding: List[float] = []
+        embedding: list[float] = []
         processed_text = text
 
         if self.config.uses_doc_query_prefixes and self.config.query_prefix:
@@ -328,10 +328,10 @@ class EmbeddingManager:
     # --- Updated Method Signature ---
     def get_embeddings(
         self,
-        texts: List[str],
-        progress_context: Optional[Progress] = None,
-        task_id: Optional[TaskID] = None,
-    ) -> List[List[float]]:
+        texts: list[str],
+        progress_context: Progress | None = None,
+        task_id: TaskID | None = None,
+    ) -> list[list[float]]:
         """
         Generates embeddings for a list of texts in batch (typically documents/chunks).
         Applies document_prefix if configured.
@@ -341,7 +341,7 @@ class EmbeddingManager:
         """
         if not texts:
             return []
-        all_embeddings: List[List[float]] = []
+        all_embeddings: list[list[float]] = []
 
         valid_texts = [text for text in texts if text and isinstance(text, str)]
         if len(valid_texts) != len(texts):
@@ -437,7 +437,7 @@ class EmbeddingManager:
                     f"Using count-based batching for API calls (size: {DEFAULT_OPENAI_BATCH_SIZE_COUNT}) - tiktoken unavailable/disabled or limit not set."
                 )
 
-            current_batch_texts: List[str] = []
+            current_batch_texts: list[str] = []
             current_batch_tokens: int = 0
 
             for idx, text in enumerate(texts_to_process):
@@ -589,7 +589,7 @@ class EmbeddingManager:
         else:
             raise RuntimeError("Embedding model/client is not loaded.")
 
-    def _send_openai_batch(self, batch_texts: List[str]) -> Optional[List[List[float]]]:
+    def _send_openai_batch(self, batch_texts: list[str]) -> list[list[float]] | None:
         """Helper function to send a single batch to OpenAI with retries."""
         # (Logic unchanged)
         if not self.openai_client:

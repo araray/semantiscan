@@ -8,7 +8,7 @@ for finding relevant documents. Other strategies build on this.
 
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from semantiscan.adapters.embedding import EmbeddingAdapter
@@ -58,7 +58,7 @@ class DenseRetriever:
         query: str,
         collection: str,
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
+        filter: dict[str, Any] | None = None,
     ) -> RetrievalBatch:
         """
         Retrieve documents using vector similarity.
@@ -123,7 +123,7 @@ class DenseRetriever:
         query: str,
         collection: str,
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
+        filter: dict[str, Any] | None = None,
     ) -> RetrievalBatch:
         """
         Synchronous version of retrieve.

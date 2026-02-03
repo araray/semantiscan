@@ -11,9 +11,8 @@ Phase 8 Implementation - UNIFIED_IMPLEMENTATION_PLAN.md Section 10
 import asyncio
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 from .context import BlameLine
 
@@ -62,7 +61,7 @@ class GitBlameProvider:
         self.repo_path = Path(repo_path)
         self.ref = ref
         self.cache_enabled = cache_enabled
-        self._cache: Dict[str, List[BlameLine]] = {}
+        self._cache: dict[str, list[BlameLine]] = {}
 
     def clear_cache(self) -> None:
         """Clear the blame cache."""
@@ -76,8 +75,8 @@ class GitBlameProvider:
     async def get_file_blame(
         self,
         file_path: str,
-        ref: Optional[str] = None,
-    ) -> List[BlameLine]:
+        ref: str | None = None,
+    ) -> list[BlameLine]:
         """
         Get blame information for an entire file.
 
@@ -113,8 +112,8 @@ class GitBlameProvider:
         file_path: str,
         start_line: int,
         end_line: int,
-        ref: Optional[str] = None,
-    ) -> List[BlameLine]:
+        ref: str | None = None,
+    ) -> list[BlameLine]:
         """
         Get blame information for a specific line range.
 
@@ -139,7 +138,7 @@ class GitBlameProvider:
         self,
         file_path: str,
         ref: str,
-    ) -> List[BlameLine]:
+    ) -> list[BlameLine]:
         """
         Run git blame command asynchronously.
 
@@ -181,7 +180,7 @@ class GitBlameProvider:
                 raise
             raise GitBlameError(f"Unexpected error running blame: {e}") from e
 
-    def _parse_porcelain_blame(self, output: str) -> List[BlameLine]:
+    def _parse_porcelain_blame(self, output: str) -> list[BlameLine]:
         """
         Parse git blame porcelain format output.
 
@@ -200,7 +199,7 @@ class GitBlameProvider:
         [filename <name>]
         \t<line content>
         """
-        blame_lines: List[BlameLine] = []
+        blame_lines: list[BlameLine] = []
         lines = output.split("\n")
 
         i = 0
@@ -261,9 +260,9 @@ class GitBlameProvider:
 
             # Create BlameLine
             author_date = (
-                datetime.fromtimestamp(author_time, tz=timezone.utc)
+                datetime.fromtimestamp(author_time, tz=UTC)
                 if author_time
-                else datetime.now(tz=timezone.utc)
+                else datetime.now(tz=UTC)
             )
 
             blame_line = BlameLine(
@@ -287,8 +286,8 @@ class GitBlameProvider:
     def get_file_blame_sync(
         self,
         file_path: str,
-        ref: Optional[str] = None,
-    ) -> List[BlameLine]:
+        ref: str | None = None,
+    ) -> list[BlameLine]:
         """
         Synchronous version of get_file_blame.
 
@@ -335,8 +334,8 @@ class GitBlameProvider:
 
     def get_blame_summary(
         self,
-        blame_lines: List[BlameLine],
-    ) -> Dict[str, any]:
+        blame_lines: list[BlameLine],
+    ) -> dict[str, any]:
         """
         Generate summary statistics from blame lines.
 
@@ -392,7 +391,7 @@ async def get_blame_for_chunk(
     start_line: int,
     end_line: int,
     ref: str = "HEAD",
-) -> Optional[List[BlameLine]]:
+) -> list[BlameLine] | None:
     """
     Convenience function to get blame for a chunk.
 

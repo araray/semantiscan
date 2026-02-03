@@ -35,8 +35,8 @@ Usage:
     manager.save_state(state)
 """
 
-from .state import IndexStateManager
 from .incremental import IncrementalIndexer
+from .state import IndexStateManager
 
 __all__ = [
     "IndexStateManager",

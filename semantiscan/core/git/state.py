@@ -10,10 +10,10 @@ Phase 8 Implementation - UNIFIED_IMPLEMENTATION_PLAN.md Section 10
 
 import json
 import logging
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +39,9 @@ class IngestionRecord:
     chunks_created: int = 0
     mode: str = "snapshot"
     duration_seconds: float = 0.0
-    errors: List[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
             "commit_sha": self.commit_sha,
@@ -54,13 +54,13 @@ class IngestionRecord:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "IngestionRecord":
+    def from_dict(cls, data: dict[str, Any]) -> "IngestionRecord":
         """Create from dictionary."""
         ingested_at = data.get("ingested_at")
         if isinstance(ingested_at, str):
             ingested_at = datetime.fromisoformat(ingested_at)
         elif ingested_at is None:
-            ingested_at = datetime.now(tz=timezone.utc)
+            ingested_at = datetime.now(tz=UTC)
 
         return cls(
             commit_sha=data.get("commit_sha", ""),
@@ -96,13 +96,13 @@ class IngestionState:
 
     repo_path: str
     repo_name: str = ""
-    last_commit_sha: Optional[str] = None
-    last_ingestion_at: Optional[datetime] = None
+    last_commit_sha: str | None = None
+    last_ingestion_at: datetime | None = None
     total_files_indexed: int = 0
     total_chunks_indexed: int = 0
-    ingestion_history: List[IngestionRecord] = field(default_factory=list)
+    ingestion_history: list[IngestionRecord] = field(default_factory=list)
     collection_name: str = "default"
-    created_at: datetime = field(default_factory=lambda: datetime.now(tz=timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(tz=UTC))
     version: int = 1
 
     @property
@@ -111,7 +111,7 @@ class IngestionState:
         return self.last_commit_sha is not None
 
     @property
-    def last_record(self) -> Optional[IngestionRecord]:
+    def last_record(self) -> IngestionRecord | None:
         """Get the most recent ingestion record."""
         if self.ingestion_history:
             return self.ingestion_history[-1]
@@ -134,7 +134,7 @@ class IngestionState:
         if len(self.ingestion_history) > 100:
             self.ingestion_history = self.ingestion_history[-100:]
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
             "repo_path": self.repo_path,
@@ -152,7 +152,7 @@ class IngestionState:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "IngestionState":
+    def from_dict(cls, data: dict[str, Any]) -> "IngestionState":
         """Create from dictionary."""
         last_ingestion_at = data.get("last_ingestion_at")
         if isinstance(last_ingestion_at, str):
@@ -162,7 +162,7 @@ class IngestionState:
         if isinstance(created_at, str):
             created_at = datetime.fromisoformat(created_at)
         elif created_at is None:
-            created_at = datetime.now(tz=timezone.utc)
+            created_at = datetime.now(tz=UTC)
 
         history = [IngestionRecord.from_dict(r) for r in data.get("ingestion_history", [])]
 
@@ -224,7 +224,7 @@ class StateStore:
 
         return self.state_dir / f"{safe_name}_{path_hash}.json"
 
-    def load_state(self, repo_path: str) -> Optional[IngestionState]:
+    def load_state(self, repo_path: str) -> IngestionState | None:
         """
         Load state for a repository.
 
@@ -241,7 +241,7 @@ class StateStore:
             return None
 
         try:
-            with open(state_file, "r", encoding="utf-8") as f:
+            with open(state_file, encoding="utf-8") as f:
                 data = json.load(f)
 
             state = IngestionState.from_dict(data)
@@ -306,7 +306,7 @@ class StateStore:
             logger.error(f"Failed to delete state file {state_file}: {e}")
             return False
 
-    def list_states(self) -> List[IngestionState]:
+    def list_states(self) -> list[IngestionState]:
         """
         List all stored states.
 
@@ -317,7 +317,7 @@ class StateStore:
 
         for state_file in self.state_dir.glob("*.json"):
             try:
-                with open(state_file, "r", encoding="utf-8") as f:
+                with open(state_file, encoding="utf-8") as f:
                     data = json.load(f)
                 states.append(IngestionState.from_dict(data))
             except Exception as e:
@@ -328,7 +328,7 @@ class StateStore:
     def get_or_create_state(
         self,
         repo_path: str,
-        repo_name: Optional[str] = None,
+        repo_name: str | None = None,
         collection_name: str = "default",
     ) -> IngestionState:
         """
@@ -361,7 +361,7 @@ def create_ingestion_record(
     chunks_created: int,
     mode: str,
     duration_seconds: float,
-    errors: Optional[List[str]] = None,
+    errors: list[str] | None = None,
 ) -> IngestionRecord:
     """
     Convenience function to create an ingestion record.
@@ -379,7 +379,7 @@ def create_ingestion_record(
     """
     return IngestionRecord(
         commit_sha=commit_sha,
-        ingested_at=datetime.now(tz=timezone.utc),
+        ingested_at=datetime.now(tz=UTC),
         files_processed=files_processed,
         chunks_created=chunks_created,
         mode=mode,

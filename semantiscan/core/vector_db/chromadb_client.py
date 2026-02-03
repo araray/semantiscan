@@ -1,9 +1,11 @@
 # semantiscan/core/vector_db/chromadb_client.py
-import chromadb
-# from chromadb.config import Settings
-from typing import List, Dict, Any, Optional
 import logging
 from pathlib import Path
+
+# from chromadb.config import Settings
+from typing import Any
+
+import chromadb
 
 # Import the data model
 from semantiscan.data_models import Chunk
@@ -34,7 +36,7 @@ class ChromaDBClient:
             logger.error(f"Failed to initialize ChromaDB client at path '{path_str}': {e}", exc_info=True)
             raise
 
-    def add_chunks(self, chunks: List[Chunk], embeddings: List[List[float]]):
+    def add_chunks(self, chunks: list[Chunk], embeddings: list[list[float]]):
         """Adds chunks and their embeddings to the ChromaDB collection."""
         if not chunks or not embeddings or len(chunks) != len(embeddings):
             logger.warning("Mismatch between number of chunks and embeddings, or empty lists provided. Skipping add.")
@@ -87,10 +89,10 @@ class ChromaDBClient:
 
     def query(
         self,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 5,
-        where_filter: Optional[Dict[str, Any]] = None # Added where_filter
-    ) -> List[Dict[str, Any]]:
+        where_filter: dict[str, Any] | None = None # Added where_filter
+    ) -> list[dict[str, Any]]:
         """
         Queries the collection for the most similar chunks, optionally filtering by metadata.
 

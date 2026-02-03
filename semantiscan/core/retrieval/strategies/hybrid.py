@@ -8,7 +8,7 @@ vector similarity (dense) and BM25 keyword search (sparse).
 
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from semantiscan.adapters.embedding import EmbeddingAdapter
@@ -99,7 +99,7 @@ class HybridRetriever:
         query: str,
         collection: str,
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
+        filter: dict[str, Any] | None = None,
     ) -> RetrievalBatch:
         """
         Retrieve documents using hybrid search.
@@ -155,7 +155,7 @@ class HybridRetriever:
         query: str,
         collection: str,
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
+        filter: dict[str, Any] | None = None,
     ) -> RetrievalBatch:
         """Synchronous version of retrieve."""
         start_time = time.time()
@@ -194,10 +194,10 @@ class HybridRetriever:
 
     def _rrf_fusion(
         self,
-        dense_results: List[RetrievalResult],
-        sparse_results: List[RetrievalResult],
+        dense_results: list[RetrievalResult],
+        sparse_results: list[RetrievalResult],
         top_k: int,
-    ) -> List[RetrievalResult]:
+    ) -> list[RetrievalResult]:
         """
         Fuse results using Reciprocal Rank Fusion.
 
@@ -205,8 +205,8 @@ class HybridRetriever:
 
         With weighted version: score(d) = w_dense * RRF_dense + w_sparse * RRF_sparse
         """
-        rrf_scores: Dict[str, float] = {}
-        doc_data: Dict[str, RetrievalResult] = {}
+        rrf_scores: dict[str, float] = {}
+        doc_data: dict[str, RetrievalResult] = {}
 
         # Process dense results
         for rank, result in enumerate(dense_results):
@@ -264,6 +264,6 @@ class HybridRetriever:
         """
         return await self.sparse.build_index(collection)
 
-    def clear_sparse_index(self, collection: Optional[str] = None) -> None:
+    def clear_sparse_index(self, collection: str | None = None) -> None:
         """Clear the sparse index cache."""
         self.sparse.clear_index(collection)

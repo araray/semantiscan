@@ -9,7 +9,7 @@ For lightweight installation without langchain, use the adapters layer instead.
 """
 
 import logging
-from typing import Any, Dict, List
+from typing import Any
 
 # --- Heavy Dependency: langchain-text-splitters ---
 # Made conditional to support lightweight installation
@@ -35,8 +35,8 @@ logger = logging.getLogger(__name__)
 
 
 def chunk_with_recursive_splitter(
-    content: str, file_path: str, params: Dict[str, Any]
-) -> List[Chunk]:
+    content: str, file_path: str, params: dict[str, Any]
+) -> list[Chunk]:
     """Chunks text using LangChain's RecursiveCharacterTextSplitter.
 
     Requires langchain-text-splitters to be installed.
@@ -88,7 +88,7 @@ def chunk_with_recursive_splitter(
         return []
 
 
-def chunk_with_line_splitter(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]:
+def chunk_with_line_splitter(content: str, file_path: str, params: dict[str, Any]) -> list[Chunk]:
     """Chunks text based on a fixed number of lines."""
     lines_per_chunk = params.get("lines_per_chunk", 50)
     logger.debug(f"Applying LineSplitter: lines_per_chunk={lines_per_chunk} to {file_path}")
@@ -117,7 +117,7 @@ def chunk_with_line_splitter(content: str, file_path: str, params: Dict[str, Any
         return []
 
 
-def chunk_as_whole_file(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]:
+def chunk_as_whole_file(content: str, file_path: str, params: dict[str, Any]) -> list[Chunk]:
     """Treats the entire file content as a single chunk."""
     logger.debug(f"Applying WholeFile strategy to {file_path}")
     if not content.strip():

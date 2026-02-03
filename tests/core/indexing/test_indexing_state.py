@@ -15,14 +15,12 @@ Uses direct module loading to avoid cascading package imports.
 """
 
 import importlib.util
-import json
 import shutil
 import sys
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import List
 
 import pytest
 
@@ -543,7 +541,7 @@ class TestChangeDetection:
             content_hash=state_manager.compute_hash(file1),
             size_bytes=file1.stat().st_size,
             modified_at=datetime.fromtimestamp(file1.stat().st_mtime).isoformat(),
-            indexed_at=datetime.now(timezone.utc).isoformat(),
+            indexed_at=datetime.now(UTC).isoformat(),
             chunk_count=1,
             chunk_ids=["c1"],
         )
@@ -577,7 +575,7 @@ class TestChangeDetection:
             content_hash=state_manager.compute_hash(file1),
             size_bytes=file1.stat().st_size,
             modified_at=datetime.fromtimestamp(file1.stat().st_mtime).isoformat(),
-            indexed_at=datetime.now(timezone.utc).isoformat(),
+            indexed_at=datetime.now(UTC).isoformat(),
             chunk_count=1,
             chunk_ids=["c1"],
         )
@@ -637,7 +635,7 @@ class TestChangeDetection:
             content_hash=state_manager.compute_hash(file1),
             size_bytes=stat.st_size,
             modified_at=datetime.fromtimestamp(stat.st_mtime).isoformat(),
-            indexed_at=datetime.now(timezone.utc).isoformat(),
+            indexed_at=datetime.now(UTC).isoformat(),
             chunk_count=1,
             chunk_ids=["c1"],
         )

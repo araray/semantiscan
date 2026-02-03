@@ -15,16 +15,16 @@ This provides ~100x speedup for re-indexing when only a few files change.
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from semantiscan.adapters.embedding import EmbeddingAdapter
     from semantiscan.adapters.storage import StorageAdapter
 
 from semantiscan.data_models import Chunk
-from semantiscan.models.indexing import ChangeSet, IndexState
 
 from .state import IndexStateManager
 
@@ -53,8 +53,8 @@ class IncrementalIndexResult:
     duration_seconds: float = 0.0
 
     # Details
-    failed_files: List[str] = field(default_factory=list)
-    error_message: Optional[str] = None
+    failed_files: list[str] = field(default_factory=list)
+    error_message: str | None = None
 
     def summary(self) -> str:
         """Human-readable summary."""
@@ -72,7 +72,7 @@ class IncrementalIndexResult:
 
 
 # Type alias for chunking function
-ChunkingFunction = Callable[[Path], List[Chunk]]
+ChunkingFunction = Callable[[Path], list[Chunk]]
 
 
 class IncrementalIndexer:
@@ -127,10 +127,10 @@ class IncrementalIndexer:
         self,
         collection: str,
         root_path: Path,
-        file_patterns: Optional[List[str]] = None,
-        exclude_patterns: Optional[List[str]] = None,
+        file_patterns: list[str] | None = None,
+        exclude_patterns: list[str] | None = None,
         force_full: bool = False,
-        progress_callback: Optional[Callable[[int, int, str], None]] = None,
+        progress_callback: Callable[[int, int, str], None] | None = None,
     ) -> IncrementalIndexResult:
         """
         Perform incremental indexing.
@@ -193,7 +193,7 @@ class IncrementalIndexer:
                         logger.error(f"Failed to delete chunks: {e}")
 
             # Step 5: Process new and modified files
-            pending_chunks: List[Chunk] = []
+            pending_chunks: list[Chunk] = []
 
             for file_path in changes.files_to_index:
                 current_work += 1
@@ -260,8 +260,8 @@ class IncrementalIndexer:
         self,
         collection: str,
         root_path: Path,
-        file_patterns: Optional[List[str]] = None,
-        exclude_patterns: Optional[List[str]] = None,
+        file_patterns: list[str] | None = None,
+        exclude_patterns: list[str] | None = None,
         force_full: bool = False,
     ) -> IncrementalIndexResult:
         """
@@ -298,7 +298,7 @@ class IncrementalIndexer:
                     result.chunks_deleted += len(all_deleted_chunks)
 
             # Process files
-            pending_chunks: List[Chunk] = []
+            pending_chunks: list[Chunk] = []
 
             for file_path in changes.files_to_index:
                 try:
@@ -351,9 +351,9 @@ class IncrementalIndexer:
     def _discover_files(
         self,
         root_path: Path,
-        include_patterns: Optional[List[str]],
-        exclude_patterns: Optional[List[str]],
-    ) -> List[Path]:
+        include_patterns: list[str] | None,
+        exclude_patterns: list[str] | None,
+    ) -> list[Path]:
         """Discover files matching patterns."""
         root_path = Path(root_path).resolve()
 
@@ -418,7 +418,7 @@ class IncrementalIndexer:
     async def _process_batch(
         self,
         collection: str,
-        chunks: List[Chunk],
+        chunks: list[Chunk],
     ) -> None:
         """Process a batch of chunks: embed and store."""
         if not chunks:
@@ -455,7 +455,7 @@ class IncrementalIndexer:
     def _process_batch_sync(
         self,
         collection: str,
-        chunks: List[Chunk],
+        chunks: list[Chunk],
     ) -> None:
         """Synchronous version of _process_batch."""
         if not chunks:

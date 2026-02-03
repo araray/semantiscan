@@ -14,10 +14,9 @@ change detection.
 import hashlib
 import json
 import logging
-import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 from semantiscan.models.indexing import ChangeSet, FileState, IndexState
 
@@ -72,7 +71,7 @@ class IndexStateManager:
         self.state_dir.mkdir(parents=True, exist_ok=True)
 
         # Cache loaded states
-        self._states: Dict[str, IndexState] = {}
+        self._states: dict[str, IndexState] = {}
 
     # -------------------------------------------------------------------------
     # State File Management
@@ -84,7 +83,7 @@ class IndexStateManager:
         safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in collection)
         return self.state_dir / f"{safe_name}.json"
 
-    def load_state(self, collection: str) -> Optional[IndexState]:
+    def load_state(self, collection: str) -> IndexState | None:
         """
         Load state for a collection from disk.
 
@@ -105,7 +104,7 @@ class IndexStateManager:
             return None
 
         try:
-            with open(state_file, "r", encoding="utf-8") as f:
+            with open(state_file, encoding="utf-8") as f:
                 data = json.load(f)
 
             state = IndexState.from_dict(data)
@@ -135,7 +134,7 @@ class IndexStateManager:
 
         # Update counts and timestamp
         state.update_counts()
-        state.last_indexed = datetime.now(timezone.utc).isoformat()
+        state.last_indexed = datetime.now(UTC).isoformat()
 
         try:
             data = state.to_dict()
@@ -174,7 +173,7 @@ class IndexStateManager:
         state = IndexState(
             collection=collection,
             root_path=str(Path(root_path).resolve()),
-            last_indexed=datetime.now(timezone.utc).isoformat(),
+            last_indexed=datetime.now(UTC).isoformat(),
             file_count=0,
             chunk_count=0,
             files={},
@@ -208,13 +207,13 @@ class IndexStateManager:
             logger.error(f"Failed to delete state for {collection}: {e}")
             return False
 
-    def list_collections(self) -> List[str]:
+    def list_collections(self) -> list[str]:
         """List all collections with saved state."""
         collections = []
 
         for state_file in self.state_dir.glob("*.json"):
             try:
-                with open(state_file, "r", encoding="utf-8") as f:
+                with open(state_file, encoding="utf-8") as f:
                     data = json.load(f)
                 collections.append(data.get("collection", state_file.stem))
             except Exception:
@@ -261,8 +260,8 @@ class IndexStateManager:
 
     def detect_changes(
         self,
-        state: Optional[IndexState],
-        current_files: List[Path],
+        state: IndexState | None,
+        current_files: list[Path],
     ) -> ChangeSet:
         """
         Detect file changes since last index.
@@ -342,7 +341,7 @@ class IndexStateManager:
         self,
         state: IndexState,
         file_path: Path,
-        chunk_ids: List[str],
+        chunk_ids: list[str],
     ) -> None:
         """
         Update state after indexing a file.
@@ -363,7 +362,7 @@ class IndexStateManager:
                 content_hash=content_hash,
                 size_bytes=stat.st_size,
                 modified_at=datetime.fromtimestamp(stat.st_mtime).isoformat(),
-                indexed_at=datetime.now(timezone.utc).isoformat(),
+                indexed_at=datetime.now(UTC).isoformat(),
                 chunk_count=len(chunk_ids),
                 chunk_ids=list(chunk_ids),
             )
@@ -375,7 +374,7 @@ class IndexStateManager:
         self,
         state: IndexState,
         file_path: Path,
-    ) -> List[str]:
+    ) -> list[str]:
         """
         Remove file from state and return its chunk IDs.
 
@@ -410,7 +409,7 @@ class IndexStateManager:
         self,
         state: IndexState,
         file_path: Path,
-    ) -> List[str]:
+    ) -> list[str]:
         """
         Get chunk IDs for a file.
 
@@ -432,7 +431,7 @@ class IndexStateManager:
     # Statistics
     # -------------------------------------------------------------------------
 
-    def get_stats(self, collection: str) -> Dict[str, Any]:
+    def get_stats(self, collection: str) -> dict[str, Any]:
         """
         Get statistics for a collection.
 
@@ -448,7 +447,7 @@ class IndexStateManager:
             return {"exists": False}
 
         # Calculate some additional stats
-        extensions: Dict[str, int] = {}
+        extensions: dict[str, int] = {}
         for file_state in state.files.values():
             ext = Path(file_state.path).suffix.lower() or "(no extension)"
             extensions[ext] = extensions.get(ext, 0) + 1

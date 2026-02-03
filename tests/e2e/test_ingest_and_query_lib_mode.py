@@ -12,18 +12,19 @@ This confirms the RAG engine behaves when used as a pure library, independent
 of llmchat.
 """
 
-import pytest
-import tempfile
 import shutil
+import tempfile
+from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Union, AsyncGenerator
-from unittest.mock import Mock
+from typing import Any
+
+import pytest
+
+from semantiscan.data_models import RetrievedChunk
 
 # Import semantiscan components
 from semantiscan.pipelines.ingest import IngestionPipeline
 from semantiscan.pipelines.query import QueryPipeline
-from semantiscan.data_models import RetrievedChunk
-
 
 # ==============================================================================
 # Mock LLMCore for Testing
@@ -46,15 +47,15 @@ class MockLLMCore:
         self,
         message: str,
         *,
-        session_id: Optional[str] = None,
-        system_message: Optional[str] = None,
-        provider_name: Optional[str] = None,
-        model_name: Optional[str] = None,
+        session_id: str | None = None,
+        system_message: str | None = None,
+        provider_name: str | None = None,
+        model_name: str | None = None,
         stream: bool = False,
         save_session: bool = True,
         enable_rag: bool = False,
         **kwargs
-    ) -> Union[str, AsyncGenerator[str, None]]:
+    ) -> str | AsyncGenerator[str, None]:
         """
         Mock chat method that records calls and returns a simple response.
 
@@ -112,7 +113,7 @@ def temp_db_dir():
 
 
 @pytest.fixture
-def minimal_config(temp_db_dir) -> Dict[str, Any]:
+def minimal_config(temp_db_dir) -> dict[str, Any]:
     """
     Creates a minimal valid configuration for testing.
 
@@ -359,7 +360,7 @@ class TestLibraryModeE2E:
             assert len(context_str) > 0, "Context string should not be empty"
 
         print(f"\n✓ All {len(chunks)} chunks have correct structure")
-        print(f"✓ to_context_string() method works correctly")
+        print("✓ to_context_string() method works correctly")
 
     def test_query_retrieval_with_metadata_filter(
         self,
@@ -541,7 +542,7 @@ class TestLLMChatIntegrationPattern:
         assert all("source" in item for item in staged_items), "All items should have source"
 
         print(f"✓ Created {len(staged_items)} explicitly_staged_items")
-        print(f"✓ All items have required fields for llmcore integration")
+        print("✓ All items have required fields for llmcore integration")
 
 # ==============================================================================
 # Performance and Sanity Tests

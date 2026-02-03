@@ -9,7 +9,7 @@ changes for efficient re-indexing operations.
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 
 @dataclass
@@ -36,14 +36,14 @@ class FileState:
     modified_at: str
     indexed_at: str
     chunk_count: int
-    chunk_ids: List[str] = field(default_factory=list)
+    chunk_ids: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "FileState":
+    def from_dict(cls, data: dict[str, Any]) -> "FileState":
         """Create from dictionary."""
         return cls(
             path=data["path"],
@@ -89,7 +89,7 @@ class FileState:
             # This is done by the caller with compute_hash
             return False
 
-        except (OSError, IOError):
+        except OSError:
             return False
 
 
@@ -117,11 +117,11 @@ class IndexState:
     last_indexed: str
     file_count: int
     chunk_count: int
-    files: Dict[str, FileState] = field(default_factory=dict)
+    files: dict[str, FileState] = field(default_factory=dict)
     version: int = 1
-    config_hash: Optional[str] = None
+    config_hash: str | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         return {
             "collection": self.collection,
@@ -135,7 +135,7 @@ class IndexState:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "IndexState":
+    def from_dict(cls, data: dict[str, Any]) -> "IndexState":
         """Create from dictionary."""
         files = {}
         for path, file_dict in data.get("files", {}).items():
@@ -157,14 +157,14 @@ class IndexState:
         self.file_count = len(self.files)
         self.chunk_count = sum(f.chunk_count for f in self.files.values())
 
-    def get_all_chunk_ids(self) -> Set[str]:
+    def get_all_chunk_ids(self) -> set[str]:
         """Get set of all chunk IDs in this index."""
         ids = set()
         for file_state in self.files.values():
             ids.update(file_state.chunk_ids)
         return ids
 
-    def get_files_by_extension(self, extension: str) -> List[FileState]:
+    def get_files_by_extension(self, extension: str) -> list[FileState]:
         """Get all files with given extension."""
         return [f for f in self.files.values() if f.path.endswith(extension)]
 
@@ -183,13 +183,13 @@ class ChangeSet:
         unchanged_files: Files that haven't changed
     """
 
-    new_files: List[Path] = field(default_factory=list)
-    modified_files: List[Path] = field(default_factory=list)
-    deleted_files: List[Path] = field(default_factory=list)
-    unchanged_files: List[Path] = field(default_factory=list)
+    new_files: list[Path] = field(default_factory=list)
+    modified_files: list[Path] = field(default_factory=list)
+    deleted_files: list[Path] = field(default_factory=list)
+    unchanged_files: list[Path] = field(default_factory=list)
 
     @property
-    def files_to_index(self) -> List[Path]:
+    def files_to_index(self) -> list[Path]:
         """Files that need (re-)indexing."""
         return self.new_files + self.modified_files
 
@@ -225,7 +225,7 @@ class ChangeSet:
 
         return ", ".join(parts)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         return {
             "new_files": [str(p) for p in self.new_files],

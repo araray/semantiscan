@@ -7,7 +7,7 @@ and other utility operations used by the query pipeline.
 """
 
 import logging
-from typing import Optional, Callable
+from collections.abc import Callable
 
 # Import tokenizer library (optional)
 try:
@@ -19,9 +19,9 @@ logger = logging.getLogger(__name__)
 
 
 def get_tokenizer(
-    tokenizer_name: Optional[str],
-    model_name: Optional[str] = None
-) -> Optional[Callable[[str], int]]:
+    tokenizer_name: str | None,
+    model_name: str | None = None
+) -> Callable[[str], int] | None:
     """
     Gets a tokenizer function for estimating token counts, preferring tiktoken if available.
 

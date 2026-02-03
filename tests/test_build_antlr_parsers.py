@@ -13,13 +13,12 @@ These tests verify:
 All subprocess calls are mocked to avoid actual Java/ANTLR execution.
 """
 
-import pytest
-from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock, call
 import subprocess
 import sys
-import tempfile
-import shutil
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
 
 # Mock the module before importing to avoid issues with missing dependencies
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts"))
@@ -205,7 +204,7 @@ class TestPython3TransformScript:
     @patch('subprocess.run')
     def test_run_python3_transform_success(self, mock_run, tmp_path):
         """Test successful Python3 transformation."""
-        from build_antlr_parsers import run_python3_transform_script, PROJECT_ROOT
+        from build_antlr_parsers import run_python3_transform_script
 
         # Create mock transform script
         script_dir = tmp_path / "scripts" / "Python3"
@@ -484,7 +483,7 @@ class TestCrossPlatformBehavior:
 
     def test_pathlib_usage(self):
         """Verify that pathlib.Path is used throughout the module."""
-        from build_antlr_parsers import PROJECT_ROOT, GRAMMAR_DIR, OUTPUT_DIR
+        from build_antlr_parsers import GRAMMAR_DIR, OUTPUT_DIR, PROJECT_ROOT
 
         # Verify these are Path objects
         assert isinstance(PROJECT_ROOT, Path)
@@ -523,8 +522,9 @@ class TestErrorMessagesAndLogging:
     @patch('shutil.which')
     def test_java_not_found_error_message(self, mock_which, caplog):
         """Test that Java not found produces helpful error message."""
-        from build_antlr_parsers import find_java_executable
         import logging
+
+        from build_antlr_parsers import find_java_executable
 
         mock_which.return_value = None
 
@@ -539,8 +539,9 @@ class TestErrorMessagesAndLogging:
     @patch('subprocess.run')
     def test_antlr_failure_error_details(self, mock_run, tmp_path, caplog):
         """Test that ANTLR failures log detailed error information."""
-        from build_antlr_parsers import generate_parser_for_language
         import logging
+
+        from build_antlr_parsers import generate_parser_for_language
 
         with patch('build_antlr_parsers.OUTPUT_DIR', tmp_path):
             with patch('build_antlr_parsers.PROJECT_ROOT', tmp_path):

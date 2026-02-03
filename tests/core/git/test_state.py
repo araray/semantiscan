@@ -1,9 +1,7 @@
 # tests/core/git/test_state.py
 """Tests for ingestion state tracking."""
 
-import json
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
 
 import pytest
 
@@ -20,7 +18,7 @@ class TestIngestionRecord:
 
     def test_basic_creation(self):
         """Test creating a basic record."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         record = IngestionRecord(
             commit_sha="abc123",
             ingested_at=now,
@@ -36,7 +34,7 @@ class TestIngestionRecord:
 
     def test_to_dict(self):
         """Test serialization to dictionary."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         record = IngestionRecord(
             commit_sha="def456",
             ingested_at=now,
@@ -105,7 +103,7 @@ class TestIngestionState:
         """Test has_previous_ingestion after adding record."""
         record = IngestionRecord(
             commit_sha="first123",
-            ingested_at=datetime.now(tz=timezone.utc),
+            ingested_at=datetime.now(tz=UTC),
             files_processed=10,
             chunks_created=50,
         )
@@ -115,7 +113,7 @@ class TestIngestionState:
 
     def test_add_ingestion_record(self, sample_state):
         """Test adding an ingestion record."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         record = IngestionRecord(
             commit_sha="added123",
             ingested_at=now,
@@ -136,7 +134,7 @@ class TestIngestionState:
         for i in range(5):
             record = IngestionRecord(
                 commit_sha=f"commit{i}",
-                ingested_at=datetime.now(tz=timezone.utc),
+                ingested_at=datetime.now(tz=UTC),
                 files_processed=10,
                 chunks_created=50,
             )
@@ -151,7 +149,7 @@ class TestIngestionState:
         for i in range(150):
             record = IngestionRecord(
                 commit_sha=f"commit{i}",
-                ingested_at=datetime.now(tz=timezone.utc),
+                ingested_at=datetime.now(tz=UTC),
                 files_processed=1,
                 chunks_created=5,
             )
@@ -168,7 +166,7 @@ class TestIngestionState:
 
         record = IngestionRecord(
             commit_sha="last123",
-            ingested_at=datetime.now(tz=timezone.utc),
+            ingested_at=datetime.now(tz=UTC),
             files_processed=5,
             chunks_created=25,
         )
@@ -181,7 +179,7 @@ class TestIngestionState:
         """Test serialization to dictionary."""
         record = IngestionRecord(
             commit_sha="dict123",
-            ingested_at=datetime.now(tz=timezone.utc),
+            ingested_at=datetime.now(tz=UTC),
             files_processed=20,
             chunks_created=100,
         )
@@ -258,7 +256,7 @@ class TestStateStore:
 
         record = IngestionRecord(
             commit_sha="save123",
-            ingested_at=datetime.now(tz=timezone.utc),
+            ingested_at=datetime.now(tz=UTC),
             files_processed=25,
             chunks_created=125,
         )
@@ -341,7 +339,7 @@ class TestStateStore:
         )
         record = IngestionRecord(
             commit_sha="existing123",
-            ingested_at=datetime.now(tz=timezone.utc),
+            ingested_at=datetime.now(tz=UTC),
             files_processed=100,
             chunks_created=500,
         )

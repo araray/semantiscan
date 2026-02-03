@@ -8,13 +8,13 @@ and error messages in both text and JSON formats.
 
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
 def format_retrieved_context(
-    chunks_with_metadata: List[Dict[str, Any]], show_sources_in_text: bool = True
+    chunks_with_metadata: list[dict[str, Any]], show_sources_in_text: bool = True
 ) -> str:
     """
     Formats retrieved chunks into a context string for the LLM.
@@ -77,8 +77,8 @@ def format_retrieved_context(
 def format_response_text(
     answer: str,
     query_original: str,
-    query_rewritten: Optional[str],
-    sources: List[Dict[str, Any]],
+    query_rewritten: str | None,
+    sources: list[dict[str, Any]],
     show_sources: bool = True,
 ) -> str:
     """
@@ -133,7 +133,7 @@ def format_response_text(
 
 
 def format_response_json(
-    answer: str, query_original: str, query_rewritten: Optional[str], sources: List[Dict[str, Any]]
+    answer: str, query_original: str, query_rewritten: str | None, sources: list[dict[str, Any]]
 ) -> str:
     """
     Formats the complete response in JSON format.
@@ -180,7 +180,7 @@ def format_response_json(
 
 
 def format_error_response(
-    error_message: str, format: str, query_original: str, query_rewritten: Optional[str] = None
+    error_message: str, format: str, query_original: str, query_rewritten: str | None = None
 ) -> str:
     """
     Formats an error response in the requested format.
@@ -210,7 +210,7 @@ def format_error_response(
         return f"\nError: {error_message}"
 
 
-def prepare_sources_for_output(chunks_with_metadata: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def prepare_sources_for_output(chunks_with_metadata: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     Prepares source chunk data for inclusion in output.
 

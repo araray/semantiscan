@@ -8,9 +8,9 @@ to code chunks for enhanced retrieval and provenance tracking.
 Phase 8 Implementation - UNIFIED_IMPLEMENTATION_PLAN.md Section 10
 """
 
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -37,9 +37,9 @@ class BlameLine:
     author_email: str
     author_date: datetime
     line_content: str
-    original_line_number: Optional[int] = None
+    original_line_number: int | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
             "line_number": self.line_number,
@@ -52,13 +52,13 @@ class BlameLine:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "BlameLine":
+    def from_dict(cls, data: dict[str, Any]) -> "BlameLine":
         """Create from dictionary."""
         author_date = data.get("author_date")
         if isinstance(author_date, str):
             author_date = datetime.fromisoformat(author_date)
         elif author_date is None:
-            author_date = datetime.now(tz=timezone.utc)
+            author_date = datetime.now(tz=UTC)
 
         return cls(
             line_number=data["line_number"],
@@ -102,7 +102,7 @@ class GitCommit:
     committer_email: str
     committer_date: datetime
     message: str
-    parent_shas: List[str] = field(default_factory=list)
+    parent_shas: list[str] = field(default_factory=list)
 
     @property
     def short_sha(self) -> str:
@@ -121,7 +121,7 @@ class GitCommit:
         """Check if this is a merge commit (has multiple parents)."""
         return len(self.parent_shas) > 1
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
             "sha": self.sha,
@@ -139,7 +139,7 @@ class GitCommit:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "GitCommit":
+    def from_dict(cls, data: dict[str, Any]) -> "GitCommit":
         """Create from dictionary."""
 
         def parse_date(val: Any) -> datetime:
@@ -147,7 +147,7 @@ class GitCommit:
                 return val
             if isinstance(val, str):
                 return datetime.fromisoformat(val)
-            return datetime.now(tz=timezone.utc)
+            return datetime.now(tz=UTC)
 
         return cls(
             sha=data.get("sha", data.get("commit_hash", "")),
@@ -162,7 +162,7 @@ class GitCommit:
         )
 
     @classmethod
-    def from_extractor_dict(cls, data: Dict[str, Any]) -> "GitCommit":
+    def from_extractor_dict(cls, data: dict[str, Any]) -> "GitCommit":
         """
         Create from git extractor output format.
 
@@ -172,10 +172,10 @@ class GitCommit:
             sha=data.get("commit_hash", ""),
             author=data.get("author_name", "Unknown"),
             author_email=data.get("author_email", ""),
-            author_date=data.get("commit_date", datetime.now(tz=timezone.utc)),
+            author_date=data.get("commit_date", datetime.now(tz=UTC)),
             committer=data.get("committer_name", "Unknown"),
             committer_email=data.get("committer_email", ""),
-            committer_date=data.get("committer_date", datetime.now(tz=timezone.utc)),
+            committer_date=data.get("committer_date", datetime.now(tz=UTC)),
             message=data.get("message", ""),
             parent_shas=data.get("parent_hashes", []),
         )
@@ -208,12 +208,12 @@ class GitContext:
     author_date: datetime
     message: str
     file_path: str
-    commit_full_sha: Optional[str] = None
-    file_status: Optional[str] = None  # A=Added, M=Modified, D=Deleted, R=Renamed
+    commit_full_sha: str | None = None
+    file_status: str | None = None  # A=Added, M=Modified, D=Deleted, R=Renamed
     line_range: tuple[int, int] = field(default=(0, 0))
-    blame_info: Optional[List[BlameLine]] = None
-    branch: Optional[str] = None
-    repo_name: Optional[str] = None
+    blame_info: list[BlameLine] | None = None
+    branch: str | None = None
+    repo_name: str | None = None
 
     def __post_init__(self):
         """Ensure commit_full_sha is set if only commit_sha provided."""
@@ -236,13 +236,13 @@ class GitContext:
         return self.blame_info is not None and len(self.blame_info) > 0
 
     @property
-    def unique_authors_in_blame(self) -> List[str]:
+    def unique_authors_in_blame(self) -> list[str]:
         """Get list of unique authors from blame info."""
         if not self.blame_info:
             return []
         return list(set(bl.author for bl in self.blame_info))
 
-    def to_metadata(self) -> Dict[str, Any]:
+    def to_metadata(self) -> dict[str, Any]:
         """
         Convert to metadata dict for storage.
 
@@ -274,7 +274,7 @@ class GitContext:
 
         return metadata
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to full dictionary for serialization."""
         result = {
             "commit_sha": self.commit_sha,
@@ -295,7 +295,7 @@ class GitContext:
         return result
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "GitContext":
+    def from_dict(cls, data: dict[str, Any]) -> "GitContext":
         """Create from dictionary."""
         blame_info = None
         if "blame_info" in data and data["blame_info"]:
@@ -305,7 +305,7 @@ class GitContext:
         if isinstance(author_date, str):
             author_date = datetime.fromisoformat(author_date)
         elif author_date is None:
-            author_date = datetime.now(tz=timezone.utc)
+            author_date = datetime.now(tz=UTC)
 
         line_range = data.get("line_range", (0, 0))
         if isinstance(line_range, list):
@@ -330,11 +330,11 @@ class GitContext:
         cls,
         commit: GitCommit,
         file_path: str,
-        file_status: Optional[str] = None,
+        file_status: str | None = None,
         line_range: tuple[int, int] = (0, 0),
-        blame_info: Optional[List[BlameLine]] = None,
-        branch: Optional[str] = None,
-        repo_name: Optional[str] = None,
+        blame_info: list[BlameLine] | None = None,
+        branch: str | None = None,
+        repo_name: str | None = None,
     ) -> "GitContext":
         """
         Create GitContext from a GitCommit and file info.
@@ -383,16 +383,16 @@ class FileToIngest:
 
     path: str
     relative_path: str
-    content: Optional[str] = None
-    git_context: Optional[GitContext] = None
-    status: Optional[str] = None  # A=Added, M=Modified, D=Deleted
+    content: str | None = None
+    git_context: GitContext | None = None
+    status: str | None = None  # A=Added, M=Modified, D=Deleted
 
     @property
     def is_deleted(self) -> bool:
         """Check if file was deleted (should skip content reading)."""
         return self.status == "D"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         return {
             "path": self.path,

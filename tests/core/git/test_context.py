@@ -1,7 +1,7 @@
 # tests/core/git/test_context.py
 """Tests for Git context dataclasses."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -18,7 +18,7 @@ class TestBlameLine:
 
     def test_basic_creation(self):
         """Test creating a basic BlameLine."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         bl = BlameLine(
             line_number=10,
             commit_sha="abc12345",
@@ -36,7 +36,7 @@ class TestBlameLine:
 
     def test_to_dict(self):
         """Test BlameLine serialization to dict."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         bl = BlameLine(
             line_number=5,
             commit_sha="def67890",
@@ -75,7 +75,7 @@ class TestBlameLine:
             commit_sha="aaaaaaaa",
             author="Test",
             author_email="t@t.com",
-            author_date=datetime.now(tz=timezone.utc),
+            author_date=datetime.now(tz=UTC),
             line_content="pass",
         )
 
@@ -93,10 +93,10 @@ class TestGitCommit:
             sha="a" * 40,
             author="Test Author",
             author_email="test@example.com",
-            author_date=datetime(2025, 1, 15, 10, 0, 0, tzinfo=timezone.utc),
+            author_date=datetime(2025, 1, 15, 10, 0, 0, tzinfo=UTC),
             committer="Test Committer",
             committer_email="committer@example.com",
-            committer_date=datetime(2025, 1, 15, 10, 5, 0, tzinfo=timezone.utc),
+            committer_date=datetime(2025, 1, 15, 10, 5, 0, tzinfo=UTC),
             message="feat: Add new feature\n\nDetailed description here.",
             parent_shas=["b" * 40],
         )
@@ -116,10 +116,10 @@ class TestGitCommit:
             sha="x" * 40,
             author="A",
             author_email="a@a.com",
-            author_date=datetime.now(tz=timezone.utc),
+            author_date=datetime.now(tz=UTC),
             committer="C",
             committer_email="c@c.com",
-            committer_date=datetime.now(tz=timezone.utc),
+            committer_date=datetime.now(tz=UTC),
             message="",
         )
         assert commit.subject == ""
@@ -134,10 +134,10 @@ class TestGitCommit:
             sha="m" * 40,
             author="A",
             author_email="a@a.com",
-            author_date=datetime.now(tz=timezone.utc),
+            author_date=datetime.now(tz=UTC),
             committer="C",
             committer_email="c@c.com",
-            committer_date=datetime.now(tz=timezone.utc),
+            committer_date=datetime.now(tz=UTC),
             message="Merge branch",
             parent_shas=["p1" + "0" * 38, "p2" + "0" * 38],
         )
@@ -178,10 +178,10 @@ class TestGitCommit:
             "commit_hash": "e" * 40,
             "author_name": "Extractor Author",
             "author_email": "ext@example.com",
-            "commit_date": datetime(2025, 1, 15, tzinfo=timezone.utc),
+            "commit_date": datetime(2025, 1, 15, tzinfo=UTC),
             "committer_name": "Ext Committer",
             "committer_email": "extc@example.com",
-            "committer_date": datetime(2025, 1, 15, tzinfo=timezone.utc),
+            "committer_date": datetime(2025, 1, 15, tzinfo=UTC),
             "message": "extractor commit",
             "parent_hashes": ["p" * 40],
         }
@@ -201,7 +201,7 @@ class TestGitContext:
         return GitContext(
             commit_sha="abcd1234",
             author="Context Author",
-            author_date=datetime(2025, 1, 15, 10, 0, 0, tzinfo=timezone.utc),
+            author_date=datetime(2025, 1, 15, 10, 0, 0, tzinfo=UTC),
             message="Fix important bug in the authentication module",
             file_path="src/auth/login.py",
             file_status="M",
@@ -222,7 +222,7 @@ class TestGitContext:
         ctx = GitContext(
             commit_sha="12345678",
             author="A",
-            author_date=datetime.now(tz=timezone.utc),
+            author_date=datetime.now(tz=UTC),
             message=long_message,
             file_path="test.py",
         )
@@ -246,7 +246,7 @@ class TestGitContext:
                 commit_sha="bl123456",
                 author="Blame Author",
                 author_email="blame@example.com",
-                author_date=datetime.now(tz=timezone.utc),
+                author_date=datetime.now(tz=UTC),
                 line_content="code",
             )
         ]
@@ -257,14 +257,14 @@ class TestGitContext:
         ctx = GitContext(
             commit_sha="12345678",
             author="A",
-            author_date=datetime.now(tz=timezone.utc),
+            author_date=datetime.now(tz=UTC),
             message="test",
             file_path="test.py",
         )
         ctx.blame_info = [
-            BlameLine(1, "a1", "Author1", "a1@test.com", datetime.now(tz=timezone.utc), "line1"),
-            BlameLine(2, "a2", "Author2", "a2@test.com", datetime.now(tz=timezone.utc), "line2"),
-            BlameLine(3, "a3", "Author1", "a1@test.com", datetime.now(tz=timezone.utc), "line3"),
+            BlameLine(1, "a1", "Author1", "a1@test.com", datetime.now(tz=UTC), "line1"),
+            BlameLine(2, "a2", "Author2", "a2@test.com", datetime.now(tz=UTC), "line2"),
+            BlameLine(3, "a3", "Author1", "a1@test.com", datetime.now(tz=UTC), "line3"),
         ]
 
         authors = ctx.unique_authors_in_blame
@@ -314,10 +314,10 @@ class TestGitContext:
             sha="f" * 40,
             author="Commit Author",
             author_email="ca@test.com",
-            author_date=datetime(2025, 1, 15, tzinfo=timezone.utc),
+            author_date=datetime(2025, 1, 15, tzinfo=UTC),
             committer="CC",
             committer_email="cc@test.com",
-            committer_date=datetime(2025, 1, 15, tzinfo=timezone.utc),
+            committer_date=datetime(2025, 1, 15, tzinfo=UTC),
             message="commit message",
         )
 
@@ -391,7 +391,7 @@ class TestFileToIngest:
         ctx = GitContext(
             commit_sha="ctx12345",
             author="CTX",
-            author_date=datetime.now(tz=timezone.utc),
+            author_date=datetime.now(tz=UTC),
             message="ctx msg",
             file_path="file.py",
         )

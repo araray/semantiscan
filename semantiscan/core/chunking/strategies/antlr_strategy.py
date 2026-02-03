@@ -11,8 +11,7 @@ For lightweight installation without ANTLR, use agnostic chunking strategies.
 import importlib
 import inspect
 import logging
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Type
+from typing import Any
 
 # --- Heavy Dependency: ANTLR4 ---
 # Made conditional to support lightweight installation
@@ -68,7 +67,7 @@ class SyntaxErrorListener(ErrorListener):
 
 
 # --- ANTLR Chunk Extractor (Listener Approach) ---
-class AntlrChunkExtractor(object):
+class AntlrChunkExtractor:
     """
     ANTLR Listener that extracts chunks based on entry points and adds parent scope metadata.
     Relies on ParseTreeWalker calling enterEveryRule. Specific enter/exit methods
@@ -80,15 +79,15 @@ class AntlrChunkExtractor(object):
         grammar_name: str,
         input_stream: InputStream,
         file_path: str,
-        entry_point_names: List[str],
+        entry_point_names: list[str],
     ):
         self.grammar_name = grammar_name
         self.input_stream = input_stream
         self.file_path = file_path
         self.entry_point_names_lower = {name.lower() for name in entry_point_names}
-        self.chunks: List[Chunk] = []
+        self.chunks: list[Chunk] = []
         self._current_chunk_id_counter = 0
-        self.scope_stack: List[str] = []
+        self.scope_stack: list[str] = []
         logger.debug(f"Extractor initialized for {grammar_name}, entry points: {entry_point_names}")
 
     def _get_original_text(self, ctx: ParserRuleContext) -> str:
@@ -120,7 +119,7 @@ class AntlrChunkExtractor(object):
                     logger.warning(
                         f"Start index {start_index} is beyond adjusted stop index {stop_index} after stream size check."
                     )
-                    return f"[Error extracting text - invalid range after size adjustment]"
+                    return "[Error extracting text - invalid range after size adjustment]"
 
             return self.input_stream.getText(start_index, stop_index)
         except AttributeError as ae:
@@ -338,7 +337,7 @@ class AntlrChunkExtractor(object):
 # --- Dynamic Loader & Main Function ---
 
 
-def dynamically_load_antlr_components(grammar_name: str) -> Optional[Tuple[Type, Type, Type]]:
+def dynamically_load_antlr_components(grammar_name: str) -> tuple[type, type, type] | None:
     """
     Loads the Lexer, Parser, and Listener base class for a given grammar name dynamically.
     Returns a tuple (LexerClass, ParserClass, ListenerBaseClass) or None if loading fails.
@@ -384,7 +383,7 @@ def dynamically_load_antlr_components(grammar_name: str) -> Optional[Tuple[Type,
         logger.error(
             f"Could not find generated ANTLR package for grammar '{grammar_name}'. Module path: {language_module_path}. Error: {e}"
         )
-        logger.error(f"Ensure parsers generated correctly using 'scripts/build_antlr_parsers.py'.")
+        logger.error("Ensure parsers generated correctly using 'scripts/build_antlr_parsers.py'.")
         return None
     except AttributeError as e:
         logger.error(
@@ -399,7 +398,7 @@ def dynamically_load_antlr_components(grammar_name: str) -> Optional[Tuple[Type,
         return None
 
 
-def chunk_with_antlr(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]:
+def chunk_with_antlr(content: str, file_path: str, params: dict[str, Any]) -> list[Chunk]:
     """Chunks code using a specified ANTLR grammar and entry points.
 
     Requires antlr4-python3-runtime to be installed.

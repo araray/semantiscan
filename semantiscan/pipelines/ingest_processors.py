@@ -9,12 +9,13 @@ This module contains the core processing functions for:
 """
 
 import logging
-from typing import List, Dict, Any, Optional, Callable
-from pathlib import Path
 import queue
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
-from semantiscan.data_models import Chunk
 from semantiscan.core.chunking.engine import ChunkingEngine
+from semantiscan.data_models import Chunk
 
 try:
     from rich.progress import Progress, TaskID
@@ -29,12 +30,12 @@ def process_file_for_chunks(
     file_abs_path: Path,
     file_rel_path: str,
     chunking_engine: ChunkingEngine,
-    commit_info: Optional[Dict[str, Any]],
+    commit_info: dict[str, Any] | None,
     repo_name: str,
     token_estimator: Callable[[str], int],
-    max_embedding_request_tokens: Optional[int],
+    max_embedding_request_tokens: int | None,
     sub_chunker
-) -> tuple[List[Chunk], int, int]:
+) -> tuple[list[Chunk], int, int]:
     """
     Processes a single file to generate chunks ready for embedding.
 
@@ -64,11 +65,11 @@ def process_file_for_chunks(
     """
     initial_chunk_count = 0
     sub_chunked_count = 0
-    processed_chunks: List[Chunk] = []
+    processed_chunks: list[Chunk] = []
 
     try:
         # Generate initial chunks using the chunking engine
-        initial_chunks: List[Chunk] = chunking_engine.chunk_file(str(file_abs_path))
+        initial_chunks: list[Chunk] = chunking_engine.chunk_file(str(file_abs_path))
         initial_chunk_count = len(initial_chunks)
 
         if not initial_chunks:
@@ -152,10 +153,10 @@ def process_file_for_chunks(
 
 def prepare_chunk_metadata(
     chunk: Chunk,
-    commit_info: Optional[Dict[str, Any]],
+    commit_info: dict[str, Any] | None,
     repo_name: str,
-    commit_hash: Optional[str]
-) -> Dict[str, Any]:
+    commit_hash: str | None
+) -> dict[str, Any]:
     """
     Prepares rich metadata for a chunk.
 
@@ -193,7 +194,7 @@ def prepare_chunk_metadata(
 
 def queue_chunk_for_embedding(
     chunk: Chunk,
-    rich_metadata: Dict[str, Any],
+    rich_metadata: dict[str, Any],
     embedding_queue: queue.Queue,
     max_queue_size: int = 1000
 ) -> bool:
@@ -240,18 +241,18 @@ def queue_chunk_for_embedding(
 
 def process_files_for_commit(
     repo_path: Path,
-    files_to_process: List[str],
-    commit_info: Optional[Dict[str, Any]],
+    files_to_process: list[str],
+    commit_info: dict[str, Any] | None,
     commit_hash: str,
     repo_name: str,
     chunking_engine: ChunkingEngine,
     token_estimator: Callable[[str], int],
-    max_embedding_request_tokens: Optional[int],
+    max_embedding_request_tokens: int | None,
     sub_chunker,
     embedding_queue: queue.Queue,
-    progress_context: Optional[Progress] = None,
-    file_task_id: Optional[TaskID] = None
-) -> Dict[str, int]:
+    progress_context: Progress | None = None,
+    file_task_id: TaskID | None = None
+) -> dict[str, int]:
     """
     Processes all files for a specific commit.
 
@@ -351,8 +352,8 @@ def process_files_for_commit(
 def analyze_commit_message(
     commit_hash: str,
     commit_message: str,
-    llm_prompt_template: Optional[str]
-) -> Optional[str]:
+    llm_prompt_template: str | None
+) -> str | None:
     """
     Analyzes a commit message using an LLM (currently disabled in Phase 2.1).
 
@@ -378,10 +379,10 @@ def analyze_commit_message(
 
 
 def extract_commit_metadata(
-    commit_data: Dict[str, Any],
+    commit_data: dict[str, Any],
     enable_llm_analysis: bool = False,
-    llm_prompt_template: Optional[str] = None
-) -> Dict[str, Any]:
+    llm_prompt_template: str | None = None
+) -> dict[str, Any]:
     """
     Extracts and enriches commit metadata.
 

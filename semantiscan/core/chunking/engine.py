@@ -1,8 +1,7 @@
 # semantiscan/core/chunking/engine.py
 import logging
-import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 # Import config and data models
 from semantiscan.config_models import ChunkingConfig
@@ -31,14 +30,14 @@ class ChunkingEngine:
 
     def _build_extension_map(self):
         """Builds a map from file extensions to strategy details for quick lookup."""
-        self.extension_map: Dict[str, Dict[str, Any]] = {}
+        self.extension_map: dict[str, dict[str, Any]] = {}
         strategies = self.config.strategies or {}
 
         for strategy_name, strategy_conf in strategies.items():
-            strategy_type: Optional[str] = None
-            func: Optional[callable] = None
-            params: Dict[str, Any] = {}
-            params_key: Optional[str] = None  # Key to look up in config.parameters
+            strategy_type: str | None = None
+            func: callable | None = None
+            params: dict[str, Any] = {}
+            params_key: str | None = None  # Key to look up in config.parameters
 
             if strategy_conf.grammar and strategy_conf.entry_points:
                 strategy_type = "antlr"
@@ -104,7 +103,7 @@ class ChunkingEngine:
         logger.info(f"Built extension map with {len(self.extension_map)} entries.")
         logger.debug(f"Extension map keys: {list(self.extension_map.keys())}")
 
-    def get_strategy(self, file_path: str) -> Optional[Tuple[callable, Dict[str, Any]]]:
+    def get_strategy(self, file_path: str) -> tuple[callable, dict[str, Any]] | None:
         """
         Determines the chunking function and parameters for a given file path.
 
@@ -144,7 +143,7 @@ class ChunkingEngine:
                 )
                 return None
 
-    def chunk_file(self, file_path: str) -> List[Chunk]:
+    def chunk_file(self, file_path: str) -> list[Chunk]:
         """
         Reads a file, determines the strategy, and chunks its content.
 
@@ -164,11 +163,11 @@ class ChunkingEngine:
         try:
             # Read file content (handle potential encoding issues)
             try:
-                with open(file_path, "r", encoding="utf-8") as f:
+                with open(file_path, encoding="utf-8") as f:
                     content = f.read()
             except UnicodeDecodeError:
                 logger.warning(f"UTF-8 decoding failed for {file_path}. Trying 'latin-1'.")
-                with open(file_path, "r", encoding="latin-1") as f:
+                with open(file_path, encoding="latin-1") as f:
                     content = f.read()
             except Exception as read_e:
                 logger.error(f"Failed to read file {file_path}: {read_e}", exc_info=True)

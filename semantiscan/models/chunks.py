@@ -9,7 +9,7 @@ and detailed source location tracking.
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 
 class ChunkType(str, Enum):
@@ -61,28 +61,28 @@ class ChunkMetadata:
     chunk_index: int = 0
     total_chunks: int = 0
     chunk_type: str = ChunkType.FALLBACK.value
-    name: Optional[str] = None
+    name: str | None = None
     start_line: int = 0
     end_line: int = 0
     start_byte: int = 0
     end_byte: int = 0
-    parent_class: Optional[str] = None
-    docstring: Optional[str] = None
-    signature: Optional[str] = None
-    imports_context: Optional[str] = None
-    part_number: Optional[int] = None
-    total_parts: Optional[int] = None
+    parent_class: str | None = None
+    docstring: str | None = None
+    signature: str | None = None
+    imports_context: str | None = None
+    part_number: int | None = None
+    total_parts: int | None = None
 
     # Additional metadata for extensibility
-    extra: Dict[str, Any] = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary, filtering None values."""
         result = asdict(self)
         return {k: v for k, v in result.items() if v is not None and k != "extra"}
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "ChunkMetadata":
+    def from_dict(cls, data: dict[str, Any]) -> "ChunkMetadata":
         """Create from dictionary."""
         # Extract known fields
         known_fields = {f.name for f in cls.__dataclass_fields__.values() if f.name != "extra"}
@@ -110,8 +110,8 @@ class ProcessedChunk:
     id: str
     content: str
     metadata: ChunkMetadata
-    embedding: Optional[List[float]] = None
-    hash: Optional[str] = None
+    embedding: list[float] | None = None
+    hash: str | None = None
 
     def __post_init__(self):
         """Compute hash if not provided."""
@@ -130,7 +130,7 @@ class ProcessedChunk:
         """Number of lines in the chunk."""
         return self.content.count("\n") + 1
 
-    def to_storage_dict(self) -> Dict[str, Any]:
+    def to_storage_dict(self) -> dict[str, Any]:
         """
         Convert to dictionary format for vector storage.
 
@@ -144,7 +144,7 @@ class ProcessedChunk:
         }
 
     @classmethod
-    def from_storage_dict(cls, data: Dict[str, Any]) -> "ProcessedChunk":
+    def from_storage_dict(cls, data: dict[str, Any]) -> "ProcessedChunk":
         """Create from storage dictionary."""
         return cls(
             id=data["id"],
@@ -173,7 +173,7 @@ class HierarchicalChunk:
 
     chunk: ProcessedChunk
     parent: Optional["HierarchicalChunk"] = None
-    children: List["HierarchicalChunk"] = field(default_factory=list)
+    children: list["HierarchicalChunk"] = field(default_factory=list)
     depth: int = 0
 
     @property
@@ -220,7 +220,7 @@ class HierarchicalChunk:
         context_parts.append(self.content)
         return "\n".join(context_parts)
 
-    def flatten(self) -> List[ProcessedChunk]:
+    def flatten(self) -> list[ProcessedChunk]:
         """
         Flatten hierarchy into list of chunks.
 

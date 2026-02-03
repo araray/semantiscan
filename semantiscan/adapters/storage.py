@@ -24,8 +24,7 @@ Usage:
 from __future__ import annotations
 
 import logging
-import os
-from typing import Any, Dict, List, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +40,8 @@ class StorageAdapterProtocol(Protocol):
     def create_collection(
         self,
         name: str,
-        metadata: Optional[Dict[str, Any]] = None,
-        embedding_dimension: Optional[int] = None,
+        metadata: dict[str, Any] | None = None,
+        embedding_dimension: int | None = None,
     ) -> bool:
         """Create a new collection.
 
@@ -67,7 +66,7 @@ class StorageAdapterProtocol(Protocol):
         """
         ...
 
-    def list_collections(self) -> List[str]:
+    def list_collections(self) -> list[str]:
         """List all collection names.
 
         Returns:
@@ -78,11 +77,11 @@ class StorageAdapterProtocol(Protocol):
     def add_documents(
         self,
         collection: str,
-        texts: List[str],
-        embeddings: List[List[float]],
-        metadata: Optional[List[Dict[str, Any]]] = None,
-        ids: Optional[List[str]] = None,
-    ) -> List[str]:
+        texts: list[str],
+        embeddings: list[list[float]],
+        metadata: list[dict[str, Any]] | None = None,
+        ids: list[str] | None = None,
+    ) -> list[str]:
         """Add documents to a collection.
 
         Args:
@@ -100,10 +99,10 @@ class StorageAdapterProtocol(Protocol):
     def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filter_metadata: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filter_metadata: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query similar documents.
 
         Args:
@@ -120,8 +119,8 @@ class StorageAdapterProtocol(Protocol):
     def delete_documents(
         self,
         collection: str,
-        ids: Optional[List[str]] = None,
-        filter_metadata: Optional[Dict[str, Any]] = None,
+        ids: list[str] | None = None,
+        filter_metadata: dict[str, Any] | None = None,
     ) -> int:
         """Delete documents from a collection.
 
@@ -135,7 +134,7 @@ class StorageAdapterProtocol(Protocol):
         """
         ...
 
-    def get_collection_stats(self, collection: str) -> Dict[str, Any]:
+    def get_collection_stats(self, collection: str) -> dict[str, Any]:
         """Get collection statistics.
 
         Args:
@@ -187,8 +186,8 @@ class LLMCoreStorageAdapter:
     def create_collection(
         self,
         name: str,
-        metadata: Optional[Dict[str, Any]] = None,
-        embedding_dimension: Optional[int] = None,
+        metadata: dict[str, Any] | None = None,
+        embedding_dimension: int | None = None,
     ) -> bool:
         """Create a collection via llmcore."""
         try:
@@ -226,7 +225,7 @@ class LLMCoreStorageAdapter:
             logger.error(f"Failed to delete collection {name}: {e}")
             raise
 
-    def list_collections(self) -> List[str]:
+    def list_collections(self) -> list[str]:
         """List all collections via llmcore."""
         try:
             if hasattr(self._storage_manager, "list_collections"):
@@ -247,11 +246,11 @@ class LLMCoreStorageAdapter:
     def add_documents(
         self,
         collection: str,
-        texts: List[str],
-        embeddings: List[List[float]],
-        metadata: Optional[List[Dict[str, Any]]] = None,
-        ids: Optional[List[str]] = None,
-    ) -> List[str]:
+        texts: list[str],
+        embeddings: list[list[float]],
+        metadata: list[dict[str, Any]] | None = None,
+        ids: list[str] | None = None,
+    ) -> list[str]:
         """Add documents via llmcore."""
         import uuid
 
@@ -295,10 +294,10 @@ class LLMCoreStorageAdapter:
     def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filter_metadata: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filter_metadata: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query similar documents via llmcore."""
         try:
             results = []
@@ -359,8 +358,8 @@ class LLMCoreStorageAdapter:
     def delete_documents(
         self,
         collection: str,
-        ids: Optional[List[str]] = None,
-        filter_metadata: Optional[Dict[str, Any]] = None,
+        ids: list[str] | None = None,
+        filter_metadata: dict[str, Any] | None = None,
     ) -> int:
         """Delete documents via llmcore."""
         try:
@@ -379,7 +378,7 @@ class LLMCoreStorageAdapter:
             logger.error(f"Failed to delete documents from {collection}: {e}")
             return 0
 
-    def get_collection_stats(self, collection: str) -> Dict[str, Any]:
+    def get_collection_stats(self, collection: str) -> dict[str, Any]:
         """Get collection stats via llmcore."""
         try:
             if hasattr(self._storage_manager, "get_collection"):
@@ -401,10 +400,10 @@ class LLMCoreStorageAdapter:
     async def query_async(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Async query interface (Phase 5 compatibility).
 
         Args:
@@ -429,8 +428,8 @@ class LLMCoreStorageAdapter:
     async def add_async(
         self,
         collection: str,
-        documents: List[Dict[str, Any]],
-    ) -> List[str]:
+        documents: list[dict[str, Any]],
+    ) -> list[str]:
         """Async add interface (Phase 5 compatibility).
 
         Takes a list of document dicts instead of separate lists.
@@ -455,7 +454,7 @@ class LLMCoreStorageAdapter:
     async def delete_async(
         self,
         collection: str,
-        ids: List[str],
+        ids: list[str],
     ) -> int:
         """Async delete interface (Phase 5 compatibility).
 
@@ -471,8 +470,8 @@ class LLMCoreStorageAdapter:
     def add(
         self,
         collection: str,
-        documents: List[Dict[str, Any]],
-    ) -> List[str]:
+        documents: list[dict[str, Any]],
+    ) -> list[str]:
         """Sync add with Phase 5 document format.
 
         Args:
@@ -495,7 +494,7 @@ class LLMCoreStorageAdapter:
     def delete(
         self,
         collection: str,
-        ids: List[str],
+        ids: list[str],
     ) -> int:
         """Sync delete (Phase 5 compatibility alias).
 
@@ -522,7 +521,7 @@ class StandaloneStorageAdapter:
 
     def __init__(
         self,
-        persist_directory: Optional[str] = None,
+        persist_directory: str | None = None,
         in_memory: bool = True,
     ) -> None:
         """Initialize the standalone storage adapter.
@@ -564,8 +563,8 @@ class StandaloneStorageAdapter:
     def create_collection(
         self,
         name: str,
-        metadata: Optional[Dict[str, Any]] = None,
-        embedding_dimension: Optional[int] = None,
+        metadata: dict[str, Any] | None = None,
+        embedding_dimension: int | None = None,
     ) -> bool:
         """Create a collection in ChromaDB."""
         try:
@@ -595,7 +594,7 @@ class StandaloneStorageAdapter:
             logger.error(f"Failed to delete collection {name}: {e}")
             raise
 
-    def list_collections(self) -> List[str]:
+    def list_collections(self) -> list[str]:
         """List all collections in ChromaDB."""
         try:
             collections = self.client.list_collections()
@@ -607,11 +606,11 @@ class StandaloneStorageAdapter:
     def add_documents(
         self,
         collection: str,
-        texts: List[str],
-        embeddings: List[List[float]],
-        metadata: Optional[List[Dict[str, Any]]] = None,
-        ids: Optional[List[str]] = None,
-    ) -> List[str]:
+        texts: list[str],
+        embeddings: list[list[float]],
+        metadata: list[dict[str, Any]] | None = None,
+        ids: list[str] | None = None,
+    ) -> list[str]:
         """Add documents to a ChromaDB collection."""
         import uuid
 
@@ -637,10 +636,10 @@ class StandaloneStorageAdapter:
     def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filter_metadata: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filter_metadata: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query similar documents from ChromaDB."""
         try:
             coll = self.client.get_collection(collection)
@@ -674,8 +673,8 @@ class StandaloneStorageAdapter:
     def delete_documents(
         self,
         collection: str,
-        ids: Optional[List[str]] = None,
-        filter_metadata: Optional[Dict[str, Any]] = None,
+        ids: list[str] | None = None,
+        filter_metadata: dict[str, Any] | None = None,
     ) -> int:
         """Delete documents from ChromaDB collection."""
         try:
@@ -686,7 +685,7 @@ class StandaloneStorageAdapter:
             logger.error(f"Failed to delete documents from {collection}: {e}")
             return 0
 
-    def get_collection_stats(self, collection: str) -> Dict[str, Any]:
+    def get_collection_stats(self, collection: str) -> dict[str, Any]:
         """Get collection statistics from ChromaDB."""
         try:
             coll = self.client.get_collection(collection)
@@ -706,10 +705,10 @@ class StandaloneStorageAdapter:
     async def query_async(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Async query interface (Phase 5 compatibility).
 
         Args:
@@ -732,8 +731,8 @@ class StandaloneStorageAdapter:
     async def add_async(
         self,
         collection: str,
-        documents: List[Dict[str, Any]],
-    ) -> List[str]:
+        documents: list[dict[str, Any]],
+    ) -> list[str]:
         """Async add interface (Phase 5 compatibility).
 
         Args:
@@ -756,7 +755,7 @@ class StandaloneStorageAdapter:
     async def delete_async(
         self,
         collection: str,
-        ids: List[str],
+        ids: list[str],
     ) -> int:
         """Async delete interface (Phase 5 compatibility).
 
@@ -772,8 +771,8 @@ class StandaloneStorageAdapter:
     def add(
         self,
         collection: str,
-        documents: List[Dict[str, Any]],
-    ) -> List[str]:
+        documents: list[dict[str, Any]],
+    ) -> list[str]:
         """Sync add with Phase 5 document format.
 
         Args:
@@ -796,7 +795,7 @@ class StandaloneStorageAdapter:
     def delete(
         self,
         collection: str,
-        ids: List[str],
+        ids: list[str],
     ) -> int:
         """Sync delete (Phase 5 compatibility alias).
 
@@ -811,8 +810,8 @@ class StandaloneStorageAdapter:
 
 
 def get_storage_adapter(
-    llmcore_instance: Optional[Any] = None,
-    persist_directory: Optional[str] = None,
+    llmcore_instance: Any | None = None,
+    persist_directory: str | None = None,
     in_memory: bool = True,
 ) -> StorageAdapterProtocol:
     """Factory function to get the appropriate storage adapter.

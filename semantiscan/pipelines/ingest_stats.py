@@ -8,7 +8,7 @@ functionality with rich console formatting.
 
 import logging
 import time
-from typing import List, Optional
+
 from rich.console import Console
 from rich.table import Table
 
@@ -144,7 +144,7 @@ class IngestionStats:
             self.files_with_errors_total > self.processed_files_total * 0.1  # >10% error rate
         )
 
-    def log_summary(self, console: Optional[Console] = None):
+    def log_summary(self, console: Console | None = None):
         """
         Logs and displays a comprehensive summary of the ingestion run.
 

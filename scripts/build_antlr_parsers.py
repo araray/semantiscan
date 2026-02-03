@@ -17,14 +17,13 @@ Requirements:
     - Grammar files (.g4) in the grammars/ directory
 """
 
-import os
-import subprocess
-import sys
-from pathlib import Path
+import argparse
 import logging
 import re
 import shutil
-import argparse
+import subprocess
+import sys
+from pathlib import Path
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -107,8 +106,8 @@ def check_antlr_command(java_exe: str, jar_path: Path) -> bool:
 
     except subprocess.TimeoutExpired:
         logger.warning(
-            f"ANTLR command check timed out, but Java and JAR seem accessible. "
-            f"This might be normal if ANTLR expects input."
+            "ANTLR command check timed out, but Java and JAR seem accessible. "
+            "This might be normal if ANTLR expects input."
         )
         return True
     except FileNotFoundError:
@@ -273,7 +272,7 @@ def write_package_init_file(language_name: str, output_dir: Path) -> None:
         with open(init_py_path, "w", encoding="utf-8") as f:
             f.write(init_content)
         logger.info(f"Successfully wrote __init__.py for {language_name}")
-    except IOError as e:
+    except OSError as e:
         logger.error(f"Failed to write __init__.py for {language_name}: {e}")
 
 

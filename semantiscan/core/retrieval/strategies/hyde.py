@@ -15,7 +15,7 @@ Reference:
 
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from semantiscan.adapters.embedding import EmbeddingAdapter
@@ -100,7 +100,7 @@ Write {num_docs} passages, separated by "---":"""
         query: str,
         collection: str,
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
+        filter: dict[str, Any] | None = None,
     ) -> RetrievalBatch:
         """
         Retrieve documents using HyDE strategy.
@@ -191,7 +191,7 @@ Write {num_docs} passages, separated by "---":"""
             hypotheticals=hypotheticals,
         )
 
-    async def _generate_hypotheticals(self, query: str) -> List[str]:
+    async def _generate_hypotheticals(self, query: str) -> list[str]:
         """Generate hypothetical documents for the query."""
         prompt = self.HYDE_PROMPT_TEMPLATE.format(
             query=query,
@@ -217,7 +217,7 @@ Write {num_docs} passages, separated by "---":"""
 
         return documents[: self.num_hypotheticals]
 
-    def _average_embeddings(self, embeddings: List[List[float]]) -> List[float]:
+    def _average_embeddings(self, embeddings: list[list[float]]) -> list[float]:
         """Compute element-wise average of embeddings."""
         if not embeddings:
             return []
@@ -307,7 +307,7 @@ Write {num_queries} alternative questions, one per line (no numbers or bullets):
         query: str,
         collection: str,
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
+        filter: dict[str, Any] | None = None,
     ) -> RetrievalBatch:
         """
         Retrieve documents using multi-query expansion.
@@ -344,7 +344,7 @@ Write {num_queries} alternative questions, one per line (no numbers or bullets):
             )
 
         # Step 3: Query for each embedding and collect results
-        all_results: Dict[str, Dict[str, Any]] = {}
+        all_results: dict[str, dict[str, Any]] = {}
 
         for i, q_embedding in enumerate(embeddings):
             try:
@@ -397,7 +397,7 @@ Write {num_queries} alternative questions, one per line (no numbers or bullets):
             expanded_queries=queries,
         )
 
-    async def _expand_query(self, query: str) -> List[str]:
+    async def _expand_query(self, query: str) -> list[str]:
         """Generate query variations."""
         queries = []
 
@@ -436,9 +436,9 @@ Write {num_queries} alternative questions, one per line (no numbers or bullets):
 
     def _aggregate_results(
         self,
-        all_results: Dict[str, Dict[str, Any]],
+        all_results: dict[str, dict[str, Any]],
         top_k: int,
-    ) -> List[RetrievalResult]:
+    ) -> list[RetrievalResult]:
         """Aggregate scores from multiple queries."""
         scored_results = []
 

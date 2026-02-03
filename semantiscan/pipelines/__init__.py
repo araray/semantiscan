@@ -7,8 +7,8 @@ This package contains the high-level pipeline orchestrators for:
 - Query: RAG-based code search and question answering
 """
 
-from semantiscan.pipelines.query import QueryPipeline
 from semantiscan.pipelines.ingest import IngestionPipeline
+from semantiscan.pipelines.query import QueryPipeline
 
 __all__ = [
     "QueryPipeline",

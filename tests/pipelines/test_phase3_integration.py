@@ -17,15 +17,14 @@ Note: These tests use mocks to avoid requiring full LLMCore installation.
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 # Import only the modules we need to test
-from core.vector_db import client_factory
 
 # =============================================================================
 # MOCK FIXTURES
@@ -39,8 +38,8 @@ class MockDatabaseConfig:
     path: Path = Path("./test_db")
     collection_name: str = "test_collection"
     vector_backend: str = "chromadb"
-    user_id: Optional[str] = None
-    namespace: Optional[str] = None
+    user_id: str | None = None
+    namespace: str | None = None
     batch_size: int = 100
     enable_hybrid_search: bool = False
 
@@ -48,7 +47,7 @@ class MockDatabaseConfig:
 class MockChunk:
     """Mock chunk for testing."""
 
-    def __init__(self, id: str, content: str, metadata: Dict[str, Any]):
+    def __init__(self, id: str, content: str, metadata: dict[str, Any]):
         self.id = id
         self.content = content
         self.metadata = metadata
@@ -58,20 +57,20 @@ class MockVectorClient:
     """Mock vector client implementing VectorClientProtocol."""
 
     def __init__(self):
-        self.chunks: List = []
-        self.embeddings: List = []
+        self.chunks: list = []
+        self.embeddings: list = []
 
-    def add_chunks(self, chunks: List, embeddings: List[List[float]]) -> None:
+    def add_chunks(self, chunks: list, embeddings: list[list[float]]) -> None:
         """Add chunks and embeddings."""
         self.chunks.extend(chunks)
         self.embeddings.extend(embeddings)
 
     def query(
         self,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 5,
-        where_filter: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        where_filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query for similar chunks."""
         # Return mock results
         results = []
@@ -195,7 +194,6 @@ class TestProtocolCompliance:
 
     def test_mock_client_implements_protocol(self):
         """Test that MockVectorClient implements the protocol."""
-        from semantiscan.core.vector_db.client_factory import VectorClientProtocol
 
         client = MockVectorClient()
 
@@ -299,7 +297,6 @@ class TestIntegrationFlow:
 
     def test_add_and_query_with_mock_client(self):
         """Test adding and querying chunks through a mock client."""
-        from semantiscan.core.vector_db.client_factory import VectorClientProtocol
 
         # Create mock client
         client = MockVectorClient()

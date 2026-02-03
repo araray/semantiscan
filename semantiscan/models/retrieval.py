@@ -8,7 +8,7 @@ various strategies (dense, sparse, hybrid, HyDE, multi-query).
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 class RetrievalMethod(str, Enum):
@@ -45,12 +45,12 @@ class RetrievalResult:
     id: str
     content: str
     score: float
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
     retrieval_method: str = RetrievalMethod.DENSE.value
-    distance: Optional[float] = None
-    bm25_score: Optional[float] = None
-    rerank_score: Optional[float] = None
-    explanation: Optional[str] = None
+    distance: float | None = None
+    bm25_score: float | None = None
+    rerank_score: float | None = None
+    explanation: str | None = None
 
     @property
     def file_path(self) -> str:
@@ -104,7 +104,7 @@ class RetrievalResult:
         parts.append(self.content)
         return "\n".join(parts)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         return {
             "id": self.id,
@@ -118,7 +118,7 @@ class RetrievalResult:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "RetrievalResult":
+    def from_dict(cls, data: dict[str, Any]) -> "RetrievalResult":
         """Create from dictionary."""
         return cls(
             id=data["id"],
@@ -134,7 +134,7 @@ class RetrievalResult:
     @classmethod
     def from_raw_result(
         cls,
-        raw: Dict[str, Any],
+        raw: dict[str, Any],
         method: str = RetrievalMethod.DENSE.value,
     ) -> "RetrievalResult":
         """
@@ -181,12 +181,12 @@ class RetrievalBatch:
     """
 
     query: str
-    results: List[RetrievalResult]
+    results: list[RetrievalResult]
     total_found: int = 0
     retrieval_method: str = RetrievalMethod.DENSE.value
     execution_time_ms: float = 0.0
-    hypotheticals: Optional[List[str]] = None
-    expanded_queries: Optional[List[str]] = None
+    hypotheticals: list[str] | None = None
+    expanded_queries: list[str] | None = None
 
     def __len__(self) -> int:
         """Number of results."""
@@ -201,7 +201,7 @@ class RetrievalBatch:
         return self.results[idx]
 
     @property
-    def top_result(self) -> Optional[RetrievalResult]:
+    def top_result(self) -> RetrievalResult | None:
         """Get highest-scoring result."""
         return self.results[0] if self.results else None
 
@@ -241,7 +241,7 @@ class RetrievalBatch:
 
     def to_context_string(
         self,
-        max_results: Optional[int] = None,
+        max_results: int | None = None,
         include_sources: bool = True,
         separator: str = "\n\n---\n\n",
     ) -> str:

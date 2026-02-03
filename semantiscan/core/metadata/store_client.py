@@ -1,11 +1,11 @@
 # semantiscan/core/metadata/store_client.py
 
-import sqlite3
+import json  # For serializing complex types if needed
 import logging
+import sqlite3
+from datetime import UTC, datetime  # Import timedelta for timezone parsing
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
-from datetime import datetime, timezone, timedelta # Import timedelta for timezone parsing
-import json # For serializing complex types if needed
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ def adapt_datetime_iso(val: datetime) -> str:
     """
     if val.tzinfo is None:
         # Assume UTC if timezone is naive (should ideally not happen if using timezone.utc)
-        val = val.replace(tzinfo=timezone.utc)
+        val = val.replace(tzinfo=UTC)
     # Use isoformat, which includes timezone offset correctly
     return val.isoformat()
 
@@ -88,7 +88,7 @@ class MetadataStoreClient:
         self.chunk_table_name = chunk_table_name
         self.log_table_name = log_table_name
         self.file_history_table_name = file_history_table_name
-        self.conn: Optional[sqlite3.Connection] = None
+        self.conn: sqlite3.Connection | None = None
         try:
             self._connect()
             self._create_chunk_table()
@@ -124,7 +124,7 @@ class MetadataStoreClient:
             self.conn = None
             raise # Re-raise the error
 
-    def _execute_sql(self, sql: str, params: tuple = ()) -> Optional[sqlite3.Cursor]:
+    def _execute_sql(self, sql: str, params: tuple = ()) -> sqlite3.Cursor | None:
         """
         Executes a single SQL statement with parameters.
 
@@ -226,7 +226,7 @@ class MetadataStoreClient:
             logger.error(f"Failed to ensure file history table '{self.file_history_table_name}' exists: {e}")
             # Decide if this is fatal
 
-    def add_metadata_batch(self, metadata_list: List[Dict[str, Any]]):
+    def add_metadata_batch(self, metadata_list: list[dict[str, Any]]):
         """
         Adds or updates rich chunk metadata for a batch of chunks.
 
@@ -322,7 +322,7 @@ class MetadataStoreClient:
             logger.error(f"Failed to add chunk metadata batch to table '{self.chunk_table_name}': {e}", exc_info=True)
 
 
-    def get_metadata_batch(self, chunk_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    def get_metadata_batch(self, chunk_ids: list[str]) -> dict[str, dict[str, Any]]:
         """
         Retrieves rich chunk metadata for a list of chunk IDs.
 
@@ -388,7 +388,7 @@ class MetadataStoreClient:
              logger.error(f"Unexpected error retrieving metadata batch: {e}", exc_info=True)
              return {}
 
-    def get_last_ingested_commit(self, repo_name: str, branch_name: str) -> Optional[str]:
+    def get_last_ingested_commit(self, repo_name: str, branch_name: str) -> str | None:
         """
         Retrieves the last successfully ingested commit hash for a given repo and branch.
 
@@ -442,7 +442,7 @@ class MetadataStoreClient:
             return
 
         # Use timezone-aware datetime object for consistency
-        timestamp = datetime.now(tz=timezone.utc)
+        timestamp = datetime.now(tz=UTC)
 
         # Use quotes around table name
         update_sql = f"""
@@ -458,7 +458,7 @@ class MetadataStoreClient:
             logger.error(f"Failed to update ingestion log for '{repo_name}/{branch_name}'. Error: {e}", exc_info=True)
             # Consider raising an exception if this update failure is critical
 
-    def add_file_history_batch(self, history_entries: List[Dict[str, Any]]):
+    def add_file_history_batch(self, history_entries: list[dict[str, Any]]):
         """
         Adds file change history records for a batch of changes within a commit.
 
@@ -525,7 +525,7 @@ class MetadataStoreClient:
             rows_affected = cursor.rowcount
             logger.info(f"Attempted to add {len(rows_to_insert)} file history records. Rows affected: {rows_affected if rows_affected != -1 else 'N/A'}.")
             if rows_affected != -1 and rows_affected < len(rows_to_insert):
-                 logger.warning(f"Some file history records might have been ignored due to existing primary keys (repo_name, file_path, commit_hash).")
+                 logger.warning("Some file history records might have been ignored due to existing primary keys (repo_name, file_path, commit_hash).")
 
         except sqlite3.Error as e:
             logger.error(f"Failed to add file history batch to table '{self.file_history_table_name}': {e}", exc_info=True)

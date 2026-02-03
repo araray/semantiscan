@@ -27,7 +27,7 @@ import asyncio
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class LLMAdapterProtocol(Protocol):
     def generate(
         self,
         prompt: str,
-        system_prompt: Optional[str] = None,
+        system_prompt: str | None = None,
         max_tokens: int = 1024,
         temperature: float = 0.7,
         **kwargs: Any,
@@ -67,7 +67,7 @@ class LLMAdapterProtocol(Protocol):
 
     def generate_with_messages(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         max_tokens: int = 1024,
         temperature: float = 0.7,
         **kwargs: Any,
@@ -139,8 +139,8 @@ class LLMCoreLLMAdapter:
     def __init__(
         self,
         llmcore_instance: Any,
-        model: Optional[str] = None,
-        provider: Optional[str] = None,
+        model: str | None = None,
+        provider: str | None = None,
     ) -> None:
         """Initialize the adapter with an llmcore instance.
 
@@ -181,7 +181,7 @@ class LLMCoreLLMAdapter:
     def generate(
         self,
         prompt: str,
-        system_prompt: Optional[str] = None,
+        system_prompt: str | None = None,
         max_tokens: int = 1024,
         temperature: float = 0.7,
         **kwargs: Any,
@@ -201,7 +201,7 @@ class LLMCoreLLMAdapter:
 
     def generate_with_messages(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         max_tokens: int = 1024,
         temperature: float = 0.7,
         **kwargs: Any,
@@ -269,7 +269,7 @@ class LLMCoreLLMAdapter:
             logger.error(f"LLM generation failed: {e}")
             raise
 
-    def _messages_to_prompt(self, messages: List[Dict[str, str]]) -> str:
+    def _messages_to_prompt(self, messages: list[dict[str, str]]) -> str:
         """Convert messages to a single prompt string."""
         parts = []
         for msg in messages:
@@ -385,9 +385,9 @@ class StandaloneLLMAdapter:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
+        api_key: str | None = None,
         model: str = "gpt-4o-mini",
-        base_url: Optional[str] = None,
+        base_url: str | None = None,
     ) -> None:
         """Initialize the standalone LLM adapter.
 
@@ -428,7 +428,7 @@ class StandaloneLLMAdapter:
     def generate(
         self,
         prompt: str,
-        system_prompt: Optional[str] = None,
+        system_prompt: str | None = None,
         max_tokens: int = 1024,
         temperature: float = 0.7,
         **kwargs: Any,
@@ -448,7 +448,7 @@ class StandaloneLLMAdapter:
 
     def generate_with_messages(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         max_tokens: int = 1024,
         temperature: float = 0.7,
         **kwargs: Any,
@@ -519,10 +519,10 @@ class StandaloneLLMAdapter:
 
 
 def get_llm_adapter(
-    llmcore_instance: Optional[Any] = None,
-    api_key: Optional[str] = None,
-    model: Optional[str] = None,
-    provider: Optional[str] = None,
+    llmcore_instance: Any | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
+    provider: str | None = None,
 ) -> LLMAdapterProtocol:
     """Factory function to get the appropriate LLM adapter.
 

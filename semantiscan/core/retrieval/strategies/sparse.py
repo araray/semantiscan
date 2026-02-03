@@ -9,7 +9,7 @@ similarity might miss.
 
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from semantiscan.adapters.storage import StorageAdapter
@@ -73,10 +73,10 @@ class SparseRetriever:
         self.b = b
 
         # Index state (per collection)
-        self._indexes: Dict[str, "BM25Okapi"] = {}
-        self._corpus_ids: Dict[str, List[str]] = {}
-        self._corpus_docs: Dict[str, List[str]] = {}
-        self._corpus_metadata: Dict[str, List[Dict]] = {}
+        self._indexes: dict[str, BM25Okapi] = {}
+        self._corpus_ids: dict[str, list[str]] = {}
+        self._corpus_docs: dict[str, list[str]] = {}
+        self._corpus_metadata: dict[str, list[dict]] = {}
 
         if not BM25_AVAILABLE:
             logger.warning("rank-bm25 not installed. Install with: pip install rank-bm25")
@@ -167,7 +167,7 @@ class SparseRetriever:
         query: str,
         collection: str,
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
+        filter: dict[str, Any] | None = None,
     ) -> RetrievalBatch:
         """
         Retrieve documents using BM25.
@@ -216,7 +216,7 @@ class SparseRetriever:
         query: str,
         collection: str,
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
+        filter: dict[str, Any] | None = None,
     ) -> RetrievalBatch:
         """Synchronous version of retrieve."""
         start_time = time.time()
@@ -253,7 +253,7 @@ class SparseRetriever:
         query: str,
         collection: str,
         top_k: int,
-    ) -> List[RetrievalResult]:
+    ) -> list[RetrievalResult]:
         """Perform BM25 search on indexed collection."""
         index = self._indexes.get(collection)
         ids = self._corpus_ids.get(collection, [])
@@ -307,7 +307,7 @@ class SparseRetriever:
 
         return results
 
-    def _tokenize(self, text: str) -> List[str]:
+    def _tokenize(self, text: str) -> list[str]:
         """
         Simple tokenization for BM25.
 
@@ -324,7 +324,7 @@ class SparseRetriever:
         # Filter very short tokens
         return [t for t in tokens if len(t) > 1]
 
-    def clear_index(self, collection: Optional[str] = None) -> None:
+    def clear_index(self, collection: str | None = None) -> None:
         """
         Clear cached index.
 

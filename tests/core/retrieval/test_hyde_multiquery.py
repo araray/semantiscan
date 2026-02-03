@@ -11,12 +11,10 @@ Tests cover:
 Uses direct module loading to avoid cascading package imports.
 """
 
-import asyncio
 import importlib.util
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Any
 
 import pytest
 
@@ -65,9 +63,9 @@ class MockEmbeddingAdapter:
         self.dimension = dimension
         self.fail_on_call = fail_on_call
         self.call_count = 0
-        self.last_texts: List[str] = []
+        self.last_texts: list[str] = []
 
-    def _generate_embedding(self, text: str) -> List[float]:
+    def _generate_embedding(self, text: str) -> list[float]:
         """Generate deterministic embedding based on text hash."""
         hash_val = hash(text) & 0xFFFFFFFF
         embedding = []
@@ -76,7 +74,7 @@ class MockEmbeddingAdapter:
             embedding.append(val)
         return embedding
 
-    async def generate_embeddings_async(self, texts: List[str]) -> List[List[float]]:
+    async def generate_embeddings_async(self, texts: list[str]) -> list[list[float]]:
         """Generate embeddings asynchronously."""
         self.call_count += 1
         self.last_texts = texts
@@ -86,7 +84,7 @@ class MockEmbeddingAdapter:
 
         return [self._generate_embedding(t) for t in texts]
 
-    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+    def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
         """Synchronous version."""
         self.call_count += 1
         self.last_texts = texts
@@ -100,12 +98,12 @@ class MockEmbeddingAdapter:
 class MockLLMAdapter:
     """Mock LLM adapter for testing."""
 
-    def __init__(self, responses: Optional[Dict[str, str]] = None, fail_on_call: bool = False):
+    def __init__(self, responses: dict[str, str] | None = None, fail_on_call: bool = False):
         self.responses = responses or {}
         self.fail_on_call = fail_on_call
         self.call_count = 0
-        self.last_prompt: Optional[str] = None
-        self.last_temperature: Optional[float] = None
+        self.last_prompt: str | None = None
+        self.last_temperature: float | None = None
 
     async def complete_async(
         self,
@@ -158,15 +156,15 @@ class MockStorageAdapter:
     """Mock storage adapter for testing."""
 
     def __init__(
-        self, documents: Optional[List[Dict[str, Any]]] = None, fail_on_query: bool = False
+        self, documents: list[dict[str, Any]] | None = None, fail_on_query: bool = False
     ):
         self.documents = documents or []
         self.fail_on_query = fail_on_query
         self.query_count = 0
-        self.last_collection: Optional[str] = None
-        self.last_query_embedding: Optional[List[float]] = None
+        self.last_collection: str | None = None
+        self.last_query_embedding: list[float] | None = None
 
-    def _score_document(self, doc: Dict[str, Any], query_embedding: List[float]) -> float:
+    def _score_document(self, doc: dict[str, Any], query_embedding: list[float]) -> float:
         """Calculate simple similarity score."""
         # Simple dot product similarity for testing
         doc_embedding = doc.get("embedding", [])
@@ -180,10 +178,10 @@ class MockStorageAdapter:
     async def query_async(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filter: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query documents."""
         self.query_count += 1
         self.last_collection = collection

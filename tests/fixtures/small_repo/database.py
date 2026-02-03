@@ -5,7 +5,7 @@ Database module for testing semantiscan ingestion and query.
 This module provides database connection and query utilities.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any
 
 
 class DatabaseConnection:
@@ -40,7 +40,7 @@ class DatabaseConnection:
         """Close the database connection."""
         self.connected = False
 
-    def execute_query(self, query: str) -> List[Dict[str, Any]]:
+    def execute_query(self, query: str) -> list[dict[str, Any]]:
         """
         Execute a SQL query.
 
@@ -57,7 +57,7 @@ class DatabaseConnection:
         return [{"id": 1, "name": "test"}]
 
 
-def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
+def get_user_by_id(user_id: int) -> dict[str, Any] | None:
     """
     Retrieve user information by ID.
 
