@@ -5,7 +5,6 @@ Tests for semantiscan CLI.
 These tests verify the CLI commands work correctly with mocked backends.
 """
 
-
 import pytest
 from click.testing import CliRunner
 

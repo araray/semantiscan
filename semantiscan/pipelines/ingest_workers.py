@@ -38,7 +38,7 @@ def embedding_worker(
     storage_queue: queue.Queue,
     config,
     progress_context: Progress | None = None,
-    task_id: TaskID | None = None
+    task_id: TaskID | None = None,
 ):
     """
     Worker function that generates embeddings for chunks from the embedding queue.
@@ -78,7 +78,7 @@ def embedding_worker(
     except Exception as e:
         logger.critical(
             f"Embedding Worker-{worker_id} failed to initialize embedding manager: {e}",
-            exc_info=True
+            exc_info=True,
         )
         return
 
@@ -95,7 +95,9 @@ def embedding_worker(
 
             # Check if the received item is the sentinel value
             if item is SENTINEL:
-                logger.info(f"Embedding Worker-{worker_id} received sentinel. Processing final batch.")
+                logger.info(
+                    f"Embedding Worker-{worker_id} received sentinel. Processing final batch."
+                )
 
                 # Process any remaining items in the batch before exiting
                 if batch:
@@ -105,7 +107,7 @@ def embedding_worker(
                         storage_queue=storage_queue,
                         progress_context=progress_context,
                         task_id=task_id,
-                        worker_id=worker_id
+                        worker_id=worker_id,
                     )
                     batch.clear()
 
@@ -128,7 +130,7 @@ def embedding_worker(
                     storage_queue=storage_queue,
                     progress_context=progress_context,
                     task_id=task_id,
-                    worker_id=worker_id
+                    worker_id=worker_id,
                 )
                 batch.clear()
 
@@ -142,7 +144,7 @@ def embedding_worker(
                     storage_queue=storage_queue,
                     progress_context=progress_context,
                     task_id=task_id,
-                    worker_id=worker_id
+                    worker_id=worker_id,
                 )
                 batch.clear()
             # Continue the loop to wait for more items or the sentinel
@@ -151,8 +153,7 @@ def embedding_worker(
         except Exception as e:
             # Catch any unexpected errors within the worker loop
             logger.error(
-                f"Embedding Worker-{worker_id} encountered unexpected error: {e}",
-                exc_info=True
+                f"Embedding Worker-{worker_id} encountered unexpected error: {e}", exc_info=True
             )
             # Ensure task_done is called if an item was retrieved before the error
             if item is not SENTINEL and item is not None:
@@ -168,7 +169,7 @@ def _process_embedding_batch(
     storage_queue: queue.Queue,
     progress_context: Progress | None,
     task_id: TaskID | None,
-    worker_id: int
+    worker_id: int,
 ):
     """
     Helper function to process a batch of chunks for embedding.
@@ -210,10 +211,7 @@ def _process_embedding_batch(
         )
 
     except Exception as e:
-        logger.error(
-            f"Embedding Worker-{worker_id} failed to process batch: {e}",
-            exc_info=True
-        )
+        logger.error(f"Embedding Worker-{worker_id} failed to process batch: {e}", exc_info=True)
         # Continue despite error - don't crash the worker
 
 
@@ -222,7 +220,7 @@ def storage_worker(
     db_client: ChromaDBClient,
     metadata_store_client: MetadataStoreClient | None,
     progress_context: Progress | None = None,
-    task_id: TaskID | None = None
+    task_id: TaskID | None = None,
 ):
     """
     Worker function that stores chunks with embeddings in the database.
@@ -273,7 +271,7 @@ def storage_worker(
                         db_client=db_client,
                         metadata_store_client=metadata_store_client,
                         progress_context=progress_context,
-                        task_id=task_id
+                        task_id=task_id,
                     )
                     total_processed += len(chunk_batch)
 
@@ -302,7 +300,7 @@ def storage_worker(
                     db_client=db_client,
                     metadata_store_client=metadata_store_client,
                     progress_context=progress_context,
-                    task_id=task_id
+                    task_id=task_id,
                 )
                 total_processed += len(chunk_batch)
 
@@ -315,8 +313,7 @@ def storage_worker(
             # Timeout - process any accumulated items
             if chunk_batch:
                 logger.debug(
-                    f"Storage worker processing batch of {len(chunk_batch)} items "
-                    f"(queue timeout)."
+                    f"Storage worker processing batch of {len(chunk_batch)} items (queue timeout)."
                 )
                 _write_storage_batch(
                     chunk_batch=chunk_batch,
@@ -325,7 +322,7 @@ def storage_worker(
                     db_client=db_client,
                     metadata_store_client=metadata_store_client,
                     progress_context=progress_context,
-                    task_id=task_id
+                    task_id=task_id,
                 )
                 total_processed += len(chunk_batch)
 
@@ -354,7 +351,7 @@ def _write_storage_batch(
     db_client: ChromaDBClient,
     metadata_store_client: MetadataStoreClient | None,
     progress_context: Progress | None,
-    task_id: TaskID | None
+    task_id: TaskID | None,
 ):
     """
     Helper function to write a batch to storage.
@@ -398,7 +395,7 @@ def start_workers(
     db_client: ChromaDBClient,
     metadata_store_client: MetadataStoreClient | None,
     progress_context: Progress | None = None,
-    emb_worker_task_ids: list[TaskID] | None = None
+    emb_worker_task_ids: list[TaskID] | None = None,
 ) -> tuple[list[threading.Thread], threading.Thread]:
     """
     Creates and starts all worker threads.
@@ -425,7 +422,7 @@ def start_workers(
             target=embedding_worker,
             args=(i, embedding_queue, storage_queue, config, progress_context, task_id),
             name=f"EmbeddingWorker-{i}",
-            daemon=False
+            daemon=False,
         )
         worker.start()
         embedding_workers.append(worker)
@@ -436,7 +433,7 @@ def start_workers(
         target=storage_worker,
         args=(storage_queue, db_client, metadata_store_client, progress_context, None),
         name="StorageWorker",
-        daemon=False
+        daemon=False,
     )
     storage_worker_thread.start()
     logger.info("Started Storage Worker")
@@ -448,7 +445,7 @@ def stop_workers(
     embedding_workers: list[threading.Thread],
     storage_worker_thread: threading.Thread,
     embedding_queue: queue.Queue,
-    storage_queue: queue.Queue
+    storage_queue: queue.Queue,
 ):
     """
     Signals workers to stop and waits for them to finish.

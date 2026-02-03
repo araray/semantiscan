@@ -155,9 +155,7 @@ What authentication methods are supported?"""
 class MockStorageAdapter:
     """Mock storage adapter for testing."""
 
-    def __init__(
-        self, documents: list[dict[str, Any]] | None = None, fail_on_query: bool = False
-    ):
+    def __init__(self, documents: list[dict[str, Any]] | None = None, fail_on_query: bool = False):
         self.documents = documents or []
         self.fail_on_query = fail_on_query
         self.query_count = 0

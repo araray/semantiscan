@@ -10,7 +10,6 @@ These tests verify Phase 2, Step 2.1 requirements:
 - Pipeline classes are accessible
 """
 
-
 import pytest
 
 
@@ -102,9 +101,7 @@ class TestLibraryImports:
             },
             "llm": {
                 "default_provider": "test_provider",
-                "providers": {
-                    "test_provider": {"provider": "ollama", "model_name": "test-model"}
-                },
+                "providers": {"test_provider": {"provider": "ollama", "model_name": "test-model"}},
                 "enable_query_rewriting": False,
             },
             "retrieval": {

@@ -141,9 +141,7 @@ filename test.py
     @pytest.mark.asyncio
     async def test_get_file_blame_cached(self, provider):
         """Test that cached blame is returned."""
-        cached_lines = [
-            BlameLine(1, "cached", "Cache", "c@c.com", datetime.now(tz=UTC), "cached")
-        ]
+        cached_lines = [BlameLine(1, "cached", "Cache", "c@c.com", datetime.now(tz=UTC), "cached")]
         provider._cache["HEAD:cached.py"] = cached_lines
 
         result = await provider.get_file_blame("cached.py")

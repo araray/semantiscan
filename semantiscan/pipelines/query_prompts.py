@@ -73,7 +73,7 @@ def load_prompt_template(config_template_path: str | None) -> str:
         template_path = Path(config_template_path).resolve()
         if template_path.is_file():
             try:
-                template = template_path.read_text(encoding='utf-8')
+                template = template_path.read_text(encoding="utf-8")
                 logger.info(f"Loaded custom prompt template from: {template_path}")
                 # Basic validation for mandatory placeholders
                 if "{context}" not in template or "{question}" not in template:
@@ -107,7 +107,7 @@ def load_prompt_template(config_template_path: str | None) -> str:
         if default_file_path.is_file():
             try:
                 # If the default file is found, read its content
-                template = default_file_path.read_text(encoding='utf-8')
+                template = default_file_path.read_text(encoding="utf-8")
                 logger.info(
                     f"Loaded default prompt template file from standard location: "
                     f"{default_file_path}"
@@ -172,7 +172,7 @@ def render_prompt_template(
     context_str: str,
     question: str,
     prompt_template_values: dict[str, Any],
-    run_metadata: dict[str, Any]
+    run_metadata: dict[str, Any],
 ) -> str:
     """
     Renders the prompt template by substituting all placeholders with their values.
@@ -215,7 +215,7 @@ def render_prompt_template(
     render_values.update(prompt_template_values)
 
     # Find all placeholders in the template
-    placeholder_pattern = re.compile(r'\{([a-zA-Z_][a-zA-Z0-9_]*)\}')
+    placeholder_pattern = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
     placeholders_in_template = set(placeholder_pattern.findall(template_content))
 
     # Check for missing placeholder values

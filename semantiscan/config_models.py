@@ -249,9 +249,7 @@ class LLMProviderConfig(BaseModel):
     provider: str = Field(..., description="LLM provider (ollama, openai, anthropic, etc.)")
     model_name: str = Field(..., description="Name of the specific LLM model")
     base_url: str | None = Field("", description="Base URL for API")
-    api_key_env: str | None = Field(
-        "", description="Environment variable name holding the API key"
-    )
+    api_key_env: str | None = Field("", description="Environment variable name holding the API key")
     tokenizer_name: str | None = Field(
         "", description="Specific tokenizer name for context estimation"
     )

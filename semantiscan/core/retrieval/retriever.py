@@ -60,9 +60,7 @@ class Retriever:
             try:
                 self._build_bm25_index()
             except Exception as e:
-                logger.error(
-                    f"Caught exception during BM25 index build: {e}", exc_info=True
-                )
+                logger.error(f"Caught exception during BM25 index build: {e}", exc_info=True)
                 logger.warning("Disabling hybrid search due to index build failure.")
                 self.enable_hybrid_search = False  # Ensure it's disabled if build fails
         else:
@@ -92,14 +90,8 @@ class Retriever:
         # IDs are returned by default when other fields like 'documents' are requested.
         all_docs_data = self.db_client.collection.get(include=["documents"])
 
-        if (
-            not all_docs_data
-            or not all_docs_data.get("ids")
-            or not all_docs_data.get("documents")
-        ):
-            logger.warning(
-                "No documents found in ChromaDB collection to build BM25 index."
-            )
+        if not all_docs_data or not all_docs_data.get("ids") or not all_docs_data.get("documents"):
+            logger.warning("No documents found in ChromaDB collection to build BM25 index.")
             # Signal failure by raising an exception or returning status?
             # For now, let __init__ handle disabling hybrid search if this happens.
             raise ValueError("No documents found in collection for BM25 index.")
@@ -131,16 +123,11 @@ class Retriever:
             logger.debug("BM25 index not available, skipping keyword search.")
             return []
 
-        logger.debug(
-            f"Performing BM25 search for query: '{query[:50]}...' (top_k={top_k})"
-        )
+        logger.debug(f"Performing BM25 search for query: '{query[:50]}...' (top_k={top_k})")
         try:
             tokenized_query = query.lower().split()
             # Ensure index has documents before scoring
-            if (
-                not hasattr(self.bm25_index, "corpus_size")
-                or self.bm25_index.corpus_size == 0
-            ):
+            if not hasattr(self.bm25_index, "corpus_size") or self.bm25_index.corpus_size == 0:
                 logger.warning("BM25 index is empty, cannot perform search.")
                 return []
 
@@ -163,9 +150,7 @@ class Retriever:
             for i in top_indices:
                 # Check index bounds just in case corpus_ids somehow becomes mismatched
                 if 0 <= i < len(self.bm25_corpus_ids):
-                    results.append(
-                        {"id": self.bm25_corpus_ids[i], "score": doc_scores[i]}
-                    )
+                    results.append({"id": self.bm25_corpus_ids[i], "score": doc_scores[i]})
                 else:
                     logger.warning(
                         f"BM25 search generated invalid index {i} for corpus size {len(self.bm25_corpus_ids)}. Skipping."
@@ -251,18 +236,14 @@ class Retriever:
                 )
             bm25_k = top_k * 2
             bm25_results = self._perform_bm25_search(query, bm25_k)
-            logger.info(
-                f"BM25 search retrieved {len(bm25_results)} chunks (unfiltered)."
-            )
+            logger.info(f"BM25 search retrieved {len(bm25_results)} chunks (unfiltered).")
 
         final_results_map: dict[str, dict[str, Any]] = {}
 
         if self.enable_hybrid_search and (vector_results_raw or bm25_results):
             logger.info("Fusing Vector and BM25 results using RRF...")
             fused_scores = self._fuse_results_rrf(vector_results_raw, bm25_results)
-            vector_data_map = {
-                doc["id"]: doc for doc in vector_results_raw if "id" in doc
-            }
+            vector_data_map = {doc["id"]: doc for doc in vector_results_raw if "id" in doc}
 
             combined_results = []
             for doc_id, score in fused_scores.items():
@@ -281,9 +262,7 @@ class Retriever:
                     seen_ids.add(doc_id)
                 if len(final_fused_list) >= top_k:
                     break
-            final_results_map = {
-                doc["id"]: doc for doc in final_fused_list if "id" in doc
-            }
+            final_results_map = {doc["id"]: doc for doc in final_fused_list if "id" in doc}
             logger.info(
                 f"Hybrid retrieval finished. Returning {len(final_results_map)} fused and filtered results."
             )
@@ -300,9 +279,7 @@ class Retriever:
                     seen_ids.add(doc_id)
                 if len(final_vector_list) >= top_k:
                     break
-            final_results_map = {
-                doc["id"]: doc for doc in final_vector_list if "id" in doc
-            }
+            final_results_map = {doc["id"]: doc for doc in final_vector_list if "id" in doc}
         else:
             logger.warning("No results from vector search (or BM25 if enabled).")
             return []

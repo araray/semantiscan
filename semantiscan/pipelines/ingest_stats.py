@@ -30,28 +30,28 @@ class IngestionStats:
     def reset(self):
         """Resets statistics counters before starting a new ingestion run."""
         # File and commit counters
-        self.processed_files_total = 0           # Total files processed
-        self.processed_commits_count = 0         # Commits successfully processed
-        self.total_initial_chunks = 0            # Chunks from initial strategies
-        self.total_final_chunks = 0              # Final chunks stored
-        self.sub_chunked_count = 0               # Oversized chunks that were split
-        self.files_with_errors_total = 0         # Files skipped due to errors
-        self.commits_failed_processing = 0       # Commits that failed
-        self.commits_analysis_failed = 0         # Commits where LLM analysis failed
+        self.processed_files_total = 0  # Total files processed
+        self.processed_commits_count = 0  # Commits successfully processed
+        self.total_initial_chunks = 0  # Chunks from initial strategies
+        self.total_final_chunks = 0  # Final chunks stored
+        self.sub_chunked_count = 0  # Oversized chunks that were split
+        self.files_with_errors_total = 0  # Files skipped due to errors
+        self.commits_failed_processing = 0  # Commits that failed
+        self.commits_analysis_failed = 0  # Commits where LLM analysis failed
 
         # Special failure flags
-        self.git_checkout_failed = False         # Initial checkout failed
+        self.git_checkout_failed = False  # Initial checkout failed
         self.commit_details_failed_initial = False  # Initial commit details fetch failed
 
         # Runtime metadata
-        self.start_time = 0.0                    # Run start timestamp
-        self.repo_name = ""                      # Repository name
-        self.target_ref = ""                     # Target Git reference
-        self.mode = "snapshot"                   # Ingestion mode
+        self.start_time = 0.0  # Run start timestamp
+        self.repo_name = ""  # Repository name
+        self.target_ref = ""  # Target Git reference
+        self.mode = "snapshot"  # Ingestion mode
 
         # Queue statistics
-        self.total_queued_for_embedding = 0      # Items queued for embedding
-        self.total_queued_for_storage = 0        # Items queued for storage
+        self.total_queued_for_embedding = 0  # Items queued for embedding
+        self.total_queued_for_storage = 0  # Items queued for storage
 
     def set_run_metadata(self, repo_name: str, target_ref: str, mode: str):
         """
@@ -138,10 +138,10 @@ class IngestionStats:
             True if no critical errors occurred, False otherwise.
         """
         return not (
-            self.git_checkout_failed or
-            self.commit_details_failed_initial or
-            self.commits_failed_processing > 0 or
-            self.files_with_errors_total > self.processed_files_total * 0.1  # >10% error rate
+            self.git_checkout_failed
+            or self.commit_details_failed_initial
+            or self.commits_failed_processing > 0
+            or self.files_with_errors_total > self.processed_files_total * 0.1  # >10% error rate
         )
 
     def log_summary(self, console: Console | None = None):
@@ -153,7 +153,11 @@ class IngestionStats:
         """
         overall_success = self.was_successful()
         duration_str = self.get_duration_formatted()
-        status = "[bold green]Completed Successfully[/]" if overall_success else "[bold red]Completed with Errors[/]"
+        status = (
+            "[bold green]Completed Successfully[/]"
+            if overall_success
+            else "[bold red]Completed with Errors[/]"
+        )
 
         # Log to standard logger
         logger.info(

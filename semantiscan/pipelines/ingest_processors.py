@@ -34,7 +34,7 @@ def process_file_for_chunks(
     repo_name: str,
     token_estimator: Callable[[str], int],
     max_embedding_request_tokens: int | None,
-    sub_chunker
+    sub_chunker,
 ) -> tuple[list[Chunk], int, int]:
     """
     Processes a single file to generate chunks ready for embedding.
@@ -80,8 +80,7 @@ def process_file_for_chunks(
         for i, chunk in enumerate(initial_chunks):
             # Check if size checking is needed
             should_check_size = (
-                max_embedding_request_tokens is not None and
-                max_embedding_request_tokens > 0
+                max_embedding_request_tokens is not None and max_embedding_request_tokens > 0
             )
 
             is_oversized = False
@@ -96,9 +95,7 @@ def process_file_for_chunks(
                     if token_count > max_embedding_request_tokens:
                         is_oversized = True
                 except Exception as e:
-                    logger.warning(
-                        f"Token estimation failed for chunk {i} in {file_rel_path}: {e}"
-                    )
+                    logger.warning(f"Token estimation failed for chunk {i} in {file_rel_path}: {e}")
 
             # Handle oversized chunks
             if is_oversized:
@@ -125,15 +122,14 @@ def process_file_for_chunks(
                                 **chunk.metadata,
                                 "chunk_type": f"{chunk.metadata.get('chunk_type', 'unknown')}_subchunk",
                                 "parent_chunk_id": chunk.id,
-                                "subchunk_index": j
-                            }
+                                "subchunk_index": j,
+                            },
                         )
                         processed_chunks.append(sub_chunk)
 
                 except Exception as e:
                     logger.error(
-                        f"Sub-chunking failed for chunk {i} in {file_rel_path}: {e}",
-                        exc_info=True
+                        f"Sub-chunking failed for chunk {i} in {file_rel_path}: {e}", exc_info=True
                     )
                     # Fall back to using the original chunk despite size
                     processed_chunks.append(chunk)
@@ -144,18 +140,12 @@ def process_file_for_chunks(
         return processed_chunks, initial_chunk_count, sub_chunked_count
 
     except Exception as e:
-        logger.error(
-            f"Error processing file {file_rel_path}: {e}",
-            exc_info=True
-        )
+        logger.error(f"Error processing file {file_rel_path}: {e}", exc_info=True)
         return [], 0, 0
 
 
 def prepare_chunk_metadata(
-    chunk: Chunk,
-    commit_info: dict[str, Any] | None,
-    repo_name: str,
-    commit_hash: str | None
+    chunk: Chunk, commit_info: dict[str, Any] | None, repo_name: str, commit_hash: str | None
 ) -> dict[str, Any]:
     """
     Prepares rich metadata for a chunk.
@@ -181,13 +171,15 @@ def prepare_chunk_metadata(
 
     # Add commit information if available
     if commit_info:
-        rich_metadata.update({
-            "commit_hash": commit_hash or commit_info.get("hash"),
-            "commit_message": commit_info.get("message"),
-            "commit_author": commit_info.get("author"),
-            "commit_date": commit_info.get("date"),
-            "commit_analysis": commit_info.get("llm_analysis"),  # If LLM analysis was performed
-        })
+        rich_metadata.update(
+            {
+                "commit_hash": commit_hash or commit_info.get("hash"),
+                "commit_message": commit_info.get("message"),
+                "commit_author": commit_info.get("author"),
+                "commit_date": commit_info.get("date"),
+                "commit_analysis": commit_info.get("llm_analysis"),  # If LLM analysis was performed
+            }
+        )
 
     return rich_metadata
 
@@ -196,7 +188,7 @@ def queue_chunk_for_embedding(
     chunk: Chunk,
     rich_metadata: dict[str, Any],
     embedding_queue: queue.Queue,
-    max_queue_size: int = 1000
+    max_queue_size: int = 1000,
 ) -> bool:
     """
     Queues a chunk for embedding by a worker thread.
@@ -226,16 +218,11 @@ def queue_chunk_for_embedding(
         return True
 
     except queue.Full:
-        logger.error(
-            f"Failed to queue chunk {chunk.id} - queue full after timeout"
-        )
+        logger.error(f"Failed to queue chunk {chunk.id} - queue full after timeout")
         return False
 
     except Exception as e:
-        logger.error(
-            f"Error queuing chunk {chunk.id} for embedding: {e}",
-            exc_info=True
-        )
+        logger.error(f"Error queuing chunk {chunk.id} for embedding: {e}", exc_info=True)
         return False
 
 
@@ -251,7 +238,7 @@ def process_files_for_commit(
     sub_chunker,
     embedding_queue: queue.Queue,
     progress_context: Progress | None = None,
-    file_task_id: TaskID | None = None
+    file_task_id: TaskID | None = None,
 ) -> dict[str, int]:
     """
     Processes all files for a specific commit.
@@ -283,7 +270,7 @@ def process_files_for_commit(
         "files_with_errors": 0,
         "initial_chunks": 0,
         "sub_chunked": 0,
-        "queued_for_embedding": 0
+        "queued_for_embedding": 0,
     }
 
     for file_abs_path_str in files_to_process:
@@ -310,7 +297,7 @@ def process_files_for_commit(
             repo_name=repo_name,
             token_estimator=token_estimator,
             max_embedding_request_tokens=max_embedding_request_tokens,
-            sub_chunker=sub_chunker
+            sub_chunker=sub_chunker,
         )
 
         # Update statistics
@@ -325,7 +312,7 @@ def process_files_for_commit(
                     chunk=chunk,
                     commit_info=commit_info,
                     repo_name=repo_name,
-                    commit_hash=commit_hash
+                    commit_hash=commit_hash,
                 )
 
                 # Queue for embedding
@@ -350,9 +337,7 @@ def process_files_for_commit(
 
 
 def analyze_commit_message(
-    commit_hash: str,
-    commit_message: str,
-    llm_prompt_template: str | None
+    commit_hash: str, commit_message: str, llm_prompt_template: str | None
 ) -> str | None:
     """
     Analyzes a commit message using an LLM (currently disabled in Phase 2.1).
@@ -372,8 +357,7 @@ def analyze_commit_message(
     # TODO [Phase 2, Step 2.2]: Replace with llmcore.chat() call
     # For now, commit LLM analysis is disabled until llmcore integration
     logger.warning(
-        f"Commit LLM analysis requested for {commit_hash} but LLM integration "
-        f"pending (Phase 2.2)."
+        f"Commit LLM analysis requested for {commit_hash} but LLM integration pending (Phase 2.2)."
     )
     return None
 
@@ -381,7 +365,7 @@ def analyze_commit_message(
 def extract_commit_metadata(
     commit_data: dict[str, Any],
     enable_llm_analysis: bool = False,
-    llm_prompt_template: str | None = None
+    llm_prompt_template: str | None = None,
 ) -> dict[str, Any]:
     """
     Extracts and enriches commit metadata.
@@ -399,7 +383,7 @@ def extract_commit_metadata(
         "message": commit_data.get("message"),
         "author": commit_data.get("author"),
         "date": commit_data.get("date"),
-        "llm_analysis": None
+        "llm_analysis": None,
     }
 
     # Perform LLM analysis if enabled
@@ -407,7 +391,7 @@ def extract_commit_metadata(
         analysis = analyze_commit_message(
             commit_hash=commit_info["hash"],
             commit_message=commit_info["message"],
-            llm_prompt_template=llm_prompt_template
+            llm_prompt_template=llm_prompt_template,
         )
         commit_info["llm_analysis"] = analysis
 

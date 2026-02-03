@@ -288,9 +288,7 @@ class StandaloneEmbeddingAdapter:
         "text-embedding-ada-002": 1536,
     }
 
-    def __init__(
-        self, api_key: str | None = None, model: str = "text-embedding-3-small"
-    ) -> None:
+    def __init__(self, api_key: str | None = None, model: str = "text-embedding-3-small") -> None:
         """Initialize standalone adapter.
 
         Args:

@@ -19,8 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_tokenizer(
-    tokenizer_name: str | None,
-    model_name: str | None = None
+    tokenizer_name: str | None, model_name: str | None = None
 ) -> Callable[[str], int] | None:
     """
     Gets a tokenizer function for estimating token counts, preferring tiktoken if available.
@@ -70,14 +69,10 @@ def get_tokenizer(
     if not encoding and model_name:
         try:
             encoding = tiktoken.encoding_for_model(model_name)
-            logger.info(
-                f"Inferred tiktoken encoding from model '{model_name}': "
-                f"{encoding.name}"
-            )
+            logger.info(f"Inferred tiktoken encoding from model '{model_name}': {encoding.name}")
         except Exception as e:
             logger.warning(
-                f"Failed to infer tokenizer for model '{model_name}': {e}. "
-                f"Will use fallback."
+                f"Failed to infer tokenizer for model '{model_name}': {e}. Will use fallback."
             )
 
     # Strategy 3: Use a common fallback tokenizer

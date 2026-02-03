@@ -24,17 +24,13 @@ class Chunk(BaseModel):
 
     id: str = Field(
         ...,
-        description="Unique identifier for the chunk (e.g., filepath:start_line:end_line or hash)"
+        description="Unique identifier for the chunk (e.g., filepath:start_line:end_line or hash)",
     )
 
-    content: str = Field(
-        ...,
-        description="The actual text content of the chunk"
-    )
+    content: str = Field(..., description="The actual text content of the chunk")
 
     metadata: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Metadata associated with the chunk"
+        default_factory=dict, description="Metadata associated with the chunk"
     )
 
     # Example metadata fields (can be extended):
@@ -60,68 +56,49 @@ class RetrievedChunk(BaseModel):
     and llmchat for RAG query results.
     """
 
-    content: str = Field(
-        ...,
-        description="The chunk's text content"
-    )
+    content: str = Field(..., description="The chunk's text content")
 
-    file_path: str = Field(
-        ...,
-        description="Source file path for the chunk"
-    )
+    file_path: str = Field(..., description="Source file path for the chunk")
 
     start_line: int = Field(
-        default=0,
-        description="Starting line number in the source file (0 if unavailable)"
+        default=0, description="Starting line number in the source file (0 if unavailable)"
     )
 
     end_line: int = Field(
-        default=0,
-        description="Ending line number in the source file (0 if unavailable)"
+        default=0, description="Ending line number in the source file (0 if unavailable)"
     )
 
     score: float = Field(
-        default=0.0,
-        description="Relevance/similarity score from retrieval (0.0-1.0 range typical)"
+        default=0.0, description="Relevance/similarity score from retrieval (0.0-1.0 range typical)"
     )
 
     # Additional metadata that might be useful
     chunk_type: str | None = Field(
-        default=None,
-        description="Type of chunk (e.g., 'function', 'class', 'text')"
+        default=None, description="Type of chunk (e.g., 'function', 'class', 'text')"
     )
 
-    language: str | None = Field(
-        default=None,
-        description="Programming language of the chunk"
-    )
+    language: str | None = Field(default=None, description="Programming language of the chunk")
 
-    repo_name: str | None = Field(
-        default=None,
-        description="Repository name if available"
-    )
+    repo_name: str | None = Field(default=None, description="Repository name if available")
 
-    commit_hash: str | None = Field(
-        default=None,
-        description="Git commit hash if available"
-    )
+    commit_hash: str | None = Field(default=None, description="Git commit hash if available")
 
     def to_context_string(self, include_source_info: bool = True) -> str:
         """
-        Convert this chunk to a formatted context string for LLM prompts.
+                Convert this chunk to a formatted context string for LLM prompts.
 
-        Args:
-            include_source_info: Whether to include source file and line info
+                Args:
+                    include_source_info: Whether to include source file and line info
 
-        Returns:
-            Formatted string suitable for inclusion in LLM context
+                Returns:
+                    Formatted string suitable for inclusion in LLM context
 
-        Example output:
-```
-            [Source: auth.py:10-15, relevance: 0.95]
-            def authenticate(user, password):
-                return check_credentials(user, password)
-```
+                Example output:
+        ```
+                    [Source: auth.py:10-15, relevance: 0.95]
+                    def authenticate(user, password):
+                        return check_credentials(user, password)
+        ```
         """
         parts = []
 
@@ -143,6 +120,7 @@ class RetrievedChunk(BaseModel):
 
     class Config:
         """Pydantic configuration."""
+
         json_schema_extra = {
             "example": {
                 "content": "def authenticate(user, password):\n    return True",
@@ -151,6 +129,6 @@ class RetrievedChunk(BaseModel):
                 "end_line": 11,
                 "score": 0.95,
                 "chunk_type": "function",
-                "language": "python"
+                "language": "python",
             }
         }

@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts"))
 class TestJavaExecutableResolution:
     """Test that Java executable is found using shutil.which()."""
 
-    @patch('shutil.which')
+    @patch("shutil.which")
     def test_find_java_executable_success(self, mock_which):
         """Test successful Java executable resolution."""
         from build_antlr_parsers import find_java_executable
@@ -39,7 +39,7 @@ class TestJavaExecutableResolution:
         assert result == "/usr/bin/java"
         mock_which.assert_called_once_with("java")
 
-    @patch('shutil.which')
+    @patch("shutil.which")
     def test_find_java_executable_not_found(self, mock_which):
         """Test error handling when Java is not found."""
         from build_antlr_parsers import find_java_executable
@@ -51,7 +51,7 @@ class TestJavaExecutableResolution:
         assert result is None
         mock_which.assert_called_once_with("java")
 
-    @patch('shutil.which')
+    @patch("shutil.which")
     def test_find_java_executable_windows(self, mock_which):
         """Test Java executable resolution on Windows."""
         from build_antlr_parsers import find_java_executable
@@ -104,7 +104,7 @@ class TestANTLRJarValidation:
 class TestANTLRCommandValidation:
     """Test ANTLR command validation with subprocess calls."""
 
-    @patch('subprocess.run')
+    @patch("subprocess.run")
     def test_check_antlr_command_success(self, mock_run, tmp_path):
         """Test successful ANTLR command validation."""
         from build_antlr_parsers import check_antlr_command
@@ -114,9 +114,7 @@ class TestANTLRCommandValidation:
 
         # Mock successful subprocess run
         mock_run.return_value = Mock(
-            returncode=0,
-            stdout="ANTLR Parser Generator Version 4.13.1",
-            stderr=""
+            returncode=0, stdout="ANTLR Parser Generator Version 4.13.1", stderr=""
         )
 
         result = check_antlr_command("/usr/bin/java", jar_file)
@@ -128,7 +126,7 @@ class TestANTLRCommandValidation:
         call_args = mock_run.call_args
         assert call_args[0][0] == ["/usr/bin/java", "-jar", str(jar_file)]
 
-    @patch('subprocess.run')
+    @patch("subprocess.run")
     def test_check_antlr_command_timeout(self, mock_run, tmp_path):
         """Test ANTLR command validation with timeout (still considered success)."""
         from build_antlr_parsers import check_antlr_command
@@ -143,7 +141,7 @@ class TestANTLRCommandValidation:
 
         assert result is True  # Timeout is acceptable
 
-    @patch('subprocess.run')
+    @patch("subprocess.run")
     def test_check_antlr_command_file_not_found(self, mock_run, tmp_path):
         """Test error handling when Java executable can't be found."""
         from build_antlr_parsers import check_antlr_command
@@ -201,7 +199,7 @@ class TestLanguageNameExtraction:
 class TestPython3TransformScript:
     """Test Python3 grammar transformation."""
 
-    @patch('subprocess.run')
+    @patch("subprocess.run")
     def test_run_python3_transform_success(self, mock_run, tmp_path):
         """Test successful Python3 transformation."""
         from build_antlr_parsers import run_python3_transform_script
@@ -213,7 +211,7 @@ class TestPython3TransformScript:
         transform_script.write_text("# Mock transform script")
 
         # Mock PROJECT_ROOT
-        with patch('build_antlr_parsers.PROJECT_ROOT', tmp_path):
+        with patch("build_antlr_parsers.PROJECT_ROOT", tmp_path):
             mock_run.return_value = Mock(returncode=0, stdout="", stderr="")
 
             result = run_python3_transform_script(tmp_path)
@@ -221,18 +219,18 @@ class TestPython3TransformScript:
             assert result is True
             mock_run.assert_called_once()
 
-    @patch('subprocess.run')
+    @patch("subprocess.run")
     def test_run_python3_transform_script_not_found(self, mock_run, tmp_path):
         """Test when transform script doesn't exist (should succeed with warning)."""
         from build_antlr_parsers import run_python3_transform_script
 
-        with patch('build_antlr_parsers.PROJECT_ROOT', tmp_path):
+        with patch("build_antlr_parsers.PROJECT_ROOT", tmp_path):
             result = run_python3_transform_script(tmp_path)
 
             assert result is True  # Missing script is not an error
             mock_run.assert_not_called()
 
-    @patch('subprocess.run')
+    @patch("subprocess.run")
     def test_run_python3_transform_failure(self, mock_run, tmp_path):
         """Test handling of transformation script failure."""
         from build_antlr_parsers import run_python3_transform_script
@@ -243,13 +241,13 @@ class TestPython3TransformScript:
         transform_script = script_dir / "transformGrammar.py"
         transform_script.write_text("# Mock transform script")
 
-        with patch('build_antlr_parsers.PROJECT_ROOT', tmp_path):
+        with patch("build_antlr_parsers.PROJECT_ROOT", tmp_path):
             # Mock failed subprocess
             mock_run.side_effect = subprocess.CalledProcessError(
                 returncode=1,
                 cmd=["python", "transformGrammar.py"],
                 output="Error output",
-                stderr="Error details"
+                stderr="Error details",
             )
 
             result = run_python3_transform_script(tmp_path)
@@ -313,16 +311,16 @@ class TestPackageInitGeneration:
 class TestGenerateParserForLanguage:
     """Test the main parser generation function."""
 
-    @patch('subprocess.run')
-    @patch('shutil.copy2')
-    @patch('shutil.rmtree')
+    @patch("subprocess.run")
+    @patch("shutil.copy2")
+    @patch("shutil.rmtree")
     def test_generate_parser_success(self, mock_rmtree, mock_copy, mock_run, tmp_path):
         """Test successful parser generation."""
         from build_antlr_parsers import generate_parser_for_language
 
         # Setup directories
-        with patch('build_antlr_parsers.OUTPUT_DIR', tmp_path):
-            with patch('build_antlr_parsers.PROJECT_ROOT', tmp_path):
+        with patch("build_antlr_parsers.OUTPUT_DIR", tmp_path):
+            with patch("build_antlr_parsers.PROJECT_ROOT", tmp_path):
                 # Create mock grammar files
                 grammar_dir = tmp_path / "grammars"
                 grammar_dir.mkdir()
@@ -330,17 +328,10 @@ class TestGenerateParserForLanguage:
                 grammar_file.write_text("lexer grammar JavaLexer;")
 
                 # Mock successful ANTLR execution
-                mock_run.return_value = Mock(
-                    returncode=0,
-                    stdout="Parsing successful",
-                    stderr=""
-                )
+                mock_run.return_value = Mock(returncode=0, stdout="Parsing successful", stderr="")
 
                 result = generate_parser_for_language(
-                    "Java",
-                    [grammar_file],
-                    "/usr/bin/java",
-                    tmp_path / "antlr-4.13.1-complete.jar"
+                    "Java", [grammar_file], "/usr/bin/java", tmp_path / "antlr-4.13.1-complete.jar"
                 )
 
                 # Should succeed
@@ -358,14 +349,14 @@ class TestGenerateParserForLanguage:
                 assert "-visitor" in call_args
                 assert "-listener" in call_args
 
-    @patch('subprocess.run')
-    @patch('shutil.copy2')
+    @patch("subprocess.run")
+    @patch("shutil.copy2")
     def test_generate_parser_antlr_failure(self, mock_copy, mock_run, tmp_path):
         """Test handling of ANTLR generation failure."""
         from build_antlr_parsers import generate_parser_for_language
 
-        with patch('build_antlr_parsers.OUTPUT_DIR', tmp_path):
-            with patch('build_antlr_parsers.PROJECT_ROOT', tmp_path):
+        with patch("build_antlr_parsers.OUTPUT_DIR", tmp_path):
+            with patch("build_antlr_parsers.PROJECT_ROOT", tmp_path):
                 grammar_dir = tmp_path / "grammars"
                 grammar_dir.mkdir()
                 grammar_file = grammar_dir / "BadGrammar.g4"
@@ -376,27 +367,29 @@ class TestGenerateParserForLanguage:
                     returncode=1,
                     cmd=["java", "-jar", "antlr.jar"],
                     output="Syntax error",
-                    stderr="Error in grammar"
+                    stderr="Error in grammar",
                 )
 
                 result = generate_parser_for_language(
                     "BadGrammar",
                     [grammar_file],
                     "/usr/bin/java",
-                    tmp_path / "antlr-4.13.1-complete.jar"
+                    tmp_path / "antlr-4.13.1-complete.jar",
                 )
 
                 assert result is False
 
-    @patch('subprocess.run')
-    @patch('shutil.copy2')
-    @patch('shutil.rmtree')
-    def test_generate_parser_with_python3_transform(self, mock_rmtree, mock_copy, mock_run, tmp_path):
+    @patch("subprocess.run")
+    @patch("shutil.copy2")
+    @patch("shutil.rmtree")
+    def test_generate_parser_with_python3_transform(
+        self, mock_rmtree, mock_copy, mock_run, tmp_path
+    ):
         """Test parser generation with Python3 transformation."""
         from build_antlr_parsers import generate_parser_for_language
 
-        with patch('build_antlr_parsers.OUTPUT_DIR', tmp_path):
-            with patch('build_antlr_parsers.PROJECT_ROOT', tmp_path):
+        with patch("build_antlr_parsers.OUTPUT_DIR", tmp_path):
+            with patch("build_antlr_parsers.PROJECT_ROOT", tmp_path):
                 # Create transform script
                 script_dir = tmp_path / "scripts" / "Python3"
                 script_dir.mkdir(parents=True)
@@ -416,7 +409,7 @@ class TestGenerateParserForLanguage:
                     "Python3",
                     [grammar_file],
                     "/usr/bin/java",
-                    tmp_path / "antlr-4.13.1-complete.jar"
+                    tmp_path / "antlr-4.13.1-complete.jar",
                 )
 
                 # Should call subprocess twice: once for transform, once for ANTLR
@@ -426,12 +419,14 @@ class TestGenerateParserForLanguage:
 class TestMainFunction:
     """Test the main() entry point."""
 
-    @patch('sys.argv', ['build_antlr_parsers.py', '--antlr-jar', '/path/to/antlr.jar'])
-    @patch('build_antlr_parsers.find_java_executable')
-    @patch('build_antlr_parsers.check_antlr_jar')
-    @patch('build_antlr_parsers.check_antlr_command')
-    @patch('build_antlr_parsers.generate_parser_for_language')
-    def test_main_success(self, mock_generate, mock_check_cmd, mock_check_jar, mock_find_java, tmp_path):
+    @patch("sys.argv", ["build_antlr_parsers.py", "--antlr-jar", "/path/to/antlr.jar"])
+    @patch("build_antlr_parsers.find_java_executable")
+    @patch("build_antlr_parsers.check_antlr_jar")
+    @patch("build_antlr_parsers.check_antlr_command")
+    @patch("build_antlr_parsers.generate_parser_for_language")
+    def test_main_success(
+        self, mock_generate, mock_check_cmd, mock_check_jar, mock_find_java, tmp_path
+    ):
         """Test successful main execution."""
         from build_antlr_parsers import main
 
@@ -441,8 +436,8 @@ class TestMainFunction:
         mock_check_cmd.return_value = True
         mock_generate.return_value = True
 
-        with patch('build_antlr_parsers.GRAMMAR_DIR', tmp_path):
-            with patch('build_antlr_parsers.OUTPUT_DIR', tmp_path):
+        with patch("build_antlr_parsers.GRAMMAR_DIR", tmp_path):
+            with patch("build_antlr_parsers.OUTPUT_DIR", tmp_path):
                 # Create a mock grammar file
                 grammar_file = tmp_path / "Java.g4"
                 grammar_file.write_text("grammar Java;")
@@ -451,8 +446,8 @@ class TestMainFunction:
 
                 assert result == 0
 
-    @patch('sys.argv', ['build_antlr_parsers.py', '--antlr-jar', '/path/to/antlr.jar'])
-    @patch('build_antlr_parsers.find_java_executable')
+    @patch("sys.argv", ["build_antlr_parsers.py", "--antlr-jar", "/path/to/antlr.jar"])
+    @patch("build_antlr_parsers.find_java_executable")
     def test_main_java_not_found(self, mock_find_java):
         """Test main when Java is not found."""
         from build_antlr_parsers import main
@@ -463,9 +458,9 @@ class TestMainFunction:
 
         assert result == 1
 
-    @patch('sys.argv', ['build_antlr_parsers.py', '--antlr-jar', '/nonexistent/antlr.jar'])
-    @patch('build_antlr_parsers.find_java_executable')
-    @patch('build_antlr_parsers.check_antlr_jar')
+    @patch("sys.argv", ["build_antlr_parsers.py", "--antlr-jar", "/nonexistent/antlr.jar"])
+    @patch("build_antlr_parsers.find_java_executable")
+    @patch("build_antlr_parsers.check_antlr_jar")
     def test_main_jar_not_found(self, mock_check_jar, mock_find_java):
         """Test main when ANTLR JAR is not found."""
         from build_antlr_parsers import main
@@ -490,7 +485,7 @@ class TestCrossPlatformBehavior:
         assert isinstance(GRAMMAR_DIR, Path)
         assert isinstance(OUTPUT_DIR, Path)
 
-    @patch('subprocess.run')
+    @patch("subprocess.run")
     def test_subprocess_argument_list_not_string(self, mock_run, tmp_path):
         """Verify subprocess.run is called with argument list, not shell string."""
         from build_antlr_parsers import check_antlr_command
@@ -512,14 +507,14 @@ class TestCrossPlatformBehavior:
         assert command_arg[1] == "-jar"
 
         # Verify shell=True is NOT used
-        if 'shell' in call_args[1]:
-            assert call_args[1]['shell'] is False or call_args[1]['shell'] is None
+        if "shell" in call_args[1]:
+            assert call_args[1]["shell"] is False or call_args[1]["shell"] is None
 
 
 class TestErrorMessagesAndLogging:
     """Test that error messages are actionable and helpful."""
 
-    @patch('shutil.which')
+    @patch("shutil.which")
     def test_java_not_found_error_message(self, mock_which, caplog):
         """Test that Java not found produces helpful error message."""
         import logging
@@ -536,15 +531,15 @@ class TestErrorMessagesAndLogging:
             assert any("java" in record.message.lower() for record in caplog.records)
             assert any("PATH" in record.message for record in caplog.records)
 
-    @patch('subprocess.run')
+    @patch("subprocess.run")
     def test_antlr_failure_error_details(self, mock_run, tmp_path, caplog):
         """Test that ANTLR failures log detailed error information."""
         import logging
 
         from build_antlr_parsers import generate_parser_for_language
 
-        with patch('build_antlr_parsers.OUTPUT_DIR', tmp_path):
-            with patch('build_antlr_parsers.PROJECT_ROOT', tmp_path):
+        with patch("build_antlr_parsers.OUTPUT_DIR", tmp_path):
+            with patch("build_antlr_parsers.PROJECT_ROOT", tmp_path):
                 grammar_dir = tmp_path / "grammars"
                 grammar_dir.mkdir()
                 grammar_file = grammar_dir / "Test.g4"
@@ -554,20 +549,19 @@ class TestErrorMessagesAndLogging:
                     returncode=1,
                     cmd=["java", "-jar", "antlr.jar"],
                     output="Syntax error at line 1",
-                    stderr="Grammar parsing failed"
+                    stderr="Grammar parsing failed",
                 )
 
                 with caplog.at_level(logging.ERROR):
                     result = generate_parser_for_language(
-                        "Test",
-                        [grammar_file],
-                        "/usr/bin/java",
-                        tmp_path / "antlr.jar"
+                        "Test", [grammar_file], "/usr/bin/java", tmp_path / "antlr.jar"
                     )
 
                     assert result is False
                     # Verify detailed error logging
-                    error_messages = [r.message for r in caplog.records if r.levelno >= logging.ERROR]
+                    error_messages = [
+                        r.message for r in caplog.records if r.levelno >= logging.ERROR
+                    ]
                     assert any("Failed to generate" in msg for msg in error_messages)
                     assert any("Return Code" in msg for msg in error_messages)
 

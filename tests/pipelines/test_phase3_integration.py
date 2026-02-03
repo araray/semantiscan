@@ -74,9 +74,7 @@ class MockVectorClient:
         """Query for similar chunks."""
         # Return mock results
         results = []
-        for i, (chunk, embedding) in enumerate(
-            zip(self.chunks[:top_k], self.embeddings[:top_k])
-        ):
+        for i, (chunk, embedding) in enumerate(zip(self.chunks[:top_k], self.embeddings[:top_k])):
             results.append(
                 {
                     "id": chunk.id,

@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 # --- Configuration ---
@@ -34,6 +34,7 @@ GRAMMAR_DIR = PROJECT_ROOT / "grammars"
 OUTPUT_DIR = PROJECT_ROOT / "semantiscan" / "core" / "chunking" / "antlr_parsers"
 
 # --- Helper Functions ---
+
 
 def find_java_executable() -> str | None:
     """
@@ -70,7 +71,7 @@ def check_antlr_jar(jar_path: Path) -> bool:
         return False
 
     # Verify it's actually a JAR file
-    if not jar_path.suffix == '.jar':
+    if not jar_path.suffix == ".jar":
         logger.error(f"File is not a JAR file: {jar_path}")
         return False
 
@@ -98,7 +99,7 @@ def check_antlr_command(java_exe: str, jar_path: Path) -> bool:
             capture_output=True,
             text=True,
             timeout=10,
-            check=False  # Don't raise on non-zero exit
+            check=False,  # Don't raise on non-zero exit
         )
 
         logger.info(f"ANTLR command validation successful using: {java_exe}")
@@ -138,7 +139,7 @@ def get_language_name(grammar_file: Path) -> str:
     """
     name = grammar_file.stem
     # Remove common suffixes like Lexer, Parser (case-insensitive)
-    name = re.sub(r'(?i)(lexer|parser)$', '', name)
+    name = re.sub(r"(?i)(lexer|parser)$", "", name)
     return name
 
 
@@ -158,8 +159,7 @@ def run_python3_transform_script(temp_dir: Path) -> bool:
 
     if not transform_script.exists():
         logger.warning(
-            f"Python3 transform script not found at {transform_script}. "
-            f"Skipping transformation."
+            f"Python3 transform script not found at {transform_script}. Skipping transformation."
         )
         return True
 
@@ -167,13 +167,7 @@ def run_python3_transform_script(temp_dir: Path) -> bool:
 
     try:
         cmd = [sys.executable, str(transform_script)]
-        process = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=str(temp_dir)
-        )
+        process = subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=str(temp_dir))
 
         logger.debug(f"Transformation script output:\n{process.stdout}")
         if process.stderr:
@@ -277,10 +271,7 @@ def write_package_init_file(language_name: str, output_dir: Path) -> None:
 
 
 def generate_parser_for_language(
-    language_name: str,
-    grammar_files: list[Path],
-    java_exe: str,
-    jar_path: Path
+    language_name: str, grammar_files: list[Path], java_exe: str, jar_path: Path
 ) -> bool:
     """
     Generates Python parser code for all related .g4 files for a single language.
@@ -303,8 +294,7 @@ def generate_parser_for_language(
     init_py.touch(exist_ok=True)
 
     logger.info(
-        f"Generating parser components for language '{language_name}' "
-        f"into {language_output_dir}..."
+        f"Generating parser components for language '{language_name}' into {language_output_dir}..."
     )
 
     # Create temporary directory for grammar processing
@@ -358,10 +348,12 @@ def generate_parser_for_language(
             "-jar",
             str(jar_path),
             "-Dlanguage=Python3",
-            "-o", str(language_output_dir),
+            "-o",
+            str(language_output_dir),
             "-visitor",
             "-listener",
-            "-package", package_path,
+            "-package",
+            package_path,
         ]
 
         # Add grammar filenames (just the names, not full paths)
@@ -371,11 +363,7 @@ def generate_parser_for_language(
 
         # Execute ANTLR with explicit arguments list
         process = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=str(temp_grammar_dir)
+            cmd, capture_output=True, text=True, check=True, cwd=str(temp_grammar_dir)
         )
 
         logger.info(f"Successfully generated parser components for {language_name}.")
@@ -396,8 +384,7 @@ def generate_parser_for_language(
         return False
     except FileNotFoundError as e:
         logger.error(
-            f"Failed to run ANTLR command. "
-            f"Java executable '{java_exe}' could not be executed."
+            f"Failed to run ANTLR command. Java executable '{java_exe}' could not be executed."
         )
         logger.error(f"Error: {e}")
         return False
@@ -415,9 +402,7 @@ def generate_parser_for_language(
         write_package_init_file(language_name, language_output_dir)
         return True
     else:
-        logger.error(
-            f"Skipping __init__.py generation for {language_name} due to ANTLR errors."
-        )
+        logger.error(f"Skipping __init__.py generation for {language_name} due to ANTLR errors.")
         return False
 
 
@@ -441,13 +426,10 @@ Requirements:
   - Java Runtime Environment (JRE) must be installed
   - ANTLR 4 complete JAR file
   - Grammar files (.g4) in the grammars/ directory
-        """
+        """,
     )
     parser.add_argument(
-        "--antlr-jar",
-        required=True,
-        help="Path to the ANTLR 4 complete JAR file",
-        type=str
+        "--antlr-jar", required=True, help="Path to the ANTLR 4 complete JAR file", type=str
     )
     args = parser.parse_args()
 
@@ -455,8 +437,7 @@ Requirements:
     java_exe = find_java_executable()
     if not java_exe:
         logger.error(
-            "Cannot proceed without Java. "
-            "Please install JRE and ensure 'java' is in your PATH."
+            "Cannot proceed without Java. Please install JRE and ensure 'java' is in your PATH."
         )
         return 1
 

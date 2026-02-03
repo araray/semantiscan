@@ -12,6 +12,7 @@ from semantiscan.data_models import Chunk
 
 logger = logging.getLogger(__name__)
 
+
 class ChromaDBClient:
     """Client for interacting with a ChromaDB vector store."""
 
@@ -24,22 +25,27 @@ class ChromaDBClient:
             collection_name: Name of the collection to use within ChromaDB.
         """
         path_str = str(path.resolve())
-        logger.info(f"Initializing ChromaDB client: path='{path_str}', collection='{collection_name}'")
+        logger.info(
+            f"Initializing ChromaDB client: path='{path_str}', collection='{collection_name}'"
+        )
         try:
             self.client = chromadb.PersistentClient(path=path_str)
             self.collection = self.client.get_or_create_collection(
-                name=collection_name,
-                metadata={"hnsw:space": "cosine"}
+                name=collection_name, metadata={"hnsw:space": "cosine"}
             )
             logger.info(f"Connected to ChromaDB collection '{collection_name}' at '{path_str}'")
         except Exception as e:
-            logger.error(f"Failed to initialize ChromaDB client at path '{path_str}': {e}", exc_info=True)
+            logger.error(
+                f"Failed to initialize ChromaDB client at path '{path_str}': {e}", exc_info=True
+            )
             raise
 
     def add_chunks(self, chunks: list[Chunk], embeddings: list[list[float]]):
         """Adds chunks and their embeddings to the ChromaDB collection."""
         if not chunks or not embeddings or len(chunks) != len(embeddings):
-            logger.warning("Mismatch between number of chunks and embeddings, or empty lists provided. Skipping add.")
+            logger.warning(
+                "Mismatch between number of chunks and embeddings, or empty lists provided. Skipping add."
+            )
             return
 
         logger.info(f"Adding {len(chunks)} chunks to collection '{self.collection.name}'...")
@@ -50,18 +56,24 @@ class ChromaDBClient:
             # --- Extract CORE metadata for ChromaDB ---
             # We only store filterable, essential metadata here.
             core_metadatas = []
-            required_core_keys = ["file_path", "repo_name", "commit_hash"] # Define keys expected for filtering
+            required_core_keys = [
+                "file_path",
+                "repo_name",
+                "commit_hash",
+            ]  # Define keys expected for filtering
             for chunk in chunks:
                 core_meta = {}
                 for key in required_core_keys:
                     value = chunk.metadata.get(key)
                     if value is not None:
-                         # Ensure basic types compatible with ChromaDB filtering
-                         if isinstance(value, (str, int, float, bool)):
-                             core_meta[key] = value
-                         else:
-                             logger.warning(f"Core metadata key '{key}' has non-primitive type {type(value)} for chunk {chunk.id}. Converting to string.")
-                             core_meta[key] = str(value)
+                        # Ensure basic types compatible with ChromaDB filtering
+                        if isinstance(value, (str, int, float, bool)):
+                            core_meta[key] = value
+                        else:
+                            logger.warning(
+                                f"Core metadata key '{key}' has non-primitive type {type(value)} for chunk {chunk.id}. Converting to string."
+                            )
+                            core_meta[key] = str(value)
                     # else: # Optionally log if required key is missing
                     #     logger.debug(f"Required core metadata key '{key}' missing for chunk {chunk.id}")
 
@@ -78,20 +90,23 @@ class ChromaDBClient:
             self.collection.add(
                 embeddings=embeddings,
                 documents=documents,
-                metadatas=core_metadatas, # Use extracted core metadata
-                ids=ids
+                metadatas=core_metadatas,  # Use extracted core metadata
+                ids=ids,
             )
             logger.info(f"Successfully added {len(chunks)} chunks.")
 
         except Exception as e:
             failed_ids_preview = ids[:5]
-            logger.error(f"Failed to add chunks to ChromaDB (IDs starting with: {failed_ids_preview}): {e}", exc_info=True)
+            logger.error(
+                f"Failed to add chunks to ChromaDB (IDs starting with: {failed_ids_preview}): {e}",
+                exc_info=True,
+            )
 
     def query(
         self,
         query_embedding: list[float],
         top_k: int = 5,
-        where_filter: dict[str, Any] | None = None # Added where_filter
+        where_filter: dict[str, Any] | None = None,  # Added where_filter
     ) -> list[dict[str, Any]]:
         """
         Queries the collection for the most similar chunks, optionally filtering by metadata.
@@ -111,9 +126,12 @@ class ChromaDBClient:
             logger.warning(f"Collection '{self.collection.name}' is empty. Returning no results.")
             return []
         actual_top_k = min(top_k, collection_count)
-        if actual_top_k < 1: actual_top_k = 1
+        if actual_top_k < 1:
+            actual_top_k = 1
         if actual_top_k != top_k:
-             logger.debug(f"Adjusted top_k from {top_k} to {actual_top_k} due to collection size ({collection_count}).")
+            logger.debug(
+                f"Adjusted top_k from {top_k} to {actual_top_k} due to collection size ({collection_count})."
+            )
 
         log_msg = f"Querying collection '{self.collection.name}' with top_k={actual_top_k}"
         if where_filter:
@@ -124,32 +142,45 @@ class ChromaDBClient:
             results = self.collection.query(
                 query_embeddings=[query_embedding],
                 n_results=actual_top_k,
-                where=where_filter, # Pass the filter dictionary
-                include=['metadatas', 'documents', 'distances']
+                where=where_filter,  # Pass the filter dictionary
+                include=["metadatas", "documents", "distances"],
             )
 
-            if not results or not results.get('ids') or not results['ids'][0]:
-                 logger.warning(f"ChromaDB query returned empty or unexpected results structure for collection '{self.collection.name}'. Filter: {where_filter}")
-                 return []
+            if not results or not results.get("ids") or not results["ids"][0]:
+                logger.warning(
+                    f"ChromaDB query returned empty or unexpected results structure for collection '{self.collection.name}'. Filter: {where_filter}"
+                )
+                return []
 
             logger.info(f"Retrieved {len(results['ids'][0])} results matching filter.")
 
             formatted_results = []
-            num_results = len(results['ids'][0])
-            if all(len(results.get(key, [[]])[0]) == num_results for key in ['distances', 'metadatas', 'documents']):
+            num_results = len(results["ids"][0])
+            if all(
+                len(results.get(key, [[]])[0]) == num_results
+                for key in ["distances", "metadatas", "documents"]
+            ):
                 for i in range(num_results):
-                     formatted_results.append({
-                         "id": results['ids'][0][i],
-                         "distance": results['distances'][0][i],
-                         "metadata": results['metadatas'][0][i], # This is the CORE metadata stored
-                         "document": results['documents'][0][i]
-                     })
+                    formatted_results.append(
+                        {
+                            "id": results["ids"][0][i],
+                            "distance": results["distances"][0][i],
+                            "metadata": results["metadatas"][0][
+                                i
+                            ],  # This is the CORE metadata stored
+                            "document": results["documents"][0][i],
+                        }
+                    )
             else:
-                logger.error("Mismatch in lengths of arrays returned by ChromaDB query. Cannot format results reliably.")
+                logger.error(
+                    "Mismatch in lengths of arrays returned by ChromaDB query. Cannot format results reliably."
+                )
                 return []
 
             return formatted_results
 
         except Exception as e:
-            logger.error(f"Failed to query ChromaDB collection '{self.collection.name}': {e}", exc_info=True)
+            logger.error(
+                f"Failed to query ChromaDB collection '{self.collection.name}': {e}", exc_info=True
+            )
             return []

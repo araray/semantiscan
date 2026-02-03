@@ -61,7 +61,6 @@ __all__ = [
     # Pipelines
     "IngestionPipeline",
     "QueryPipeline",
-
     # Configuration Models
     "AppConfig",
     "DatabaseConfig",
@@ -76,11 +75,9 @@ __all__ = [
     "DiscoveryConfig",
     "IngestionConfig",
     "IngestionGitConfig",
-
     # Data Models
     "Chunk",
     "RetrievedChunk",
-
     # Version
     "__version__",
 ]

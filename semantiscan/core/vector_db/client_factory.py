@@ -105,9 +105,7 @@ def create_vector_client(
     elif backend == "chromadb":
         return _create_chromadb_client(config)
     else:
-        raise ValueError(
-            f"Unknown vector_backend: {backend}. Valid options: 'chromadb', 'llmcore'"
-        )
+        raise ValueError(f"Unknown vector_backend: {backend}. Valid options: 'chromadb', 'llmcore'")
 
 
 def _create_chromadb_client(config: DatabaseConfig) -> VectorClientProtocol:
@@ -125,9 +123,7 @@ def _create_chromadb_client(config: DatabaseConfig) -> VectorClientProtocol:
     path = Path(config.path)
     collection_name = config.collection_name
 
-    logger.info(
-        f"Creating ChromaDB client: path='{path}', collection='{collection_name}'"
-    )
+    logger.info(f"Creating ChromaDB client: path='{path}', collection='{collection_name}'")
 
     return ChromaDBClient(path=path, collection_name=collection_name)
 
@@ -197,9 +193,7 @@ def _create_llmcore_client(
     try:
         loop = asyncio.get_running_loop()
         # We're in an async context
-        future = asyncio.ensure_future(
-            LLMCoreVectorClient.create(llmcore_instance, client_config)
-        )
+        future = asyncio.ensure_future(LLMCoreVectorClient.create(llmcore_instance, client_config))
         # This won't work directly in sync code, caller needs to await
         raise RuntimeError(
             "create_vector_client() called from async context. "
@@ -207,9 +201,7 @@ def _create_llmcore_client(
         )
     except RuntimeError:
         # No running loop - safe to use asyncio.run()
-        client = asyncio.run(
-            LLMCoreVectorClient.create(llmcore_instance, client_config)
-        )
+        client = asyncio.run(LLMCoreVectorClient.create(llmcore_instance, client_config))
 
     return client
 
@@ -234,9 +226,7 @@ async def create_vector_client_async(
 
     if backend == "llmcore":
         if llmcore_instance is None:
-            raise ValueError(
-                "llmcore_instance is required when vector_backend='llmcore'"
-            )
+            raise ValueError("llmcore_instance is required when vector_backend='llmcore'")
 
         from llmcore.integration import (
             LLMCoreVectorClient,

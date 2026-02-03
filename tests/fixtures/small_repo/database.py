@@ -69,11 +69,7 @@ def get_user_by_id(user_id: int) -> dict[str, Any] | None:
     """
     # Mock user retrieval
     if user_id == 1:
-        return {
-            "id": 1,
-            "username": "admin",
-            "email": "admin@example.com"
-        }
+        return {"id": 1, "username": "admin", "email": "admin@example.com"}
     return None
 
 

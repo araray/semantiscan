@@ -260,9 +260,7 @@ class GitBlameProvider:
 
             # Create BlameLine
             author_date = (
-                datetime.fromtimestamp(author_time, tz=UTC)
-                if author_time
-                else datetime.now(tz=UTC)
+                datetime.fromtimestamp(author_time, tz=UTC) if author_time else datetime.now(tz=UTC)
             )
 
             blame_line = BlameLine(
