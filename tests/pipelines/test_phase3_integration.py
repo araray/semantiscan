@@ -74,7 +74,9 @@ class MockVectorClient:
         """Query for similar chunks."""
         # Return mock results
         results = []
-        for i, (chunk, embedding) in enumerate(zip(self.chunks[:top_k], self.embeddings[:top_k])):
+        for i, (chunk, _embedding) in enumerate(
+            zip(self.chunks[:top_k], self.embeddings[:top_k], strict=False)
+        ):
             results.append(
                 {
                     "id": chunk.id,
@@ -144,7 +146,7 @@ class TestClientFactory:
         ) as mock_create:
             mock_create.return_value = MockVectorClient()
 
-            client = create_vector_client(config)
+            create_vector_client(config)
 
             mock_create.assert_called_once_with(config)
 
@@ -159,7 +161,7 @@ class TestClientFactory:
         ) as mock_create:
             mock_create.return_value = MockVectorClient()
 
-            client = create_vector_client(config)
+            create_vector_client(config)
 
             mock_create.assert_called_once_with(config)
 

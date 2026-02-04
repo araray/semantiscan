@@ -379,7 +379,7 @@ class IngestionPipeline:
         # Get commit information if Git features are enabled
         commit_info = None
         if self.config.ingestion.git.enabled:
-            commit_info = self._get_commit_info(repo_path, git_ref)
+            self._get_commit_info(repo_path, git_ref)
 
         # Process all files in the repository at this ref
         # This delegates to existing file processing code

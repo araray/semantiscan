@@ -243,7 +243,7 @@ class TestGetBlameForChunk:
         expected = [BlameLine(10, "abc", "A", "a@a.com", datetime.now(tz=UTC), "code")]
         mock_get_range.return_value = expected
 
-        result = await get_blame_for_chunk(tmp_path, "test.py", start_line=10, end_line=20)
+        await get_blame_for_chunk(tmp_path, "test.py", start_line=10, end_line=20)
 
         # Note: This will fail if directory isn't a git repo
         # In real tests, we'd mock more or use a real git repo fixture

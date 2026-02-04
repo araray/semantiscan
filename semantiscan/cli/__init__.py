@@ -196,12 +196,6 @@ if CLI_AVAILABLE:
                 # Note: IngestionPipeline expects specific config format
                 # This is a simplified version - full integration requires
                 # matching the existing pipeline's expected config structure
-                pipeline_config = {
-                    "chunking": config.get("chunking", {}),
-                    "indexing": config.get("indexing", {}),
-                    "embedding": config.get("embedding", {}),
-                    "storage": config.get("storage", {}),
-                }
 
                 progress.update(task, description="Ingesting files...")
 

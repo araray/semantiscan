@@ -33,7 +33,6 @@ from semantiscan.pipelines.query_formatting import (
     format_error_response,
     format_response_json,
     format_response_text,
-    format_retrieved_context,
     prepare_sources_for_output,
     truncate_context_to_token_limit,
 )
@@ -545,9 +544,7 @@ class QueryPipeline:
             )
 
         # === Step 3: Prepare Context for LLM ===
-        # Format retrieved context
-        context_string = format_retrieved_context(retrieved_chunks_core, show_sources_in_text=True)
-
+        # Format retrieved context will be done during truncation
         # Get token limit from LLM config if available
         context_token_limit = None
         show_sources = True  # For text output

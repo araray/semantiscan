@@ -109,7 +109,7 @@ def chunk_toml(content: str, file_path: str, params: dict[str, Any]) -> list[Chu
     logger.debug(f"Applying TOML parser to {file_path}")
     try:
         # Validate TOML
-        toml_data = toml.loads(content)
+        toml.loads(content)
         # Treat the whole valid TOML as one chunk
         # Use the original content as TOML serialization can change comments/order
         chunk_id = f"{file_path}::toml_whole"

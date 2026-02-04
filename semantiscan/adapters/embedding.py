@@ -170,7 +170,7 @@ class LLMCoreEmbeddingAdapter:
         """
         try:
             # Check if there's already a running event loop
-            loop = asyncio.get_running_loop()
+            asyncio.get_running_loop()
             # We're in an async context, run in a separate thread
             future = self._executor.submit(asyncio.run, coro)
             return future.result(timeout=300)  # 5 minute timeout

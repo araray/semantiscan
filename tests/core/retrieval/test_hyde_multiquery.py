@@ -897,7 +897,7 @@ class TestMultiQueryRetrieval:
             num_expansions=3,
         )
 
-        batch = await retriever.retrieve(
+        await retriever.retrieve(
             query="auth",
             collection="test",
             top_k=10,

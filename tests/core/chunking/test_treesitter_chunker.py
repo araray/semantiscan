@@ -246,10 +246,6 @@ class TestFallbackChunking:
 
         # With multiple chunks, later chunks should have overlap
         if len(result) > 1:
-            # First chunk's last few lines should appear in second chunk's start
-            first_end_lines = result[0].content.split("\n")[-3:]
-            second_start_lines = result[1].content.split("\n")[:3]
-
             # At least some overlap expected (but not guaranteed due to token counting)
             assert len(result) >= 1
 

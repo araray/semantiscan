@@ -405,7 +405,7 @@ class TestGenerateParserForLanguage:
                 # Mock successful runs
                 mock_run.return_value = Mock(returncode=0, stdout="", stderr="")
 
-                result = generate_parser_for_language(
+                generate_parser_for_language(
                     "Python3",
                     [grammar_file],
                     "/usr/bin/java",

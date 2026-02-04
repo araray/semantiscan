@@ -852,8 +852,6 @@ class TestRRFFusion:
         # RRF score = 1 / (k + rank)
         # For k=60 (default), rank=1: 1/(60+1) = 0.0164
         k = 60
-        rank = 1
-        expected = 1.0 / (k + rank)
 
         # Calculate expected scores for top-3 ranks
         scores = [1.0 / (k + i) for i in range(1, 4)]

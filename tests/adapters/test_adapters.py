@@ -79,7 +79,6 @@ class TestProtocolCompliance:
     def test_llm_adapter_protocol(self):
         """Verify LLMAdapterProtocol has required methods."""
         expected_methods = ["generate", "generate_with_messages"]
-        expected_properties = ["model_name", "provider_name"]
 
         for method in expected_methods:
             assert method in dir(LLMAdapterProtocol)

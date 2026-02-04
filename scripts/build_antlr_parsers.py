@@ -94,7 +94,7 @@ def check_antlr_command(java_exe: str, jar_path: Path) -> bool:
         check_cmd = [java_exe, "-jar", str(jar_path)]
 
         # Run with a timeout to avoid hanging
-        result = subprocess.run(
+        subprocess.run(
             check_cmd,
             capture_output=True,
             text=True,

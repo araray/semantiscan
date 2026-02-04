@@ -235,7 +235,7 @@ class TestQueryRewriting:
         mock_llmcore.chat_response = "rewritten query keywords"
 
         # Run pipeline
-        result = pipeline_with_rewriting.run(query="how does auth work?")
+        pipeline_with_rewriting.run(query="how does auth work?")
 
         # Verify llmcore.chat() was called for rewriting
         assert len(mock_llmcore.chat_calls) > 0
@@ -282,7 +282,7 @@ class TestQueryRewriting:
         mock_llmcore.error_message = "Rewriting failed"
 
         # Run pipeline - should not crash, should use original query
-        result = pipeline_with_rewriting.run(query="original query")
+        pipeline_with_rewriting.run(query="original query")
 
         # Pipeline should have attempted rewriting but continued with original
         assert len(mock_llmcore.chat_calls) > 0
@@ -315,7 +315,7 @@ class TestAnswerGeneration:
         mock_llmcore.chat_response = "Based on the context, auth works by..."
 
         # Run pipeline
-        result = pipeline.run(query="how does auth work?")
+        pipeline.run(query="how does auth work?")
 
         # Verify llmcore.chat() was called for answer generation
         assert len(mock_llmcore.chat_calls) > 0

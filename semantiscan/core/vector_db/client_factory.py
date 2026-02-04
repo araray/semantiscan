@@ -191,9 +191,9 @@ def _create_llmcore_client(
     import asyncio
 
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
         # We're in an async context
-        future = asyncio.ensure_future(LLMCoreVectorClient.create(llmcore_instance, client_config))
+        asyncio.ensure_future(LLMCoreVectorClient.create(llmcore_instance, client_config))
         # This won't work directly in sync code, caller needs to await
         raise RuntimeError(
             "create_vector_client() called from async context. "

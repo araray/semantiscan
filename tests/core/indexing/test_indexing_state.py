@@ -323,7 +323,7 @@ class TestIndexStateManager:
         state_dir = temp_dir / "new_state_dir"
         assert not state_dir.exists()
 
-        manager = IndexStateManager(state_dir=str(state_dir))
+        IndexStateManager(state_dir=str(state_dir))
 
         assert state_dir.exists()
 
@@ -849,7 +849,7 @@ class TestEdgeCases:
             link_file = project_dir / "link.py"
             os.symlink(real_file, link_file)
 
-            state = state_manager.create_state("test", str(project_dir))
+            state_manager.create_state("test", str(project_dir))
 
             # Both should be hashable
             hash_real = state_manager.compute_hash(real_file)

@@ -242,7 +242,7 @@ class TestStateStore:
         state_dir = tmp_path / "new_state_dir"
         assert not state_dir.exists()
 
-        store = StateStore(state_dir=str(state_dir))
+        StateStore(state_dir=str(state_dir))
 
         assert state_dir.exists()
 

@@ -14,8 +14,6 @@ def fix(file_path):
     if not os.path.exists(file_path):
         print(f"Could not find file: {file_path}")
         sys.exit(1)
-    parts = os.path.split(file_path)
-    file_name = parts[-1]
     shutil.move(file_path, file_path + ".bak")
     input_file = open(file_path + ".bak")
     output_file = open(file_path, "w")
