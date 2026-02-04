@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.13.1"
+version = "0.13.2"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -99,6 +99,10 @@ line-length = 100
 target-version = "py311"
 lint.select = ["E", "F", "W", "I", "N", "UP", "B", "C4"]
 lint.ignore = ["E501"]
+exclude = [
+    "scripts/Python3/Python3LexerBase.py",
+    "scripts/Python3/Python3ParserBase.py",
+]
 
 [tool.mypy]
 python_version = "3.11"
