@@ -336,7 +336,92 @@ class QueryPipeline:
             f"Successfully converted {len(retrieved_chunks)} chunks to RetrievedChunk objects."
         )
 
+        # Step 4: Optional reranking
+        if self.config.retrieval.rerank and retrieved_chunks:
+            retrieved_chunks = self._rerank_chunks_sync(
+                query=query_for_retrieval,
+                chunks=retrieved_chunks,
+                top_k=effective_top_k,
+            )
+
         return retrieved_chunks
+
+    def _rerank_chunks_sync(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        top_k: int,
+    ) -> list[RetrievedChunk]:
+        """Rerank retrieved chunks using the best available strategy.
+
+        Converts RetrievedChunk objects to RetrievalResult for the reranker,
+        runs the async reranker in a sync wrapper, then maps scores back.
+
+        Args:
+            query: The search query used for relevance scoring.
+            chunks: Retrieved chunks to rerank.
+            top_k: Maximum number of results to return after reranking.
+
+        Returns:
+            Reranked list of RetrievedChunk (length ≤ top_k).
+        """
+        try:
+            from semantiscan.core.retrieval.reranker import rerank_results
+            from semantiscan.models.retrieval import RetrievalResult
+
+            # Convert RetrievedChunk → RetrievalResult
+            retrieval_results = [
+                RetrievalResult(
+                    id=f"chunk-{i}",
+                    content=chunk.content,
+                    score=chunk.score,
+                    metadata={
+                        "file_path": chunk.file_path,
+                        "start_line": chunk.start_line,
+                        "end_line": chunk.end_line,
+                        "chunk_type": chunk.chunk_type,
+                        "language": chunk.language,
+                    },
+                )
+                for i, chunk in enumerate(chunks)
+            ]
+
+            # Build reranker kwargs from config
+            rerank_kwargs: dict[str, Any] = {}
+            if self.config.retrieval.rerank_model:
+                rerank_kwargs["model"] = self.config.retrieval.rerank_model
+
+            # Run async reranker in sync context
+            reranked = asyncio.run(
+                rerank_results(
+                    query,
+                    retrieval_results,
+                    top_k=top_k,
+                    **rerank_kwargs,
+                )
+            )
+
+            # Map back: match by chunk-{i} id to reconstruct RetrievedChunk
+            result_map = {r.id: r for r in reranked}
+            reranked_chunks: list[RetrievedChunk] = []
+            for i, chunk in enumerate(chunks):
+                chunk_id = f"chunk-{i}"
+                if chunk_id in result_map:
+                    # Update score with reranking score
+                    chunk.score = result_map[chunk_id].score
+                    reranked_chunks.append(chunk)
+
+            logger.info(
+                "Reranked %d → %d chunks (model=%s)",
+                len(chunks),
+                len(reranked_chunks),
+                self.config.retrieval.rerank_model or "auto",
+            )
+            return reranked_chunks
+
+        except Exception as e:
+            logger.warning("Reranking failed (%s), returning original order", e)
+            return chunks[:top_k]
 
     def _retrieve_with_strategy(
         self,
@@ -447,9 +532,9 @@ class QueryPipeline:
         for r in results:
             converted.append(
                 {
-                    "content": r.document,
-                    "document": r.document,
-                    "text": r.document,
+                    "content": r.content,
+                    "document": r.content,
+                    "text": r.content,
                     "metadata": r.metadata,
                     "score": r.score,
                     "id": r.id,

@@ -342,6 +342,18 @@ class RetrievalConfig(BaseModel):
         le=1.0,
         description="Minimum similarity score threshold for results (None = no filtering)",
     )
+    # Reranking (Phase 6 integration)
+    rerank: bool = Field(
+        False,
+        description="Enable post-retrieval reranking to improve precision",
+    )
+    rerank_model: str | None = Field(
+        None,
+        description=(
+            "Cross-encoder model for reranking (e.g. 'cross-encoder/ms-marco-MiniLM-L-6-v2'). "
+            "When None, auto-selects best available strategy."
+        ),
+    )
 
 
 # --- Discovery Config ---
