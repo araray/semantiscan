@@ -1,63 +1,73 @@
 # semantiscan/adapters/__init__.py
 """
-SemantiScan Adapters Package.
+Adapter layer bridging semantiscan protocols to concrete backends.
 
-This package provides adapter classes that decouple semantiscan from
-specific backend implementations. Adapters allow semantiscan to use
-llmcore's services when available, or fall back to standalone implementations.
+Public adapters (always available):
+    standalone.py — Test doubles with no external dependencies.
+        InMemoryVectorStore    — In-memory vector store (reference impl).
+        SimpleEmbedder         — Deterministic hash-based embeddings.
+        SimpleTokenizer        — Word-count token estimator.
 
-Adapter Types:
-- Embedding: Generate text embeddings via llmcore or direct OpenAI API
-- Storage: Manage vector storage via llmcore or direct ChromaDB
-- LLM: Generate text via llmcore's provider system or direct API calls
+Public adapters (require llmcore):
+    llmcore_adapter.py — Production bridge to llmcore's async API.
+        LLMCoreEmbedderAdapter      — wraps llmcore embedding manager
+        LLMCoreVectorStoreAdapter   — wraps llmcore storage manager
+        LLMCoreLLMAdapter           — wraps llmcore.chat()
+        LLMCoreTokenizerAdapter     — wraps llmcore token counting
+        create_adapters_from_llmcore — factory returning all four
 
-Usage:
-    from semantiscan.adapters import get_embedding_adapter, get_storage_adapter, get_llm_adapter
+Internal adapters (prefixed with ``_``, optional deps):
+    _chromadb_store.py — Direct ChromaDB adapter (requires chromadb).
+    _pgvector_store.py — Direct pgvector adapter (requires asyncpg).
 
-    # With llmcore (recommended)
-    embedding_adapter = get_embedding_adapter(llmcore_instance=my_llmcore)
-    storage_adapter = get_storage_adapter(llmcore_instance=my_llmcore)
-    llm_adapter = get_llm_adapter(llmcore_instance=my_llmcore)
-
-    # Standalone mode
-    embedding_adapter = get_embedding_adapter()
-    storage_adapter = get_storage_adapter()
-    llm_adapter = get_llm_adapter()
+These are used primarily for backend parity testing and standalone
+deployments that bypass llmcore.
 """
 
-from .embedding import (
-    EmbeddingAdapterProtocol,
-    LLMCoreEmbeddingAdapter,
-    StandaloneEmbeddingAdapter,
-    get_embedding_adapter,
-)
-from .llm import (
-    LLMAdapterProtocol,
-    LLMCoreLLMAdapter,
-    StandaloneLLMAdapter,
-    get_llm_adapter,
-)
-from .storage import (
-    LLMCoreStorageAdapter,
-    StandaloneStorageAdapter,
-    StorageAdapterProtocol,
-    get_storage_adapter,
-)
+from __future__ import annotations
 
-__all__ = [
-    # Embedding
-    "EmbeddingAdapterProtocol",
-    "LLMCoreEmbeddingAdapter",
-    "StandaloneEmbeddingAdapter",
-    "get_embedding_adapter",
-    # Storage
-    "StorageAdapterProtocol",
-    "LLMCoreStorageAdapter",
-    "StandaloneStorageAdapter",
-    "get_storage_adapter",
-    # LLM
-    "LLMAdapterProtocol",
-    "LLMCoreLLMAdapter",
-    "StandaloneLLMAdapter",
-    "get_llm_adapter",
+from typing import List
+
+# =========================================================================
+# Standalone adapters — always available (pure Python, no deps)
+# =========================================================================
+from .standalone import InMemoryVectorStore, SimpleEmbedder, SimpleTokenizer
+
+__all__: List[str] = [
+    "InMemoryVectorStore",
+    "SimpleEmbedder",
+    "SimpleTokenizer",
 ]
+
+# =========================================================================
+# llmcore adapters — available when llmcore is installed
+# =========================================================================
+
+try:
+    from .llmcore_adapter import (
+        LLMCoreEmbedderAdapter,
+        LLMCoreLLMAdapter,
+        LLMCoreTokenizerAdapter,
+        LLMCoreVectorStoreAdapter,
+        create_adapters_from_llmcore,
+    )
+
+    __all__.extend(
+        [
+            "LLMCoreEmbedderAdapter",
+            "LLMCoreVectorStoreAdapter",
+            "LLMCoreLLMAdapter",
+            "LLMCoreTokenizerAdapter",
+            "create_adapters_from_llmcore",
+        ]
+    )
+except ImportError:
+    pass
+
+# =========================================================================
+# Direct backend adapters — available when their deps are installed
+# Not in __all__ by default (prefixed with _), but importable on demand:
+#
+#   from semantiscan.adapters._chromadb_store import ChromaDBVectorStore
+#   from semantiscan.adapters._pgvector_store import PgVectorStore
+# =========================================================================

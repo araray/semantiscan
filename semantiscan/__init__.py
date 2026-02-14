@@ -1,83 +1,228 @@
 # semantiscan/__init__.py
 """
-Semantiscan - A RAG library for codebase querying.
+Semantiscan — RAG-powered code intelligence engine.
 
-This library provides ingestion and query pipelines for building
-Retrieval-Augmented Generation (RAG) applications over codebases.
+A library for building Retrieval-Augmented Generation applications
+over codebases.  Provides ingestion pipelines, multi-strategy
+chunking, hybrid retrieval, and LLM-powered Q&A.
 
-Usage (as a library):
-    from semantiscan.config_models import AppConfig
-    from semantiscan.pipelines.ingest import IngestionPipeline
-    from semantiscan.pipelines.query import QueryPipeline
+Public surface (Phase 1+):
 
-    # Build configuration dict (typically from llmcore)
-    config_dict = {...}
+    Protocols:
+        EmbedderProtocol, VectorStoreProtocol, LLMProtocol,
+        TokenizerProtocol
+
+    Exceptions:
+        SemantiscanError (base), ConfigurationError, StorageError,
+        CollectionNotFoundError, EmbeddingError, RetrievalError,
+        LLMError, IndexingError, ChunkingError, TemplateError, ...
+
+    Data models:
+        RetrievalResult, RetrievalBatch, QueryResult,
+        CollectionInfo, IndexStats
+
+    Async API:
+        list_collections, collection_info, create_collection,
+        delete_collection, retrieve, ask, index_codebase
+
+    Adapters:
+        InMemoryVectorStore, SimpleEmbedder, SimpleTokenizer,
+        create_adapters_from_llmcore  (when llmcore is available)
+
+Legacy surface (pre-Phase 1, available when full codebase present):
+
+    Pipelines:
+        IngestionPipeline, QueryPipeline
+
+    Configuration:
+        AppConfig, DatabaseConfig, MetadataStoreConfig,
+        EmbeddingsConfig, EmbeddingModelConfig, ChunkingConfig,
+        LLMConfig, LLMProviderConfig, RetrievalConfig,
+        LoggingConfig, DiscoveryConfig, IngestionConfig,
+        IngestionGitConfig
+
+    Data models:
+        Chunk, RetrievedChunk
+
+Usage (Phase 1 — protocol-based):
+
+    from semantiscan.adapters.standalone import InMemoryVectorStore, SimpleEmbedder
+    from semantiscan.api import retrieve
+
+    store = InMemoryVectorStore()
+    embedder = SimpleEmbedder(dim=128)
+    batch = await retrieve("auth flow", collection="proj",
+                           storage=store, embedder=embedder)
+
+Usage (legacy — pipeline-based):
+
+    from semantiscan import IngestionPipeline, QueryPipeline, AppConfig
+
     config = AppConfig(**config_dict)
-
-    # Create and run pipelines with llmcore instance
-    ingest_pipeline = IngestionPipeline(config_dict, llmcore_instance)
-    ingest_pipeline.run(target_path="./my_project")
-
-    query_pipeline = QueryPipeline(config_dict, llmcore_instance)
-    result = query_pipeline.run(query="How does authentication work?")
-
-    # Or use retrieve() for just the chunks
-    chunks = query_pipeline.retrieve(query="How does authentication work?")
-
-Phase 4 Updates:
-    - Version bumped to 0.10.0
-    - Added RetrievedChunk data model export
-    - Enhanced API for llmchat integration
+    query_pipeline = QueryPipeline(config)
+    result = query_pipeline.run(query="How does auth work?")
 """
 
-# Export main pipeline classes
-# Export configuration models
-from semantiscan.config_models import (
-    AppConfig,
-    ChunkingConfig,
-    DatabaseConfig,
-    DiscoveryConfig,
-    EmbeddingModelConfig,
-    EmbeddingsConfig,
-    IngestionConfig,
-    IngestionGitConfig,
-    LLMConfig,
-    LLMProviderConfig,
-    LoggingConfig,
-    MetadataStoreConfig,
-    RetrievalConfig,
+from __future__ import annotations
+
+from typing import List
+
+# Async API entry points
+from semantiscan.api import (
+    ask,
+    collection_info,
+    create_collection,
+    delete_collection,
+    index_codebase,
+    list_collections,
+    retrieve,
 )
 
-# Export data models
-from semantiscan.data_models import Chunk, RetrievedChunk
-from semantiscan.pipelines.ingest import IngestionPipeline
-from semantiscan.pipelines.query import QueryPipeline
+# Exception hierarchy
+from semantiscan.exceptions import (
+    ChunkingError,
+    CollectionExistsError,
+    CollectionNotFoundError,
+    ConfigurationError,
+    DimensionMismatchError,
+    EmbeddingError,
+    IncrementalStateError,
+    IndexingError,
+    LLMError,
+    NoResultsError,
+    RetrievalError,
+    SemantiscanError,
+    StorageConnectionError,
+    StorageError,
+    TemplateError,
+    UnsupportedLanguageError,
+)
+from semantiscan.models.collections import CollectionInfo, IndexStats
 
-# Version - bumped to 0.10.0 for Phase 4 library release
-__version__ = "0.10.0"
+# Enhanced data models (Phase 1)
+from semantiscan.models.queries import (
+    QueryResult,
+)
+from semantiscan.models.queries import (
+    RetrievalBatch as EnhancedRetrievalBatch,
+)
+from semantiscan.models.queries import (
+    RetrievalResult as EnhancedRetrievalResult,
+)
 
-# Define public API
-__all__ = [
-    # Pipelines
-    "IngestionPipeline",
-    "QueryPipeline",
-    # Configuration Models
-    "AppConfig",
-    "DatabaseConfig",
-    "MetadataStoreConfig",
-    "EmbeddingsConfig",
-    "EmbeddingModelConfig",
-    "ChunkingConfig",
-    "LLMConfig",
-    "LLMProviderConfig",
-    "RetrievalConfig",
-    "LoggingConfig",
-    "DiscoveryConfig",
-    "IngestionConfig",
-    "IngestionGitConfig",
-    # Data Models
-    "Chunk",
-    "RetrievedChunk",
+# =========================================================================
+# Phase 1 — Always available (no external deps beyond pydantic)
+# =========================================================================
+# Protocols
+from semantiscan.protocols import (
+    EmbedderProtocol,
+    LLMProtocol,
+    TokenizerProtocol,
+    VectorStoreProtocol,
+)
+
+# Version — bumped to 0.11.0 for Phase 1 release
+__version__ = "0.11.0"
+
+# Public API — Phase 1 core (always present)
+__all__: List[str] = [
+    # Protocols
+    "EmbedderProtocol",
+    "VectorStoreProtocol",
+    "LLMProtocol",
+    "TokenizerProtocol",
+    # Exceptions
+    "SemantiscanError",
+    "ConfigurationError",
+    "StorageError",
+    "CollectionNotFoundError",
+    "CollectionExistsError",
+    "StorageConnectionError",
+    "EmbeddingError",
+    "DimensionMismatchError",
+    "ChunkingError",
+    "UnsupportedLanguageError",
+    "RetrievalError",
+    "NoResultsError",
+    "LLMError",
+    "IndexingError",
+    "IncrementalStateError",
+    "TemplateError",
+    # Data models (Phase 1)
+    "EnhancedRetrievalResult",
+    "EnhancedRetrievalBatch",
+    "QueryResult",
+    "CollectionInfo",
+    "IndexStats",
+    # Async API
+    "list_collections",
+    "collection_info",
+    "create_collection",
+    "delete_collection",
+    "retrieve",
+    "ask",
+    "index_codebase",
     # Version
     "__version__",
 ]
+
+# =========================================================================
+# Legacy exports — available when full codebase is present
+# Graceful imports: if submodules don't exist (e.g. running Phase 1
+# standalone tests), these are silently skipped.
+# =========================================================================
+
+# Pipeline classes
+try:
+    from semantiscan.pipelines.ingest import IngestionPipeline
+    from semantiscan.pipelines.query import QueryPipeline
+
+    __all__.extend(["IngestionPipeline", "QueryPipeline"])
+except ImportError:
+    pass
+
+# Configuration models
+try:
+    from semantiscan.config_models import (
+        AppConfig,
+        ChunkingConfig,
+        DatabaseConfig,
+        DiscoveryConfig,
+        EmbeddingModelConfig,
+        EmbeddingsConfig,
+        IngestionConfig,
+        IngestionGitConfig,
+        LLMConfig,
+        LLMProviderConfig,
+        LoggingConfig,
+        MetadataStoreConfig,
+        RetrievalConfig,
+    )
+
+    __all__.extend(
+        [
+            "AppConfig",
+            "DatabaseConfig",
+            "MetadataStoreConfig",
+            "EmbeddingsConfig",
+            "EmbeddingModelConfig",
+            "ChunkingConfig",
+            "LLMConfig",
+            "LLMProviderConfig",
+            "RetrievalConfig",
+            "LoggingConfig",
+            "DiscoveryConfig",
+            "IngestionConfig",
+            "IngestionGitConfig",
+        ]
+    )
+except ImportError:
+    pass
+
+# Legacy data models
+try:
+    from semantiscan.data_models import Chunk, RetrievedChunk
+
+    __all__.extend(["Chunk", "RetrievedChunk"])
+except ImportError:
+    pass
