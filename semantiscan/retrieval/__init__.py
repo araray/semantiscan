@@ -24,9 +24,10 @@ from .fusion import reciprocal_rank_fusion
 from .hybrid import HybridRetriever
 from .hyde import HyDERetriever
 from .multi_query import MultiQueryRetriever
-from .reranker import LLMReranker
+from .reranker import LLMReranker, rerank_with_cross_encoder, rerank_with_llm
 from .router import route_query
 from .vector import VectorRetriever
+from .cross_collection import cross_collection_retrieve
 
 __all__ = [
     "RetrieverProtocol",
@@ -36,9 +37,12 @@ __all__ = [
     "HyDERetriever",
     "MultiQueryRetriever",
     "LLMReranker",
+    "rerank_with_cross_encoder",
+    "rerank_with_llm",
     "reciprocal_rank_fusion",
     "route_query",
     "get_retriever",
+    "cross_collection_retrieve",
 ]
 
 

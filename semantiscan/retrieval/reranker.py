@@ -1,13 +1,24 @@
 # semantiscan/retrieval/reranker.py
 """
-Reranking pipeline for improving retrieval precision.
+Result reranking pipeline for improving retrieval precision.
 
-Phase 2 implements the LLM-based reranker (works immediately via
-existing ``LLMProtocol``).  Cross-encoder reranker is deferred to
-Phase 4 (requires ``sentence-transformers`` dependency).
+Supports two reranking approaches:
+
+1. **Cross-encoder** (lightweight, fast) — uses a small model to score
+   query-document pairs jointly.  Requires ``sentence-transformers``.
+   Recommended models:
+   - ``cross-encoder/ms-marco-MiniLM-L-12-v2`` (22 MB, fast)
+   - ``BAAI/bge-reranker-v2-m3`` (568 MB, multilingual)
+   - ``mixedbread-ai/mxbai-rerank-xsmall-v1`` (4 MB, ultra-light)
+
+2. **LLM-as-judge** (heavy, most accurate) — uses an LLM to evaluate
+   relevance of each result.  Reserved for high-stakes queries.
+
+Phase 2 delivered the LLM-based reranker.
+Phase 4 adds the cross-encoder reranker and standalone helpers.
 
 References:
-    - SEMANTISCAN_SPECIFICATION.md Section 23 (Reranking Pipeline)
+    - SEMANTISCAN_SPECIFICATION.md §23 (Reranking Pipeline)
 """
 
 from __future__ import annotations
@@ -19,6 +30,19 @@ from ..models.queries import RetrievalResult
 from ..protocols import LLMProtocol
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Cross-encoder availability probe
+# ---------------------------------------------------------------------------
+try:
+    from sentence_transformers import CrossEncoder as _CrossEncoder
+
+    HAS_CROSS_ENCODER = True
+except ImportError:
+    HAS_CROSS_ENCODER = False
+    logger.debug(
+        "sentence-transformers not available; cross-encoder reranking disabled"
+    )
 
 _RERANK_SYSTEM = (
     "You are a relevance scoring assistant. You will be given a query and "
@@ -130,3 +154,110 @@ class LLMReranker:
         # Default to mid-range if parsing fails
         logger.debug("Could not parse reranker score from: %s", response[:100])
         return 5.0
+
+
+# ---------------------------------------------------------------------------
+# Cross-encoder reranking (Phase 4)
+# ---------------------------------------------------------------------------
+
+async def rerank_with_cross_encoder(
+    query: str,
+    results: List[RetrievalResult],
+    *,
+    model_name: str = "cross-encoder/ms-marco-MiniLM-L-12-v2",
+    top_k: int = 5,
+) -> List[RetrievalResult]:
+    """Rerank results using a cross-encoder model.
+
+    Cross-encoders process (query, document) pairs jointly, producing
+    more accurate relevance scores than embedding similarity alone.
+
+    Args:
+        query: The search query.
+        results: Initial retrieval results to rerank.
+        model_name: Cross-encoder model to use.
+        top_k: Number of results to return after reranking.
+
+    Returns:
+        Reranked results, top_k best.  Falls back to truncated
+        input on any failure.
+
+    References:
+        - SEMANTISCAN_SPECIFICATION.md §23.2
+    """
+    if not results:
+        return results
+
+    if not HAS_CROSS_ENCODER:
+        logger.warning(
+            "sentence-transformers not installed; "
+            "cross-encoder reranking unavailable, returning top_k as-is"
+        )
+        return results[:top_k]
+
+    try:
+        model = _CrossEncoder(model_name)
+
+        # Score all (query, document) pairs
+        pairs = [(query, r.content) for r in results]
+        scores = model.predict(pairs)
+
+        # Attach scores and sort
+        scored_results = list(zip(results, scores))
+        scored_results.sort(key=lambda x: float(x[1]), reverse=True)
+
+        reranked: List[RetrievalResult] = []
+        for result, score in scored_results[:top_k]:
+            reranked.append(
+                RetrievalResult(
+                    chunk_id=result.chunk_id,
+                    content=result.content,
+                    score=float(score),
+                    metadata={
+                        **result.metadata,
+                        "original_score": result.score,
+                        "reranker": model_name,
+                    },
+                    strategy=f"reranked({result.strategy})",
+                )
+            )
+
+        return reranked
+
+    except ImportError:
+        logger.warning("sentence-transformers not installed, skipping reranking")
+        return results[:top_k]
+    except Exception as e:
+        logger.error("Cross-encoder reranking failed: %s", e)
+        return results[:top_k]
+
+
+# ---------------------------------------------------------------------------
+# Standalone LLM reranking helper (Phase 4)
+# ---------------------------------------------------------------------------
+
+async def rerank_with_llm(
+    query: str,
+    results: List[RetrievalResult],
+    llm: LLMProtocol,
+    *,
+    top_k: int = 5,
+) -> List[RetrievalResult]:
+    """Rerank results using an LLM as a relevance judge.
+
+    Convenience wrapper around ``LLMReranker`` for one-shot usage.
+
+    Args:
+        query: The search query.
+        results: Results to rerank.
+        llm: LLM protocol for scoring.
+        top_k: Number to return.
+
+    Returns:
+        Reranked results.
+
+    References:
+        - SEMANTISCAN_SPECIFICATION.md §23.2
+    """
+    reranker = LLMReranker(llm, top_k=top_k, max_candidates=len(results))
+    return await reranker.rerank(query, results)
