@@ -6,16 +6,15 @@ This module provides the primary entry points for library consumers.
 All functions are async and accept protocol-typed backends, making
 them testable with any adapter (llmcore, standalone, mock).
 
-Phase 1 scope:
-    - Fully defined function signatures and docstrings
-    - Collection lifecycle operations (implemented)
-    - Retrieval and indexing operations (stubs with TODO markers)
+Async API:
+    - Collection lifecycle: list_collections, collection_info,
+      create_collection, delete_collection
+    - Retrieval: retrieve (multi-strategy), get_context_for_query
+    - RAG Q&A: ask
+    - Indexing: index_codebase
 
-Phase 2+ will implement:
-    - ask() — RAG-powered Q&A
-    - retrieve() — raw retrieval without LLM synthesis
-    - index_codebase() — full ingestion pipeline
-    - get_context_for_query() — context assembly
+Sync wrappers (§45):
+    - retrieve_sync, ask_sync, index_codebase_sync
 
 Usage:
     from semantiscan.api import list_collections, collection_info
@@ -29,6 +28,7 @@ Usage:
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Section 44 (Async-First API)
+    - SEMANTISCAN_SPECIFICATION.md Section 45 (Synchronous Wrappers)
     - SEMANTISCAN_SPECIFICATION.md Section 4 (Module Structure)
 """
 
@@ -161,11 +161,14 @@ async def retrieve(
     top_k: int = 10,
     strategy: str = "vector",
     filters: Optional[Dict[str, Any]] = None,
+    llm: Optional[LLMProtocol] = None,
+    retrieval_config: Optional[Dict[str, Any]] = None,
 ) -> RetrievalBatch:
     """Retrieve relevant chunks for a query (no LLM synthesis).
 
-    This is the core retrieval function used by both the `query`
-    CLI command and the `ask` pipeline.
+    This is the core retrieval function used by both the ``query``
+    CLI command and the ``ask`` pipeline.  Strategy dispatch is
+    handled by the retrieval factory (:func:`~semantiscan.retrieval.get_retriever`).
 
     Args:
         query: User query string.
@@ -173,8 +176,12 @@ async def retrieve(
         storage: Vector store backend.
         embedder: Embedding generator.
         top_k: Number of results to return.
-        strategy: Retrieval strategy ("vector", "hybrid", "hyde", "multi_query").
+        strategy: Retrieval strategy (``"vector"``, ``"hybrid"``,
+            ``"hyde"``, ``"multi_query"``).
         filters: Optional metadata filters.
+        llm: LLM backend (required for ``"hyde"`` and ``"multi_query"``).
+        retrieval_config: Optional strategy-specific config dict
+            (e.g. ``{"semantic_weight": 0.7, "keyword_weight": 0.3}``).
 
     Returns:
         RetrievalBatch with scored results.
@@ -182,40 +189,23 @@ async def retrieve(
     Raises:
         RetrievalError: If retrieval fails.
         CollectionNotFoundError: If collection doesn't exist.
-
-    .. note:: Phase 2+ will implement strategy dispatch, HyDE, multi-query, etc.
-              Current implementation is vector-only.
     """
     import time
+
+    from .retrieval import get_retriever
 
     start = time.monotonic()
 
     try:
-        # Generate query embedding
-        query_embeddings = await embedder.embed([query])
-        query_embedding = query_embeddings[0]
-
-        # Vector search
-        raw_results = await storage.query(
+        retriever = get_retriever(
+            strategy,
+            embedder=embedder,
+            storage=storage,
             collection=collection,
-            query_embedding=query_embedding,
-            top_k=top_k,
-            filters=filters,
+            llm=llm,
+            config=retrieval_config,
         )
-
-        # Convert to RetrievalResult objects
-        from .models.queries import RetrievalResult
-
-        results = [
-            RetrievalResult(
-                chunk_id=r["id"],
-                content=r["document"],
-                score=r["score"],
-                metadata=r.get("metadata", {}),
-                strategy=strategy,
-            )
-            for r in raw_results
-        ]
+        results = await retriever.retrieve(query, top_k=top_k, filters=filters)
 
         duration = (time.monotonic() - start) * 1000
 
@@ -251,6 +241,7 @@ async def ask(
     system_prompt: Optional[str] = None,
     session_id: Optional[str] = None,
     filters: Optional[Dict[str, Any]] = None,
+    retrieval_config: Optional[Dict[str, Any]] = None,
 ) -> QueryResult:
     """RAG-powered Q&A about your codebase.
 
@@ -267,6 +258,7 @@ async def ask(
         system_prompt: Optional system prompt override.
         session_id: Optional session for follow-ups.
         filters: Optional metadata filters.
+        retrieval_config: Optional strategy-specific config dict.
 
     Returns:
         QueryResult with answer, sources, and diagnostics.
@@ -274,9 +266,6 @@ async def ask(
     Raises:
         RetrievalError: If retrieval fails.
         LLMError: If LLM synthesis fails.
-
-    .. note:: Phase 2+ will implement full pipeline. Current implementation
-              is functional but minimal (vector retrieval + basic synthesis).
     """
     import time
 
@@ -291,6 +280,8 @@ async def ask(
         top_k=top_k,
         strategy=strategy,
         filters=filters,
+        llm=llm,
+        retrieval_config=retrieval_config,
     )
 
     if not batch.results:
@@ -360,34 +351,224 @@ async def index_codebase(
     embedder: EmbedderProtocol,
     mode: str = "snapshot",
     force: bool = False,
+    config: Optional[Dict[str, Any]] = None,
+    progress_callback: Optional[Any] = None,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
+
+    Uses :class:`~semantiscan.indexing.IndexManager` to orchestrate the
+    full pipeline: discover files → incremental check → chunk →
+    batch embed → store.
 
     Args:
         path: Path to the directory to index.
         collection: Target collection name.
         storage: Vector store backend.
         embedder: Embedding generator.
-        mode: Ingestion mode ("snapshot", "incremental").
+        mode: Ingestion mode (``"snapshot"`` or ``"incremental"``).
         force: Force re-index even if unchanged.
+        config: Optional config dict with chunking/indexing settings.
+        progress_callback: ``callback(current, total)`` for progress updates.
 
     Returns:
         IndexStats with processing metrics.
 
     Raises:
         IndexingError: If indexing fails.
-
-    .. note:: Phase 2 will integrate with the chunking pipeline.
-              Phase 1 returns a stub response.
     """
-    # TODO(Phase 2): Implement full ingestion pipeline
-    #   - File discovery with gitignore support
-    #   - Incremental change detection
-    #   - Chunking strategy dispatch
-    #   - Batch embedding
-    #   - Vector storage
-    logger.warning("index_codebase() is a Phase 2 stub — not yet implemented")
-    return IndexStats(
+    from pathlib import Path as _Path
+
+    from .indexing.manager import IndexManager
+
+    incremental = mode == "incremental"
+    manager = IndexManager(
+        embedder=embedder,
+        storage=storage,
         collection=collection,
-        mode=mode,
+        config=config or {},
+    )
+
+    stats = await manager.index(
+        _Path(path),
+        incremental=incremental,
+        force=force,
+        progress_callback=progress_callback,
+    )
+    return stats
+
+
+# =============================================================================
+# CONTEXT ASSEMBLY HELPER
+# =============================================================================
+
+
+async def get_context_for_query(
+    query: str,
+    *,
+    collection: str,
+    storage: VectorStoreProtocol,
+    embedder: EmbedderProtocol,
+    top_k: int = 10,
+    strategy: str = "vector",
+    filters: Optional[Dict[str, Any]] = None,
+    llm: Optional[LLMProtocol] = None,
+    max_tokens: Optional[int] = None,
+) -> str:
+    """Retrieve and assemble context for prompt injection.
+
+    Convenience wrapper around :func:`retrieve` that returns a single
+    formatted context string suitable for inclusion in LLM prompts.
+
+    Args:
+        query: User query string.
+        collection: Collection to search.
+        storage: Vector store backend.
+        embedder: Embedding generator.
+        top_k: Number of chunks to include.
+        strategy: Retrieval strategy.
+        filters: Optional metadata filters.
+        llm: LLM backend (for advanced strategies).
+        max_tokens: Optional token budget (approximate char limit × 4).
+
+    Returns:
+        Formatted context string with source annotations.
+    """
+    batch = await retrieve(
+        query,
+        collection=collection,
+        storage=storage,
+        embedder=embedder,
+        top_k=top_k,
+        strategy=strategy,
+        filters=filters,
+        llm=llm,
+    )
+
+    if not batch.results:
+        return ""
+
+    parts = []
+    char_budget = (max_tokens * 4) if max_tokens else None
+    total_chars = 0
+
+    for r in batch.results:
+        entry = (
+            f"--- {r.source_file}:{r.start_line}-{r.end_line} "
+            f"(score: {r.score:.3f}) ---\n{r.content}"
+        )
+        if char_budget is not None:
+            if total_chars + len(entry) > char_budget:
+                break
+            total_chars += len(entry)
+        parts.append(entry)
+
+    return "\n\n".join(parts)
+
+
+# =============================================================================
+# SYNCHRONOUS WRAPPERS (spec §45)
+# =============================================================================
+
+
+def retrieve_sync(
+    query: str,
+    *,
+    collection: str,
+    storage: VectorStoreProtocol,
+    embedder: EmbedderProtocol,
+    top_k: int = 10,
+    strategy: str = "vector",
+    filters: Optional[Dict[str, Any]] = None,
+    llm: Optional[LLMProtocol] = None,
+    retrieval_config: Optional[Dict[str, Any]] = None,
+) -> RetrievalBatch:
+    """Synchronous wrapper for :func:`retrieve`.
+
+    Calls ``asyncio.run()`` internally.  Do **not** call from within
+    an existing async context — use :func:`retrieve` directly instead.
+    """
+    import asyncio
+
+    return asyncio.run(
+        retrieve(
+            query,
+            collection=collection,
+            storage=storage,
+            embedder=embedder,
+            top_k=top_k,
+            strategy=strategy,
+            filters=filters,
+            llm=llm,
+            retrieval_config=retrieval_config,
+        )
+    )
+
+
+def ask_sync(
+    question: str,
+    *,
+    collection: str,
+    storage: VectorStoreProtocol,
+    embedder: EmbedderProtocol,
+    llm: LLMProtocol,
+    top_k: int = 10,
+    strategy: str = "vector",
+    system_prompt: Optional[str] = None,
+    session_id: Optional[str] = None,
+    filters: Optional[Dict[str, Any]] = None,
+    retrieval_config: Optional[Dict[str, Any]] = None,
+) -> QueryResult:
+    """Synchronous wrapper for :func:`ask`.
+
+    Calls ``asyncio.run()`` internally.  Do **not** call from within
+    an existing async context — use :func:`ask` directly instead.
+    """
+    import asyncio
+
+    return asyncio.run(
+        ask(
+            question,
+            collection=collection,
+            storage=storage,
+            embedder=embedder,
+            llm=llm,
+            top_k=top_k,
+            strategy=strategy,
+            system_prompt=system_prompt,
+            session_id=session_id,
+            filters=filters,
+            retrieval_config=retrieval_config,
+        )
+    )
+
+
+def index_codebase_sync(
+    path: str,
+    *,
+    collection: str,
+    storage: VectorStoreProtocol,
+    embedder: EmbedderProtocol,
+    mode: str = "snapshot",
+    force: bool = False,
+    config: Optional[Dict[str, Any]] = None,
+    progress_callback: Optional[Any] = None,
+) -> IndexStats:
+    """Synchronous wrapper for :func:`index_codebase`.
+
+    Calls ``asyncio.run()`` internally.  Do **not** call from within
+    an existing async context — use :func:`index_codebase` directly instead.
+    """
+    import asyncio
+
+    return asyncio.run(
+        index_codebase(
+            path,
+            collection=collection,
+            storage=storage,
+            embedder=embedder,
+            mode=mode,
+            force=force,
+            config=config,
+            progress_callback=progress_callback,
+        )
     )
