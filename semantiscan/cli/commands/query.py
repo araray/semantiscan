@@ -36,8 +36,21 @@ import click
     default=None,
     help='Metadata filters: "key=value,key2=value2"',
 )
+@click.option(
+    "--collections",
+    default=None,
+    help="Comma-separated collection names for cross-collection search (Phase 4)",
+)
+@click.option(
+    "--rerank",
+    is_flag=True,
+    default=False,
+    help="Apply cross-encoder reranking (Phase 4)",
+)
 @click.pass_obj
-def query_command(ctx, question, collection, top_k, strategy, show_context, filter_str):
+def query_command(
+    ctx, question, collection, top_k, strategy, show_context, filter_str, collections, rerank
+):
     """Raw vector similarity search (no LLM synthesis).
 
     QUESTION is your natural language query about the codebase.
@@ -49,10 +62,24 @@ def query_command(ctx, question, collection, top_k, strategy, show_context, filt
         semantiscan query "database connection" -k 5
         semantiscan query "API endpoints" --show-context
     """
-    asyncio.run(_run_query(ctx, question, collection, top_k, strategy, show_context, filter_str))
+    asyncio.run(
+        _run_query(
+            ctx,
+            question,
+            collection,
+            top_k,
+            strategy,
+            show_context,
+            filter_str,
+            collections,
+            rerank,
+        )
+    )
 
 
-async def _run_query(ctx, question, collection, top_k, strategy, show_context, filter_str):
+async def _run_query(
+    ctx, question, collection, top_k, strategy, show_context, filter_str, collections, rerank
+):
     """Execute the query pipeline."""
     from ...api import retrieve
 
@@ -69,6 +96,11 @@ async def _run_query(ctx, question, collection, top_k, strategy, show_context, f
             key, _, value = pair.partition("=")
             if key.strip():
                 filters[key.strip()] = value.strip()
+
+    # Parse collections
+    collections_list = None
+    if collections:
+        collections_list = [c.strip() for c in collections.split(",") if c.strip()]
 
     if not ctx.quiet:
         console.print(f"[dim]Collection:[/dim] [cyan]{actual_collection}[/cyan]")
@@ -88,6 +120,8 @@ async def _run_query(ctx, question, collection, top_k, strategy, show_context, f
                 strategy=actual_strategy,
                 filters=filters,
                 llm=llm,
+                collections=collections_list,
+                rerank=rerank,
             )
 
         # JSON output (via click.echo so --quiet doesn't suppress it)

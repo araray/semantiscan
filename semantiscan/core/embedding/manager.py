@@ -13,6 +13,8 @@ This module requires optional dependencies:
 Install with: pip install semantiscan[standalone]
 """
 
+from __future__ import annotations
+
 import logging
 import os
 import time

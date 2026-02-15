@@ -58,6 +58,17 @@ import click
     default="text",
     help="Output format",
 )
+@click.option(
+    "--collections",
+    default=None,
+    help="Comma-separated collection names for cross-collection search (Phase 4)",
+)
+@click.option(
+    "--rerank",
+    is_flag=True,
+    default=False,
+    help="Apply cross-encoder reranking (Phase 4)",
+)
 @click.pass_obj
 def ask_command(
     ctx,
@@ -69,6 +80,8 @@ def ask_command(
     show_sources,
     session,
     output_format,
+    collections,
+    rerank,
 ):
     """Ask a question about your codebase using RAG-powered Q&A.
 
@@ -94,6 +107,8 @@ def ask_command(
             show_sources,
             session,
             output_format,
+            collections,
+            rerank,
         )
     )
 
@@ -108,6 +123,8 @@ async def _run_ask(
     show_sources,
     session,
     output_format,
+    collections,
+    rerank,
 ):
     """Execute the ask pipeline."""
     from ...api import ask as api_ask
@@ -129,6 +146,11 @@ async def _run_ask(
             if key.strip():
                 filters[key.strip()] = value.strip()
 
+    # Parse collections
+    collections_list = None
+    if collections:
+        collections_list = [c.strip() for c in collections.split(",") if c.strip()]
+
     # JSON mode: use ctx-level override or per-command format
     use_json = ctx.json_output or output_format == "json"
 
@@ -144,6 +166,8 @@ async def _run_ask(
             strategy=actual_strategy,
             session_id=session,
             filters=filters,
+            collections=collections_list,
+            rerank=rerank,
         )
 
     # ---- Format output ----

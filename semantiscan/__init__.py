@@ -226,3 +226,12 @@ try:
     __all__.extend(["Chunk", "RetrievedChunk"])
 except ImportError:
     pass
+
+# Phase 4: Cache exports (§63)
+try:
+    from semantiscan.cache import EmbeddingCache, QueryCache
+    from semantiscan.config_models import CacheConfig
+
+    __all__.extend(["CacheConfig", "EmbeddingCache", "QueryCache"])
+except ImportError:
+    pass

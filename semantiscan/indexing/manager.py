@@ -66,11 +66,15 @@ class IndexManager:
         storage: VectorStoreProtocol,
         collection: str,
         config: Optional[Dict[str, Any]] = None,
+        llm: Optional[Any] = None,
+        embedding_cache: Optional[Any] = None,
     ) -> None:
         self.embedder = embedder
         self.storage = storage
         self.collection = collection
         self.config = config or {}
+        self.llm = llm
+        self.embedding_cache = embedding_cache
         # In-memory content-hash state for incremental indexing
         self._state: Dict[str, str] = {}
 
@@ -174,6 +178,36 @@ class IndexManager:
                 progress_callback(i + 1, len(files))
 
         stats.chunks_created = len(all_chunks)
+
+        # 4b. Contextual enrichment (Phase 4, §14)
+        contextual_cfg = self.config.get("chunking", {})
+        contextual_enabled = contextual_cfg.get("contextual_enabled", False)
+        contextual_batch_size = contextual_cfg.get("contextual_batch_size", 5)
+
+        if contextual_enabled and self.llm is not None and all_chunks:
+            try:
+                from ..chunking.contextual import enrich_chunks_with_context
+
+                # Group chunks by file for document-level context
+                file_chunks: Dict[str, List[ProcessedChunk]] = {}
+                for c in all_chunks:
+                    src = c.metadata.file_path or ""
+                    file_chunks.setdefault(src, []).append(c)
+
+                enriched_all: List[ProcessedChunk] = []
+                for src_file, chunks_in_file in file_chunks.items():
+                    doc_text = "\n\n".join(c.content for c in chunks_in_file)
+                    enriched = await enrich_chunks_with_context(
+                        chunks_in_file,
+                        doc_text,
+                        self.llm,
+                        batch_size=contextual_batch_size,
+                    )
+                    enriched_all.extend(enriched)
+                all_chunks = enriched_all
+                logger.info("Contextual enrichment applied to %d chunks", len(all_chunks))
+            except Exception as e:
+                logger.warning("Contextual enrichment failed, using original chunks: %s", e)
 
         # 5. Batch embed and store
         if all_chunks:
@@ -308,8 +342,32 @@ class IndexManager:
             metadatas = [c.metadata.to_dict() for c in batch]
 
             try:
-                # Embed
-                embeddings = await self.embedder.embed(texts)
+                # Phase 4: Check embedding cache (§63)
+                if self.embedding_cache is not None:
+                    embeddings = []
+                    texts_to_embed = []
+                    text_indices = []
+                    for idx, text in enumerate(texts):
+                        cached = self.embedding_cache.get(text)
+                        if cached is not None:
+                            embeddings.append(cached)
+                        else:
+                            embeddings.append(None)
+                            texts_to_embed.append(text)
+                            text_indices.append(idx)
+
+                    cache_hits = len(texts) - len(texts_to_embed)
+                    if texts_to_embed:
+                        new_embeddings = await self.embedder.embed(texts_to_embed)
+                        for i, idx in enumerate(text_indices):
+                            embeddings[idx] = new_embeddings[i]
+                            self.embedding_cache.put(texts_to_embed[i], new_embeddings[i])
+
+                    logger.debug(
+                        "Embedding cache: %d hits, %d misses", cache_hits, len(texts_to_embed)
+                    )
+                else:
+                    embeddings = await self.embedder.embed(texts)
 
                 # Store
                 await self.storage.add(

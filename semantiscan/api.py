@@ -163,6 +163,10 @@ async def retrieve(
     filters: Optional[Dict[str, Any]] = None,
     llm: Optional[LLMProtocol] = None,
     retrieval_config: Optional[Dict[str, Any]] = None,
+    query_cache: Optional[Any] = None,
+    rerank: bool = False,
+    rerank_model: Optional[str] = None,
+    collections: Optional[List[str]] = None,
 ) -> RetrievalBatch:
     """Retrieve relevant chunks for a query (no LLM synthesis).
 
@@ -182,6 +186,10 @@ async def retrieve(
         llm: LLM backend (required for ``"hyde"`` and ``"multi_query"``).
         retrieval_config: Optional strategy-specific config dict
             (e.g. ``{"semantic_weight": 0.7, "keyword_weight": 0.3}``).
+        query_cache: Optional :class:`~semantiscan.cache.QueryCache` instance.
+        rerank: If *True*, apply cross-encoder reranking post-retrieval.
+        rerank_model: Optional cross-encoder model name for reranking.
+        collections: List of collection names for cross-collection search.
 
     Returns:
         RetrievalBatch with scored results.
@@ -196,26 +204,74 @@ async def retrieve(
 
     start = time.monotonic()
 
+    # Phase 4: Check query cache (§63)
+    if query_cache is not None:
+        cached = query_cache.get(query, collection, strategy, top_k, filters)
+        if cached is not None:
+            duration = (time.monotonic() - start) * 1000
+            return RetrievalBatch(
+                results=cached,
+                query=query,
+                effective_query=query,
+                strategy=f"{strategy}+cached",
+                duration_ms=duration,
+            )
+
     try:
-        retriever = get_retriever(
-            strategy,
-            embedder=embedder,
-            storage=storage,
-            collection=collection,
-            llm=llm,
-            config=retrieval_config,
-        )
-        results = await retriever.retrieve(query, top_k=top_k, filters=filters)
+        # Phase 4: Cross-collection retrieval (§22)
+        if collections:
+            from .retrieval import cross_collection_retrieve
+
+            results = await cross_collection_retrieve(
+                query,
+                collections,
+                embedder=embedder,
+                storage=storage,
+                top_k=top_k,
+                strategy=strategy,
+                filters=filters,
+                llm=llm,
+            )
+        else:
+            retriever = get_retriever(
+                strategy,
+                embedder=embedder,
+                storage=storage,
+                collection=collection,
+                llm=llm,
+                config=retrieval_config,
+            )
+            results = await retriever.retrieve(query, top_k=top_k, filters=filters)
+
+        # Phase 4: Cross-encoder reranking (§23)
+        if rerank and results:
+            try:
+                from .retrieval import rerank_with_cross_encoder
+
+                results = await rerank_with_cross_encoder(
+                    query,
+                    results,
+                    top_k=top_k,
+                    model_name=rerank_model,
+                )
+            except Exception as e:
+                logger.warning("Reranking failed, returning unranked results: %s", e)
 
         duration = (time.monotonic() - start) * 1000
 
-        return RetrievalBatch(
+        batch = RetrievalBatch(
             results=results,
             query=query,
             effective_query=query,
             strategy=strategy,
             duration_ms=duration,
         )
+
+        # Phase 4: Populate query cache on miss (§63)
+        if query_cache is not None:
+            query_cache.put(query, collection, strategy, top_k, filters, results)
+
+        return batch
 
     except CollectionNotFoundError:
         raise
@@ -242,6 +298,10 @@ async def ask(
     session_id: Optional[str] = None,
     filters: Optional[Dict[str, Any]] = None,
     retrieval_config: Optional[Dict[str, Any]] = None,
+    query_cache: Optional[Any] = None,
+    rerank: bool = False,
+    rerank_model: Optional[str] = None,
+    collections: Optional[List[str]] = None,
 ) -> QueryResult:
     """RAG-powered Q&A about your codebase.
 
@@ -259,6 +319,10 @@ async def ask(
         session_id: Optional session for follow-ups.
         filters: Optional metadata filters.
         retrieval_config: Optional strategy-specific config dict.
+        query_cache: Optional :class:`~semantiscan.cache.QueryCache` instance.
+        rerank: If *True*, apply cross-encoder reranking.
+        rerank_model: Optional cross-encoder model name.
+        collections: List of collection names for cross-collection search.
 
     Returns:
         QueryResult with answer, sources, and diagnostics.
@@ -282,6 +346,10 @@ async def ask(
         filters=filters,
         llm=llm,
         retrieval_config=retrieval_config,
+        query_cache=query_cache,
+        rerank=rerank,
+        rerank_model=rerank_model,
+        collections=collections,
     )
 
     if not batch.results:
@@ -353,6 +421,8 @@ async def index_codebase(
     force: bool = False,
     config: Optional[Dict[str, Any]] = None,
     progress_callback: Optional[Any] = None,
+    llm: Optional[Any] = None,
+    embedding_cache: Optional[Any] = None,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
 
@@ -369,6 +439,8 @@ async def index_codebase(
         force: Force re-index even if unchanged.
         config: Optional config dict with chunking/indexing settings.
         progress_callback: ``callback(current, total)`` for progress updates.
+        llm: Optional LLM for contextual enrichment (Phase 4 §14).
+        embedding_cache: Optional :class:`~semantiscan.cache.EmbeddingCache` (Phase 4 §63).
 
     Returns:
         IndexStats with processing metrics.
@@ -386,6 +458,8 @@ async def index_codebase(
         storage=storage,
         collection=collection,
         config=config or {},
+        llm=llm,
+        embedding_cache=embedding_cache,
     )
 
     stats = await manager.index(
@@ -481,6 +555,10 @@ def retrieve_sync(
     filters: Optional[Dict[str, Any]] = None,
     llm: Optional[LLMProtocol] = None,
     retrieval_config: Optional[Dict[str, Any]] = None,
+    query_cache: Optional[Any] = None,
+    rerank: bool = False,
+    rerank_model: Optional[str] = None,
+    collections: Optional[List[str]] = None,
 ) -> RetrievalBatch:
     """Synchronous wrapper for :func:`retrieve`.
 
@@ -500,6 +578,10 @@ def retrieve_sync(
             filters=filters,
             llm=llm,
             retrieval_config=retrieval_config,
+            query_cache=query_cache,
+            rerank=rerank,
+            rerank_model=rerank_model,
+            collections=collections,
         )
     )
 
@@ -517,6 +599,10 @@ def ask_sync(
     session_id: Optional[str] = None,
     filters: Optional[Dict[str, Any]] = None,
     retrieval_config: Optional[Dict[str, Any]] = None,
+    query_cache: Optional[Any] = None,
+    rerank: bool = False,
+    rerank_model: Optional[str] = None,
+    collections: Optional[List[str]] = None,
 ) -> QueryResult:
     """Synchronous wrapper for :func:`ask`.
 
@@ -538,6 +624,10 @@ def ask_sync(
             session_id=session_id,
             filters=filters,
             retrieval_config=retrieval_config,
+            query_cache=query_cache,
+            rerank=rerank,
+            rerank_model=rerank_model,
+            collections=collections,
         )
     )
 
@@ -552,6 +642,8 @@ def index_codebase_sync(
     force: bool = False,
     config: Optional[Dict[str, Any]] = None,
     progress_callback: Optional[Any] = None,
+    llm: Optional[Any] = None,
+    embedding_cache: Optional[Any] = None,
 ) -> IndexStats:
     """Synchronous wrapper for :func:`index_codebase`.
 
@@ -570,5 +662,7 @@ def index_codebase_sync(
             force=force,
             config=config,
             progress_callback=progress_callback,
+            llm=llm,
+            embedding_cache=embedding_cache,
         )
     )
