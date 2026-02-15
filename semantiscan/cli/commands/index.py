@@ -39,7 +39,7 @@ async def _run_list(ctx):
         collections = await list_collections(storage=ctx.storage)
 
         if ctx.json_output:
-            console.print(json.dumps(collections, indent=2))
+            click.echo(json.dumps(collections, indent=2))
             return
 
         if not collections:
@@ -96,7 +96,7 @@ async def _run_status(ctx, collection_name):
         info = await collection_info(collection_name, storage=ctx.storage)
 
         if ctx.json_output:
-            console.print(json.dumps(info.to_dict(), indent=2))
+            click.echo(json.dumps(info.to_dict(), indent=2))
             return
 
         from rich.table import Table
@@ -154,7 +154,7 @@ async def _run_delete(ctx, collection_name):
         await delete_collection(collection_name, storage=ctx.storage)
 
         if ctx.json_output:
-            console.print(json.dumps({"deleted": collection_name}))
+            click.echo(json.dumps({"deleted": collection_name}))
         else:
             console.print(f"[green]✓[/green] Deleted collection '{collection_name}'")
 
@@ -191,7 +191,7 @@ async def _run_export(ctx, collection_name, output_path):
             Path(output_path).write_text(_json.dumps(data, indent=2, default=str))
             console.print(f"[green]✓[/green] Exported to {output_path}")
         else:
-            console.print(json.dumps(data, indent=2, default=str))
+            click.echo(json.dumps(data, indent=2, default=str))
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")

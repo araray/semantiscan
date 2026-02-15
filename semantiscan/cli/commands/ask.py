@@ -149,7 +149,7 @@ async def _run_ask(
     # ---- Format output ----
 
     if use_json:
-        console.print(json.dumps(result.to_dict(), indent=2))
+        click.echo(json.dumps(result.to_dict(), indent=2))
         return
 
     if output_format == "markdown":

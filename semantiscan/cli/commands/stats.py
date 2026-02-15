@@ -56,7 +56,7 @@ async def _run_stats(ctx, collection_name):
                         results.append(info.to_dict())
                     except Exception:
                         results.append({"name": name, "error": "Could not retrieve info"})
-                console.print(json.dumps(results, indent=2, default=str))
+                click.echo(json.dumps(results, indent=2, default=str))
                 return
 
             from rich.table import Table
@@ -92,7 +92,7 @@ async def _show_collection_stats(ctx, collection_name):
     info = await collection_info(collection_name, storage=ctx.storage)
 
     if ctx.json_output:
-        console.print(json.dumps(info.to_dict(), indent=2, default=str))
+        click.echo(json.dumps(info.to_dict(), indent=2, default=str))
         return
 
     from rich.panel import Panel
