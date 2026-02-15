@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 _semantiscan_pkg = Path(__file__).parent.parent.parent / "semantiscan"
+# print(_semantiscan_pkg)
 if str(_semantiscan_pkg) not in sys.path:
     sys.path.insert(0, str(_semantiscan_pkg))
 
@@ -21,25 +22,25 @@ from unittest.mock import Mock, patch
 import pytest
 
 # Import adapters directly (path setup above allows this)
-from adapters.embedding import (
+from semantiscan.adapters.embedding import (
     EmbeddingAdapterProtocol,
     LLMCoreEmbeddingAdapter,
     StandaloneEmbeddingAdapter,
     get_embedding_adapter,
 )
-from adapters.llm import (
+from semantiscan.adapters.llm import (
     LLMAdapterProtocol,
     LLMCoreLLMAdapter,
     StandaloneLLMAdapter,
     get_llm_adapter,
 )
-from adapters.storage import (
+from semantiscan.adapters.storage import (
     LLMCoreStorageAdapter,
     StandaloneStorageAdapter,
     StorageAdapterProtocol,
     get_storage_adapter,
 )
-from config.loader import get_default_config, load_config, validate_config
+from semantiscan.config.loader import get_default_config, load_config, validate_config
 
 # =============================================================================
 # Protocol Compliance Tests
