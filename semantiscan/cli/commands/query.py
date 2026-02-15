@@ -1,0 +1,134 @@
+# semantiscan/cli/commands/query.py
+"""
+The ``query`` command: Raw vector similarity search.
+
+Unlike ``ask``, this command does NOT call the LLM for synthesis.
+It retrieves and displays matching chunks with scores, useful
+for inspecting what the retrieval pipeline finds.
+
+References:
+    - SEMANTISCAN_SPECIFICATION.md Section 36
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import click
+
+
+@click.command("query")
+@click.argument("question")
+@click.option("--collection", "-c", default=None, help="Collection to query")
+@click.option("--top-k", "-k", default=None, type=int, help="Number of results")
+@click.option(
+    "--strategy",
+    default=None,
+    type=click.Choice(["vector", "hybrid", "hyde", "multi_query"]),
+    help="Retrieval strategy",
+)
+@click.option("--show-context", "-x", is_flag=True, help="Show full chunk content")
+@click.option(
+    "--filter",
+    "filter_str",
+    type=str,
+    default=None,
+    help='Metadata filters: "key=value,key2=value2"',
+)
+@click.pass_obj
+def query_command(ctx, question, collection, top_k, strategy, show_context, filter_str):
+    """Raw vector similarity search (no LLM synthesis).
+
+    QUESTION is your natural language query about the codebase.
+
+    Examples:
+
+    \b
+        semantiscan query "How does auth work?"
+        semantiscan query "database connection" -k 5
+        semantiscan query "API endpoints" --show-context
+    """
+    asyncio.run(_run_query(ctx, question, collection, top_k, strategy, show_context, filter_str))
+
+
+async def _run_query(ctx, question, collection, top_k, strategy, show_context, filter_str):
+    """Execute the query pipeline."""
+    from ...api import retrieve
+
+    console = ctx.console
+    actual_collection = collection or ctx.collection
+    actual_top_k = top_k or ctx.default_top_k
+    actual_strategy = strategy or "vector"
+
+    # Parse filters
+    filters = None
+    if filter_str:
+        filters = {}
+        for pair in filter_str.split(","):
+            key, _, value = pair.partition("=")
+            if key.strip():
+                filters[key.strip()] = value.strip()
+
+    if not ctx.quiet:
+        console.print(f"[dim]Collection:[/dim] [cyan]{actual_collection}[/cyan]")
+        console.print(f"[dim]Question:[/dim] {question}")
+        console.print()
+
+    try:
+        with console.status("[bold blue]Searching..."):
+            # Use llm adapter only for strategies that need it
+            llm = ctx.llm if actual_strategy in ("hyde", "multi_query") else None
+            batch = await retrieve(
+                question,
+                collection=actual_collection,
+                storage=ctx.storage,
+                embedder=ctx.embedder,
+                top_k=actual_top_k,
+                strategy=actual_strategy,
+                filters=filters,
+                llm=llm,
+            )
+
+        # JSON output (via click.echo so --quiet doesn't suppress it)
+        if ctx.json_output:
+            click.echo(json.dumps(batch.to_dict(), indent=2))
+            return
+
+        if not batch.results:
+            console.print("[yellow]No results found.[/yellow]")
+            return
+
+        console.print(f"[bold]Found {len(batch.results)} results[/bold]\n")
+
+        for i, result in enumerate(batch.results, 1):
+            console.print(
+                f"[bold cyan]{i}.[/bold cyan] "
+                f"[cyan]{result.source_file}[/cyan]"
+                f":{result.start_line}-{result.end_line} "
+                f"[dim](score: {result.score:.3f})[/dim]"
+            )
+
+            if show_context:
+                from rich.syntax import Syntax
+
+                lang = result.language or "text"
+                preview = result.content[:500] + ("..." if len(result.content) > 500 else "")
+                console.print(Syntax(preview, lang, theme="monokai", line_numbers=False))
+            else:
+                preview = result.content[:120].replace("\n", " ")
+                console.print(f"   [dim]{preview}...[/dim]")
+            console.print()
+
+        if ctx.verbose:
+            console.print(
+                f"[dim]Strategy: {batch.strategy} | Time: {batch.duration_ms:.0f}ms[/dim]"
+            )
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        if ctx.verbose:
+            import traceback
+
+            console.print(traceback.format_exc())
+        raise click.Abort()

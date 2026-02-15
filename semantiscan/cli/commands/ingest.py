@@ -1,0 +1,241 @@
+# semantiscan/cli/commands/ingest.py
+"""
+The ``ingest`` command: Index a codebase for semantic search.
+
+Wired to :func:`semantiscan.api.index_codebase` which orchestrates
+the full pipeline: discover → chunk → embed → store.
+
+References:
+    - SEMANTISCAN_SPECIFICATION.md Section 37
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import click
+
+
+@click.command("ingest")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--collection", "-c", default=None, help="Collection name (default: directory name)")
+@click.option(
+    "--mode",
+    "-m",
+    type=click.Choice(["snapshot", "incremental", "historical", "historical_delta"]),
+    default="snapshot",
+    help="Ingestion mode",
+)
+@click.option("--force", "-f", is_flag=True, help="Force re-ingestion of all files")
+@click.option("--dry-run", is_flag=True, help="Show what would be indexed without doing it")
+@click.option(
+    "--languages", default=None, help="Comma-separated language filter (e.g. python,javascript)"
+)
+@click.option(
+    "--exclude", "extra_exclude", default=None, help="Additional exclude patterns (comma-separated)"
+)
+@click.option("--batch-size", type=int, default=None, help="Embedding batch size")
+@click.pass_obj
+def ingest_command(
+    ctx, path, collection, mode, force, dry_run, languages, extra_exclude, batch_size
+):
+    """Ingest a codebase into the vector index.
+
+    PATH is the directory to ingest (may be a Git repository).
+
+    Examples:
+
+    \b
+        semantiscan ingest ./my-project
+        semantiscan ingest ./my-project -c myproject
+        semantiscan ingest ./my-project --force
+        semantiscan ingest ./my-project --dry-run
+        semantiscan ingest ./my-project --languages python,javascript
+    """
+    source_path = Path(path).resolve()
+    collection_name = collection or ctx.collection or source_path.name
+    console = ctx.console
+
+    # Display ingestion plan (skip in JSON mode)
+    if not ctx.json_output:
+        from rich.panel import Panel
+
+        plan_text = (
+            f"[bold]Ingestion Plan[/bold]\n\n"
+            f"Source: [cyan]{source_path}[/cyan]\n"
+            f"Collection: [green]{collection_name}[/green]\n"
+            f"Mode: [yellow]{mode}[/yellow]"
+        )
+        if force:
+            plan_text += "\nForce: [red]Yes[/red]"
+        if languages:
+            plan_text += f"\nLanguages: [cyan]{languages}[/cyan]"
+
+        console.print(Panel(plan_text, title="semantiscan", border_style="blue"))
+
+    if dry_run:
+        _show_dry_run(source_path, ctx.config, console, languages, extra_exclude)
+        return
+
+    # Modes that require git integration (stubs for now — Phase 5)
+    if mode in ("historical", "historical_delta"):
+        console.print(
+            f"[yellow]Mode '{mode}' requires git integration "
+            f"(Phase 5). Falling back to 'snapshot'.[/yellow]"
+        )
+        mode = "snapshot"
+
+    asyncio.run(
+        _run_ingest(
+            ctx,
+            source_path,
+            collection_name,
+            mode,
+            force,
+            languages,
+            extra_exclude,
+            batch_size,
+        )
+    )
+
+
+async def _run_ingest(
+    ctx,
+    source_path,
+    collection_name,
+    mode,
+    force,
+    languages,
+    extra_exclude,
+    batch_size,
+):
+    """Execute the ingestion pipeline."""
+    from ...api import index_codebase
+
+    console = ctx.console
+
+    # Build config overrides
+    config = dict(ctx.config)  # shallow copy of base config
+    if languages:
+        lang_list = [lang.strip() for lang in languages.split(",") if lang.strip()]
+        config.setdefault("indexing", {})["language_filter"] = lang_list
+    if extra_exclude:
+        patterns = [p.strip() for p in extra_exclude.split(",") if p.strip()]
+        existing = config.get("indexing", {}).get("exclude_patterns", [])
+        config.setdefault("indexing", {})["exclude_patterns"] = existing + patterns
+    if batch_size:
+        config.setdefault("indexing", {})["batch_size"] = batch_size
+
+    # Rich progress callback
+    from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+
+    progress = Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+        TimeElapsedColumn(),
+        console=console,
+    )
+
+    task_id = None
+
+    def progress_callback(current: int, total: int) -> None:
+        nonlocal task_id
+        if task_id is None:
+            task_id = progress.add_task("Indexing files...", total=total)
+        progress.update(task_id, completed=current, total=total)
+
+    try:
+        with progress:
+            stats = await index_codebase(
+                str(source_path),
+                collection=collection_name,
+                storage=ctx.storage,
+                embedder=ctx.embedder,
+                mode=mode,
+                force=force,
+                config=config,
+                progress_callback=progress_callback,
+            )
+
+        # JSON output
+        if ctx.json_output:
+            click.echo(json.dumps(stats.to_dict(), indent=2))
+            return
+
+        # Summary
+        console.print()
+        if stats.has_errors:
+            console.print(f"[yellow]⚠[/yellow] {stats.summary}")
+            for err in stats.errors[:5]:
+                console.print(f"  [red]✗[/red] {err}")
+            if len(stats.errors) > 5:
+                console.print(f"  [dim]... and {len(stats.errors) - 5} more errors[/dim]")
+        else:
+            console.print(f"[green]✓[/green] {stats.summary}")
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        if ctx.verbose:
+            import traceback
+
+            console.print(traceback.format_exc())
+        raise click.Abort()
+
+
+def _show_dry_run(source_path: Path, config: dict, console, languages, extra_exclude):
+    """Show what would be indexed without actually doing it."""
+    from rich.table import Table
+
+    supported_extensions = config.get("indexing", {}).get(
+        "supported_extensions",
+        [".py", ".js", ".ts", ".java", ".go", ".rs", ".md"],
+    )
+    exclude_patterns = config.get("indexing", {}).get(
+        "exclude_patterns",
+        ["__pycache__", "node_modules", ".git", "venv", ".venv"],
+    )
+
+    if extra_exclude:
+        exclude_patterns += [p.strip() for p in extra_exclude.split(",") if p.strip()]
+
+    lang_filter = None
+    if languages:
+        from ...chunking import detect_language
+
+        lang_filter = {lang.strip().lower() for lang in languages.split(",") if lang.strip()}
+
+    files = []
+    for ext in supported_extensions:
+        for f in source_path.rglob(f"*{ext}"):
+            skip = any(pattern in str(f) for pattern in exclude_patterns)
+            if skip:
+                continue
+            if lang_filter:
+                from ...chunking import detect_language
+
+                detected = detect_language(str(f))
+                if detected and detected.lower() not in lang_filter:
+                    continue
+            files.append(f)
+
+    table = Table(title=f"Files to index ({len(files)} total)")
+    table.add_column("File", style="cyan")
+    table.add_column("Size", justify="right")
+    table.add_column("Extension", style="green")
+
+    for f in sorted(files)[:30]:
+        try:
+            size = f.stat().st_size
+            table.add_row(str(f.relative_to(source_path)), f"{size:,} bytes", f.suffix)
+        except Exception:
+            pass
+
+    if len(files) > 30:
+        table.add_row("...", "...", f"(+{len(files) - 30} more)")
+
+    console.print(table)
+    console.print("\n[dim]Dry run complete. No files were indexed.[/dim]")

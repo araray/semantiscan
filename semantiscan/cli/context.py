@@ -1,0 +1,245 @@
+# semantiscan/cli/context.py
+"""
+GlobalContext: Lazy resource initialization for CLI commands.
+
+Expensive resources (LLM, embedder, storage) are only created
+when a command actually needs them, not at startup.
+
+This means ``semantiscan config show`` starts instantly,
+while ``semantiscan ask ...`` initializes llmcore on first use.
+
+References:
+    - SEMANTISCAN_SPECIFICATION.md Section 34
+    - Continuation Guide Appendix E (practical adaptations)
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class GlobalContext:
+    """Shared context for all CLI commands.
+
+    Resources are initialized lazily on first access.
+    Lightweight commands (``config show``, ``version``) never
+    trigger expensive initialization.
+
+    Attributes:
+        config_path: Path to TOML configuration file override.
+        default_collection: Default collection name from ``--collection``.
+        verbose: Verbosity level (0=normal, 1+=debug).
+        quiet: Suppress non-essential output.
+        json_output: Emit JSON instead of Rich output.
+        no_color: Disable ANSI colors.
+        provider_override: Override LLM provider (e.g. "ollama", "openai").
+        model_override: Override LLM model name.
+        embedding_model_override: Override embedding model name.
+    """
+
+    # CLI options
+    config_path: Optional[str] = None
+    default_collection: Optional[str] = None
+    verbose: int = 0
+    quiet: bool = False
+    json_output: bool = False
+    no_color: bool = False
+    provider_override: Optional[str] = None
+    model_override: Optional[str] = None
+    embedding_model_override: Optional[str] = None
+
+    # Lazy resources (initialized on first access)
+    _llmcore_instance: Optional[Any] = field(default=None, repr=False)
+    _adapters: Optional[Dict[str, Any]] = field(default=None, repr=False)
+    _config: Optional[Dict[str, Any]] = field(default=None, repr=False)
+    _console: Optional[Any] = field(default=None, repr=False)
+
+    # -------------------------------------------------------------------------
+    # Properties — lazy initialization
+    # -------------------------------------------------------------------------
+
+    @property
+    def console(self) -> Any:
+        """Rich console for output (lazy)."""
+        if self._console is None:
+            from rich.console import Console
+
+            self._console = Console(
+                no_color=self.no_color,
+                quiet=self.quiet,
+            )
+        return self._console
+
+    @property
+    def config(self) -> Dict[str, Any]:
+        """Loaded configuration dict (lazy).
+
+        Uses the existing ``config/loader.py`` which handles
+        TOML loading, env var overrides, and sensible defaults.
+        """
+        if self._config is None:
+            from ..config import load_config
+
+            self._config = load_config(config_file=self.config_path)
+        return self._config
+
+    @property
+    def collection(self) -> str:
+        """Active collection name.
+
+        Priority: CLI ``--collection`` > config file > fallback "default".
+        """
+        if self.default_collection:
+            return self.default_collection
+        return self._cfg("storage", "collection_name", default="default")
+
+    @property
+    def llmcore(self) -> Any:
+        """Lazily initialized llmcore instance."""
+        if self._llmcore_instance is None:
+            self._llmcore_instance = self._init_llmcore()
+        return self._llmcore_instance
+
+    @property
+    def embedder(self) -> Any:
+        """Embedding adapter (lazy, via llmcore or standalone fallback)."""
+        return self._get_adapters()["embedder"]
+
+    @property
+    def storage(self) -> Any:
+        """Vector store adapter (lazy, via llmcore or standalone fallback)."""
+        return self._get_adapters()["storage"]
+
+    @property
+    def llm(self) -> Any:
+        """LLM adapter (lazy, via llmcore)."""
+        return self._get_adapters()["llm"]
+
+    # -------------------------------------------------------------------------
+    # Config helpers
+    # -------------------------------------------------------------------------
+
+    def _cfg(self, *keys: str, default: Any = None) -> Any:
+        """Nested config dict access.
+
+        Args:
+            *keys: Path segments into the config dict.
+            default: Fallback value if path not found.
+
+        Returns:
+            The value at the given path, or *default*.
+        """
+        val: Any = self.config
+        for k in keys:
+            if isinstance(val, dict):
+                val = val.get(k)
+            else:
+                return default
+        return val if val is not None else default
+
+    @property
+    def default_top_k(self) -> int:
+        """Default top-k from config."""
+        return int(self._cfg("retrieval", "top_k", default=10))
+
+    @property
+    def default_strategy(self) -> str:
+        """Default retrieval strategy from config."""
+        return str(self._cfg("retrieval", "strategy", default="hybrid"))
+
+    @property
+    def show_sources(self) -> bool:
+        """Whether to show sources by default."""
+        return bool(self._cfg("output", "show_sources", default=True))
+
+    # -------------------------------------------------------------------------
+    # Resource initialization
+    # -------------------------------------------------------------------------
+
+    def _get_adapters(self) -> Dict[str, Any]:
+        """Get or create protocol adapters.
+
+        Uses ``create_adapters_from_llmcore()`` when llmcore is available,
+        falling back to standalone in-memory adapters for testing/dev.
+        """
+        if self._adapters is None:
+            try:
+                llm_inst = self.llmcore
+                from ..adapters.llmcore_adapter import create_adapters_from_llmcore
+
+                self._adapters = create_adapters_from_llmcore(
+                    llm_inst,
+                    embedding_model=self.embedding_model_override,
+                    provider=self.provider_override,
+                    model=self.model_override,
+                )
+            except Exception as e:
+                logger.warning(f"llmcore adapters unavailable ({e}), using standalone")
+                self._adapters = self._standalone_adapters()
+        return self._adapters
+
+    def _init_llmcore(self) -> Any:
+        """Initialize an llmcore ``LLMCore`` instance.
+
+        Raises:
+            click.Abort: If initialization fails and no fallback.
+        """
+        if not self.quiet:
+            self.console.print("[dim]Initializing llmcore...[/dim]", highlight=False)
+        try:
+            from llmcore import LLMCore
+
+            instance = LLMCore(config_path=self.config_path)
+            if self.provider_override:
+                instance.set_provider(self.provider_override)
+            if self.model_override:
+                instance.set_model(self.model_override)
+            return instance
+        except ImportError:
+            self.console.print(
+                "[yellow]llmcore not installed — using standalone adapters.[/yellow]"
+            )
+            self.console.print("[dim]Install with: pip install semantiscan[llmcore][/dim]")
+            return None
+        except Exception as e:
+            self.console.print(f"[red]Failed to initialize llmcore: {e}[/red]")
+            self.console.print("[yellow]Falling back to standalone adapters.[/yellow]")
+            return None
+
+    @staticmethod
+    def _standalone_adapters() -> Dict[str, Any]:
+        """Create standalone in-memory adapters for dev/testing.
+
+        These allow the CLI to run without llmcore installed, using
+        simple deterministic implementations.
+        """
+        from ..adapters.standalone import (
+            InMemoryVectorStore,
+            SimpleEmbedder,
+            SimpleTokenizer,
+        )
+
+        class _StandaloneLLM:
+            """Minimal LLM stub for CLI testing."""
+
+            async def chat(
+                self,
+                message: str,
+                *,
+                system: str | None = None,
+                session_id: str | None = None,
+                enable_rag: bool = False,
+            ) -> str:
+                return "[Standalone mode] LLM not available. Install llmcore for real answers."
+
+        return {
+            "embedder": SimpleEmbedder(dim=384),
+            "storage": InMemoryVectorStore(),
+            "llm": _StandaloneLLM(),
+            "tokenizer": SimpleTokenizer(),
+        }

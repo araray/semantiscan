@@ -1,0 +1,211 @@
+# semantiscan/cli/commands/index.py
+"""
+The ``index`` command group: Manage collections and indexes.
+
+Subcommands: list, status, delete, export, compact.
+
+References:
+    - SEMANTISCAN_SPECIFICATION.md Section 38
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import click
+
+
+@click.group("index")
+def index_group():
+    """Manage collections and indexes."""
+    pass
+
+
+@index_group.command("list")
+@click.pass_obj
+def index_list(ctx):
+    """List all collections."""
+    asyncio.run(_run_list(ctx))
+
+
+async def _run_list(ctx):
+    """List all collections."""
+    from ...api import collection_info, list_collections
+
+    console = ctx.console
+
+    try:
+        collections = await list_collections(storage=ctx.storage)
+
+        if ctx.json_output:
+            console.print(json.dumps(collections, indent=2))
+            return
+
+        if not collections:
+            console.print("[yellow]No collections found.[/yellow]")
+            return
+
+        from rich.table import Table
+
+        table = Table(title="Collections", show_header=True, header_style="bold")
+        table.add_column("Name", style="cyan")
+        table.add_column("Chunks", justify="right")
+
+        for name in sorted(collections):
+            try:
+                info = await collection_info(name, storage=ctx.storage)
+                table.add_row(name, f"{info.count:,}")
+            except Exception:
+                table.add_row(name, "[dim]?[/dim]")
+
+        console.print(table)
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        if ctx.verbose:
+            import traceback
+
+            console.print(traceback.format_exc())
+        raise click.Abort()
+
+
+@index_group.command("status")
+@click.argument("collection", required=False)
+@click.pass_obj
+def index_status(ctx, collection):
+    """Show collection statistics.
+
+    If COLLECTION is omitted, shows all collections.
+    """
+    if not collection:
+        # Delegate to list
+        asyncio.run(_run_list(ctx))
+        return
+
+    asyncio.run(_run_status(ctx, collection))
+
+
+async def _run_status(ctx, collection_name):
+    """Show detailed status for a single collection."""
+    from ...api import collection_info
+
+    console = ctx.console
+
+    try:
+        info = await collection_info(collection_name, storage=ctx.storage)
+
+        if ctx.json_output:
+            console.print(json.dumps(info.to_dict(), indent=2))
+            return
+
+        from rich.table import Table
+
+        table = Table(title=f"Collection: {collection_name}", show_header=True, header_style="bold")
+        table.add_column("Property", style="cyan")
+        table.add_column("Value")
+
+        table.add_row("Name", info.name)
+        table.add_row("Chunks", f"{info.count:,}")
+        if info.embedding_dimension:
+            table.add_row("Embedding dimension", str(info.embedding_dimension))
+        table.add_row("Backend", info.backend)
+        if info.created_at:
+            table.add_row("Created", info.created_at.isoformat())
+        if info.updated_at:
+            table.add_row("Updated", info.updated_at.isoformat())
+        for key, value in info.metadata.items():
+            table.add_row(f"meta.{key}", str(value))
+
+        console.print(table)
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        if ctx.verbose:
+            import traceback
+
+            console.print(traceback.format_exc())
+        raise click.Abort()
+
+
+@index_group.command("delete")
+@click.argument("collection")
+@click.option("--yes", "-y", is_flag=True, help="Skip confirmation")
+@click.pass_obj
+def index_delete(ctx, collection, yes):
+    """Delete a collection and all its data."""
+    console = ctx.console
+
+    if not yes:
+        if not click.confirm(f"Delete collection '{collection}'?"):
+            console.print("[dim]Cancelled.[/dim]")
+            return
+
+    asyncio.run(_run_delete(ctx, collection))
+
+
+async def _run_delete(ctx, collection_name):
+    """Delete a collection."""
+    from ...api import delete_collection
+
+    console = ctx.console
+
+    try:
+        await delete_collection(collection_name, storage=ctx.storage)
+
+        if ctx.json_output:
+            console.print(json.dumps({"deleted": collection_name}))
+        else:
+            console.print(f"[green]✓[/green] Deleted collection '{collection_name}'")
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise click.Abort()
+
+
+@index_group.command("export")
+@click.argument("collection")
+@click.option(
+    "--output", "-o", type=click.Path(), default=None, help="Output file (default: stdout)"
+)
+@click.pass_obj
+def index_export(ctx, collection, output):
+    """Export collection metadata to JSON."""
+    asyncio.run(_run_export(ctx, collection, output))
+
+
+async def _run_export(ctx, collection_name, output_path):
+    """Export collection data."""
+    from ...api import collection_info
+
+    console = ctx.console
+
+    try:
+        info = await collection_info(collection_name, storage=ctx.storage)
+        data = info.to_dict()
+
+        if output_path:
+            import json as _json
+            from pathlib import Path
+
+            Path(output_path).write_text(_json.dumps(data, indent=2, default=str))
+            console.print(f"[green]✓[/green] Exported to {output_path}")
+        else:
+            console.print(json.dumps(data, indent=2, default=str))
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise click.Abort()
+
+
+@index_group.command("compact")
+@click.argument("collection")
+@click.pass_obj
+def index_compact(ctx, collection):
+    """Optimize storage for a collection (backend-specific)."""
+    console = ctx.console
+    # Compact is a no-op for most backends; placeholder for Phase 4.
+    console.print(
+        f"[dim]Compact requested for '{collection}'. "
+        f"This is a no-op for the current storage backend.[/dim]"
+    )
