@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 @dataclass
@@ -40,13 +40,13 @@ class CollectionInfo:
 
     name: str = ""
     count: int = 0
-    embedding_dimension: Optional[int] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    embedding_dimension: int | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
     backend: str = "unknown"
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary.
 
         Returns:
@@ -101,10 +101,10 @@ class IndexStats:
     chunks_embedded: int = 0
     duration_seconds: float = 0.0
     mode: str = "snapshot"
-    errors: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary.
 
         Returns:

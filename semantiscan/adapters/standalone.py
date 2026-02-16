@@ -27,13 +27,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
-import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..exceptions import (
     CollectionNotFoundError,
-    StorageConnectionError,
-    StorageError,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,15 +53,15 @@ class InMemoryVectorStore:
 
     def __init__(self) -> None:
         # collections: {name: {"metadata": {...}, "vectors": {id: {doc}}}}
-        self._collections: Dict[str, Dict[str, Any]] = {}
+        self._collections: dict[str, dict[str, Any]] = {}
 
     async def add(
         self,
         collection: str,
-        ids: List[str],
-        embeddings: List[List[float]],
-        documents: List[str],
-        metadatas: Optional[List[Dict[str, Any]]] = None,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict[str, Any]] | None = None,
     ) -> None:
         """Add vectors to collection (upsert semantics)."""
         n = len(ids)
@@ -92,10 +89,10 @@ class InMemoryVectorStore:
     async def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Brute-force cosine similarity search."""
         if collection not in self._collections:
             raise CollectionNotFoundError(collection)
@@ -132,8 +129,8 @@ class InMemoryVectorStore:
     async def delete(
         self,
         collection: str,
-        ids: Optional[List[str]] = None,
-        filters: Optional[Dict[str, Any]] = None,
+        ids: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
     ) -> int:
         """Delete vectors by ID or filter."""
         if ids is None and filters is None:
@@ -166,8 +163,8 @@ class InMemoryVectorStore:
     async def get(
         self,
         collection: str,
-        ids: List[str],
-    ) -> List[Dict[str, Any]]:
+        ids: list[str],
+    ) -> list[dict[str, Any]]:
         """Get vectors by ID."""
         if collection not in self._collections:
             return []
@@ -192,14 +189,14 @@ class InMemoryVectorStore:
             raise CollectionNotFoundError(collection)
         return len(self._collections[collection]["vectors"])
 
-    async def list_collections(self) -> List[str]:
+    async def list_collections(self) -> list[str]:
         """List all collection names."""
         return sorted(self._collections.keys())
 
     async def create_collection(
         self,
         name: str,
-        metadata: Optional[Dict[str, Any]] = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         """Create a collection (idempotent)."""
         if name not in self._collections:
@@ -209,7 +206,7 @@ class InMemoryVectorStore:
         """Delete a collection (idempotent)."""
         self._collections.pop(name, None)
 
-    async def collection_info(self, name: str) -> Dict[str, Any]:
+    async def collection_info(self, name: str) -> dict[str, Any]:
         """Get collection info."""
         if name not in self._collections:
             raise CollectionNotFoundError(name)
@@ -223,7 +220,7 @@ class InMemoryVectorStore:
     # -- Helpers --
 
     @staticmethod
-    def _cosine_similarity(a: List[float], b: List[float]) -> float:
+    def _cosine_similarity(a: list[float], b: list[float]) -> float:
         """Compute cosine similarity between two vectors."""
         if len(a) != len(b):
             return 0.0
@@ -235,7 +232,7 @@ class InMemoryVectorStore:
         return dot / (norm_a * norm_b)
 
     @staticmethod
-    def _matches_filters(metadata: Dict[str, Any], filters: Dict[str, Any]) -> bool:
+    def _matches_filters(metadata: dict[str, Any], filters: dict[str, Any]) -> bool:
         """Check if metadata matches all filter criteria (simple equality)."""
         for key, value in filters.items():
             if key not in metadata or metadata[key] != value:
@@ -267,10 +264,10 @@ class SimpleEmbedder:
 
     async def embed(
         self,
-        texts: List[str],
+        texts: list[str],
         *,
-        model: Optional[str] = None,
-    ) -> List[List[float]]:
+        model: str | None = None,
+    ) -> list[list[float]]:
         """Generate deterministic hash-based embeddings.
 
         Args:
@@ -290,7 +287,7 @@ class SimpleEmbedder:
         """Return configured dimension."""
         return self._dim
 
-    def _hash_embed(self, text: str) -> List[float]:
+    def _hash_embed(self, text: str) -> list[float]:
         """Create a deterministic embedding from text via SHA-256 hash.
 
         The hash is expanded to fill the required dimension and
@@ -300,7 +297,7 @@ class SimpleEmbedder:
         h = hashlib.sha256(text.encode("utf-8")).digest()
 
         # Expand hash bytes to fill dimension
-        values: List[float] = []
+        values: list[float] = []
         idx = 0
         while len(values) < self._dim:
             # Use byte value mapped to [-1, 1]

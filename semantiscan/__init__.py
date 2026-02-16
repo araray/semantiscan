@@ -125,7 +125,7 @@ from semantiscan.protocols import (
 __version__ = "0.11.0"
 
 # Public API — Phase 1 core (always present)
-__all__: List[str] = [
+__all__: list[str] = [
     # Protocols
     "EmbedderProtocol",
     "VectorStoreProtocol",

@@ -20,6 +20,7 @@ from typing import Any, Dict, Optional
 from ..protocols import EmbedderProtocol, LLMProtocol, VectorStoreProtocol
 from .base import RetrieverProtocol
 from .bm25 import BM25Index
+from .cross_collection import cross_collection_retrieve
 from .fusion import reciprocal_rank_fusion
 from .hybrid import HybridRetriever
 from .hyde import HyDERetriever
@@ -27,7 +28,6 @@ from .multi_query import MultiQueryRetriever
 from .reranker import LLMReranker, rerank_with_cross_encoder, rerank_with_llm
 from .router import route_query
 from .vector import VectorRetriever
-from .cross_collection import cross_collection_retrieve
 
 __all__ = [
     "RetrieverProtocol",
@@ -52,8 +52,8 @@ def get_retriever(
     embedder: EmbedderProtocol,
     storage: VectorStoreProtocol,
     collection: str,
-    llm: Optional[LLMProtocol] = None,
-    config: Optional[Dict[str, Any]] = None,
+    llm: LLMProtocol | None = None,
+    config: dict[str, Any] | None = None,
 ) -> RetrieverProtocol:
     """Factory: create a retriever by strategy name.
 

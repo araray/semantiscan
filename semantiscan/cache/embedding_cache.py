@@ -21,7 +21,6 @@ import logging
 import sqlite3
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +60,7 @@ class EmbeddingCache:
         self,
         db_path: str | Path = ":memory:",
         *,
-        max_entries: Optional[int] = None,
+        max_entries: int | None = None,
     ) -> None:
         self._db_path = str(db_path)
         self._max_entries = max_entries
@@ -90,7 +89,7 @@ class EmbeddingCache:
         )
         self._conn.commit()
 
-    def get(self, text: str, model: str) -> Optional[List[float]]:
+    def get(self, text: str, model: str) -> list[float] | None:
         """Look up a cached embedding.
 
         Args:
@@ -111,9 +110,9 @@ class EmbeddingCache:
 
     def get_many(
         self,
-        texts: List[str],
+        texts: list[str],
         model: str,
-    ) -> Dict[int, Optional[List[float]]]:
+    ) -> dict[int, list[float] | None]:
         """Batch lookup of cached embeddings.
 
         Args:
@@ -123,12 +122,12 @@ class EmbeddingCache:
         Returns:
             Dict mapping index → embedding (``None`` for misses).
         """
-        result: Dict[int, Optional[List[float]]] = {}
+        result: dict[int, list[float] | None] = {}
         for idx, text in enumerate(texts):
             result[idx] = self.get(text, model)
         return result
 
-    def put(self, text: str, model: str, embedding: List[float]) -> None:
+    def put(self, text: str, model: str, embedding: list[float]) -> None:
         """Store an embedding in the cache.
 
         If the key already exists it is silently replaced.
@@ -151,9 +150,9 @@ class EmbeddingCache:
 
     def put_many(
         self,
-        texts: List[str],
+        texts: list[str],
         model: str,
-        embeddings: List[List[float]],
+        embeddings: list[list[float]],
     ) -> None:
         """Batch insert of embeddings.
 
@@ -227,7 +226,7 @@ class EmbeddingCache:
         self._conn.commit()
         return cursor.rowcount
 
-    def stats(self) -> Dict[str, int]:
+    def stats(self) -> dict[str, int]:
         """Return cache statistics.
 
         Returns:
@@ -268,7 +267,7 @@ class EmbeddingCache:
         """Close the database connection."""
         self._conn.close()
 
-    def __enter__(self) -> "EmbeddingCache":
+    def __enter__(self) -> EmbeddingCache:
         return self
 
     def __exit__(self, *exc: object) -> None:

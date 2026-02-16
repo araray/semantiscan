@@ -31,7 +31,7 @@ from .queries import QueryResult
 from .queries import RetrievalBatch as EnhancedRetrievalBatch
 from .queries import RetrievalResult as EnhancedRetrievalResult
 
-__all__: List[str] = [
+__all__: list[str] = [
     # Phase 1 — Query models (enhanced)
     "EnhancedRetrievalResult",
     "EnhancedRetrievalBatch",

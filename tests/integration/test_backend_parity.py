@@ -34,11 +34,10 @@ References:
 
 from __future__ import annotations
 
-import asyncio
 import math
 import os
 import uuid
-from typing import Any, AsyncGenerator, Dict, List, Optional
+from collections.abc import AsyncGenerator
 
 import pytest
 import pytest_asyncio
@@ -161,14 +160,14 @@ def _unique_collection() -> str:
     return f"parity_{uuid.uuid4().hex[:12]}"
 
 
-def _unit_vec(dim: int, index: int) -> List[float]:
+def _unit_vec(dim: int, index: int) -> list[float]:
     """Create a unit vector with 1.0 at the given index, 0.0 elsewhere."""
     vec = [0.0] * dim
     vec[index % dim] = 1.0
     return vec
 
 
-def _cosine_sim(a: List[float], b: List[float]) -> float:
+def _cosine_sim(a: list[float], b: list[float]) -> float:
     """Compute cosine similarity."""
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))

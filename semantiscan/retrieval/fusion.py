@@ -16,17 +16,15 @@ References:
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
-
 from ..models.queries import RetrievalResult
 
 
 def reciprocal_rank_fusion(
-    *ranked_lists: List[RetrievalResult],
+    *ranked_lists: list[RetrievalResult],
     k: int = 60,
-    weights: Optional[List[float]] = None,
+    weights: list[float] | None = None,
     strategy_name: str = "rrf",
-) -> List[RetrievalResult]:
+) -> list[RetrievalResult]:
     """Merge multiple ranked result lists via RRF.
 
     ``RRF(d) = Σ  weight_i / (k + rank_i(d))``  across all lists.
@@ -51,8 +49,8 @@ def reciprocal_rank_fusion(
 
     effective_weights = weights or [1.0] * len(ranked_lists)
 
-    scores: Dict[str, float] = {}
-    content_map: Dict[str, RetrievalResult] = {}
+    scores: dict[str, float] = {}
+    content_map: dict[str, RetrievalResult] = {}
 
     for list_idx, result_list in enumerate(ranked_lists):
         w = effective_weights[list_idx]
@@ -66,7 +64,7 @@ def reciprocal_rank_fusion(
     # Sort by fused score descending
     sorted_ids = sorted(scores, key=lambda cid: scores[cid], reverse=True)
 
-    fused: List[RetrievalResult] = []
+    fused: list[RetrievalResult] = []
     for chunk_id in sorted_ids:
         source = content_map[chunk_id]
         fused.append(

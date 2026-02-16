@@ -13,20 +13,17 @@ Covers:
 
 from __future__ import annotations
 
-import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
 from semantiscan.chunking.contextual import (
-    CONTEXTUAL_PROMPT,
     _MAX_DOC_CONTEXT_CHARS,
     enrich_chunk,
     enrich_chunks_with_context,
 )
 from semantiscan.models.chunks import ChunkMetadata, ProcessedChunk
-
 
 # ---------------------------------------------------------------------------
 # Fixtures

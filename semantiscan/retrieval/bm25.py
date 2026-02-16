@@ -21,7 +21,6 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from typing import Dict, List, Optional, Tuple
 
 # Pre-compiled regex: matches tokens that start with a letter or underscore
 _TOKEN_RE = re.compile(r"\b[a-z_][a-z0-9_]*\b")
@@ -52,9 +51,9 @@ class BM25Index:
         self.b = b
         self.doc_count: int = 0
         self.avgdl: float = 0.0
-        self.doc_lengths: Dict[str, int] = {}
-        self.doc_freqs: Dict[str, int] = {}  # term → number of docs containing it
-        self.term_freqs: Dict[str, Dict[str, int]] = {}  # doc_id → {term: count}
+        self.doc_lengths: dict[str, int] = {}
+        self.doc_freqs: dict[str, int] = {}  # term → number of docs containing it
+        self.term_freqs: dict[str, dict[str, int]] = {}  # doc_id → {term: count}
         self._total_length: int = 0
 
     # ------------------------------------------------------------------
@@ -62,7 +61,7 @@ class BM25Index:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _tokenize(text: str) -> List[str]:
+    def _tokenize(text: str) -> list[str]:
         """Tokenise text for BM25 scoring.
 
         Handles:
@@ -80,7 +79,7 @@ class BM25Index:
         text = text.lower()
         tokens = _TOKEN_RE.findall(text)
 
-        expanded: List[str] = []
+        expanded: list[str] = []
         for token in tokens:
             # Split snake_case
             parts = token.split("_")
@@ -104,8 +103,8 @@ class BM25Index:
 
     def add_documents(
         self,
-        documents: List[str],
-        doc_ids: List[str],
+        documents: list[str],
+        doc_ids: list[str],
     ) -> None:
         """Add documents to the BM25 index.
 
@@ -136,7 +135,7 @@ class BM25Index:
 
         self.avgdl = self._total_length / max(self.doc_count, 1)
 
-    def remove_documents(self, doc_ids: List[str]) -> int:
+    def remove_documents(self, doc_ids: list[str]) -> int:
         """Remove documents from the BM25 index.
 
         Args:
@@ -172,8 +171,8 @@ class BM25Index:
     def score(
         self,
         query: str,
-        doc_ids: Optional[List[str]] = None,
-    ) -> List[Tuple[str, float]]:
+        doc_ids: list[str] | None = None,
+    ) -> list[tuple[str, float]]:
         """Score documents against a query.
 
         Args:
@@ -187,7 +186,7 @@ class BM25Index:
         query_tokens = self._tokenize(query)
         target_ids = doc_ids or list(self.doc_lengths.keys())
 
-        scores: List[Tuple[str, float]] = []
+        scores: list[tuple[str, float]] = []
         for doc_id in target_ids:
             doc_score = 0.0
             doc_len = self.doc_lengths.get(doc_id, 0)

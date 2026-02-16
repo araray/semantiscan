@@ -24,7 +24,6 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
 
 from ..models.queries import RetrievalResult
 from ..protocols import LLMProtocol
@@ -85,8 +84,8 @@ class LLMReranker:
     async def rerank(
         self,
         query: str,
-        results: List[RetrievalResult],
-    ) -> List[RetrievalResult]:
+        results: list[RetrievalResult],
+    ) -> list[RetrievalResult]:
         """Rerank results using LLM-as-judge.
 
         Args:
@@ -97,7 +96,7 @@ class LLMReranker:
             Reranked list of ``RetrievalResult`` (top_k items).
         """
         candidates = results[: self.max_candidates]
-        scored: List[RetrievalResult] = []
+        scored: list[RetrievalResult] = []
 
         for result in candidates:
             try:
@@ -162,11 +161,11 @@ class LLMReranker:
 
 async def rerank_with_cross_encoder(
     query: str,
-    results: List[RetrievalResult],
+    results: list[RetrievalResult],
     *,
     model_name: str = "cross-encoder/ms-marco-MiniLM-L-12-v2",
     top_k: int = 5,
-) -> List[RetrievalResult]:
+) -> list[RetrievalResult]:
     """Rerank results using a cross-encoder model.
 
     Cross-encoders process (query, document) pairs jointly, producing
@@ -206,7 +205,7 @@ async def rerank_with_cross_encoder(
         scored_results = list(zip(results, scores))
         scored_results.sort(key=lambda x: float(x[1]), reverse=True)
 
-        reranked: List[RetrievalResult] = []
+        reranked: list[RetrievalResult] = []
         for result, score in scored_results[:top_k]:
             reranked.append(
                 RetrievalResult(
@@ -238,11 +237,11 @@ async def rerank_with_cross_encoder(
 
 async def rerank_with_llm(
     query: str,
-    results: List[RetrievalResult],
+    results: list[RetrievalResult],
     llm: LLMProtocol,
     *,
     top_k: int = 5,
-) -> List[RetrievalResult]:
+) -> list[RetrievalResult]:
     """Rerank results using an LLM as a relevance judge.
 
     Convenience wrapper around ``LLMReranker`` for one-shot usage.

@@ -9,7 +9,6 @@ Tests cover:
 
 import pytest
 
-from semantiscan.models.queries import RetrievalResult
 from semantiscan.retrieval.hyde import HyDERetriever
 
 # =========================================================================

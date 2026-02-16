@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import List, Optional
 
 from ..models.chunks import ChunkMetadata, ProcessedChunk
 
@@ -49,7 +48,7 @@ class TextChunker:
         chunk_size: int = 1500,
         overlap: int = 100,
         min_chunk_size: int = 50,
-        separators: Optional[List[str]] = None,
+        separators: list[str] | None = None,
     ) -> None:
         self.chunk_size = chunk_size
         self.overlap = overlap
@@ -65,7 +64,7 @@ class TextChunker:
         content: str,
         language: str,
         file_path: str,
-    ) -> List[ProcessedChunk]:
+    ) -> list[ProcessedChunk]:
         """Chunk text content using recursive splitting.
 
         Args:
@@ -85,7 +84,7 @@ class TextChunker:
         merged = self._apply_overlap(raw_chunks)
 
         # Build ProcessedChunk objects
-        result: List[ProcessedChunk] = []
+        result: list[ProcessedChunk] = []
         char_offset = 0
 
         for idx, text in enumerate(merged):
@@ -130,8 +129,8 @@ class TextChunker:
     def _split_recursive(
         self,
         text: str,
-        separators: List[str],
-    ) -> List[str]:
+        separators: list[str],
+    ) -> list[str]:
         """Recursively split text by separator hierarchy."""
         if not text:
             return []
@@ -156,7 +155,7 @@ class TextChunker:
             parts = [text[i : i + self.chunk_size] for i in range(0, len(text), self.chunk_size)]
 
         # Merge small parts into chunk-sized groups
-        chunks: List[str] = []
+        chunks: list[str] = []
         current = ""
         for part in parts:
             candidate = current + sep + part if current else part
@@ -181,12 +180,12 @@ class TextChunker:
         # Filter out empty/tiny chunks
         return [c for c in chunks if len(c.strip()) >= self.min_chunk_size]
 
-    def _apply_overlap(self, chunks: List[str]) -> List[str]:
+    def _apply_overlap(self, chunks: list[str]) -> list[str]:
         """Apply character overlap between consecutive chunks."""
         if self.overlap <= 0 or len(chunks) <= 1:
             return chunks
 
-        result: List[str] = [chunks[0]]
+        result: list[str] = [chunks[0]]
         for i in range(1, len(chunks)):
             # Prepend tail of previous chunk
             prev_tail = (

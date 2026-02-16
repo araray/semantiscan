@@ -14,8 +14,9 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
 
 from ..chunking import ChunkerProtocol, detect_language, get_chunker
 from ..models.chunks import ProcessedChunk
@@ -65,9 +66,9 @@ class IndexManager:
         embedder: EmbedderProtocol,
         storage: VectorStoreProtocol,
         collection: str,
-        config: Optional[Dict[str, Any]] = None,
-        llm: Optional[Any] = None,
-        embedding_cache: Optional[Any] = None,
+        config: dict[str, Any] | None = None,
+        llm: Any | None = None,
+        embedding_cache: Any | None = None,
     ) -> None:
         self.embedder = embedder
         self.storage = storage
@@ -76,7 +77,7 @@ class IndexManager:
         self.llm = llm
         self.embedding_cache = embedding_cache
         # In-memory content-hash state for incremental indexing
-        self._state: Dict[str, str] = {}
+        self._state: dict[str, str] = {}
 
     # ------------------------------------------------------------------
     # Public API
@@ -88,11 +89,11 @@ class IndexManager:
         *,
         incremental: bool = True,
         force: bool = False,
-        exclude_patterns: Optional[List[str]] = None,
-        languages: Optional[List[str]] = None,
+        exclude_patterns: list[str] | None = None,
+        languages: list[str] | None = None,
         batch_size: int = 100,
-        chunker: Optional[ChunkerProtocol] = None,
-        progress_callback: Optional[Callable[[int, int], None]] = None,
+        chunker: ChunkerProtocol | None = None,
+        progress_callback: Callable[[int, int], None] | None = None,
     ) -> IndexStats:
         """Run the full indexing pipeline.
 
@@ -155,7 +156,7 @@ class IndexManager:
             )
 
         # 4. Chunk all files
-        all_chunks: List[ProcessedChunk] = []
+        all_chunks: list[ProcessedChunk] = []
         for i, file_path in enumerate(files):
             try:
                 content = file_path.read_text(encoding="utf-8", errors="replace")
@@ -189,12 +190,12 @@ class IndexManager:
                 from ..chunking.contextual import enrich_chunks_with_context
 
                 # Group chunks by file for document-level context
-                file_chunks: Dict[str, List[ProcessedChunk]] = {}
+                file_chunks: dict[str, list[ProcessedChunk]] = {}
                 for c in all_chunks:
                     src = c.metadata.file_path or ""
                     file_chunks.setdefault(src, []).append(c)
 
-                enriched_all: List[ProcessedChunk] = []
+                enriched_all: list[ProcessedChunk] = []
                 for src_file, chunks_in_file in file_chunks.items():
                     doc_text = "\n\n".join(c.content for c in chunks_in_file)
                     enriched = await enrich_chunks_with_context(
@@ -229,9 +230,9 @@ class IndexManager:
     def _discover_files(
         self,
         path: Path,
-        exclude_patterns: Optional[List[str]],
-        languages: Optional[List[str]],
-    ) -> List[Path]:
+        exclude_patterns: list[str] | None,
+        languages: list[str] | None,
+    ) -> list[Path]:
         """Discover files to index, respecting exclusions.
 
         Args:
@@ -247,7 +248,7 @@ class IndexManager:
             exclude.update(exclude_patterns)
 
         # Build allowed extensions set from languages
-        allowed_extensions: Optional[set] = None
+        allowed_extensions: set | None = None
         if languages:
             from ..chunking import _get_language_map
 
@@ -257,7 +258,7 @@ class IndexManager:
                 if lang in languages:
                     allowed_extensions.add(ext)
 
-        files: List[Path] = []
+        files: list[Path] = []
         for item in path.rglob("*"):
             if not item.is_file():
                 continue
@@ -291,9 +292,9 @@ class IndexManager:
 
     def _filter_changed(
         self,
-        files: List[Path],
+        files: list[Path],
         root: Path,
-    ) -> List[Path]:
+    ) -> list[Path]:
         """Filter to only changed files based on content hash.
 
         Args:
@@ -303,7 +304,7 @@ class IndexManager:
         Returns:
             Files that have changed since last indexing.
         """
-        changed: List[Path] = []
+        changed: list[Path] = []
         for fp in files:
             rel = str(fp.relative_to(root))
             content = fp.read_text(encoding="utf-8", errors="replace")
@@ -325,7 +326,7 @@ class IndexManager:
 
     async def _batch_embed_and_store(
         self,
-        chunks: List[ProcessedChunk],
+        chunks: list[ProcessedChunk],
         batch_size: int,
     ) -> None:
         """Embed and store chunks in batches.

@@ -33,7 +33,7 @@ from typing import List
 # =========================================================================
 from .standalone import InMemoryVectorStore, SimpleEmbedder, SimpleTokenizer
 
-__all__: List[str] = [
+__all__: list[str] = [
     "InMemoryVectorStore",
     "SimpleEmbedder",
     "SimpleTokenizer",

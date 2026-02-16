@@ -16,10 +16,7 @@ Coverage targets:
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -165,8 +162,8 @@ def sample_collection_info():
         embedding_dimension=384,
         metadata={"source_path": "/tmp/project"},
         backend="memory",
-        created_at=datetime(2025, 6, 1, tzinfo=timezone.utc),
-        updated_at=datetime(2025, 6, 15, tzinfo=timezone.utc),
+        created_at=datetime(2025, 6, 1, tzinfo=UTC),
+        updated_at=datetime(2025, 6, 15, tzinfo=UTC),
     )
 
 

@@ -26,7 +26,7 @@ References:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 # =============================================================================
 # EMBEDDING PROTOCOL
@@ -51,10 +51,10 @@ class EmbedderProtocol(Protocol):
 
     async def embed(
         self,
-        texts: List[str],
+        texts: list[str],
         *,
-        model: Optional[str] = None,
-    ) -> List[List[float]]:
+        model: str | None = None,
+    ) -> list[list[float]]:
         """Generate embeddings for a list of texts.
 
         Args:
@@ -110,10 +110,10 @@ class VectorStoreProtocol(Protocol):
     async def add(
         self,
         collection: str,
-        ids: List[str],
-        embeddings: List[List[float]],
-        documents: List[str],
-        metadatas: Optional[List[Dict[str, Any]]] = None,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict[str, Any]] | None = None,
     ) -> None:
         """Add vectors to a collection.
 
@@ -137,10 +137,10 @@ class VectorStoreProtocol(Protocol):
     async def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query similar vectors by embedding distance.
 
         Returns results sorted by similarity (most similar first).
@@ -170,8 +170,8 @@ class VectorStoreProtocol(Protocol):
     async def delete(
         self,
         collection: str,
-        ids: Optional[List[str]] = None,
-        filters: Optional[Dict[str, Any]] = None,
+        ids: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
     ) -> int:
         """Delete vectors from a collection.
 
@@ -194,8 +194,8 @@ class VectorStoreProtocol(Protocol):
     async def get(
         self,
         collection: str,
-        ids: List[str],
-    ) -> List[Dict[str, Any]]:
+        ids: list[str],
+    ) -> list[dict[str, Any]]:
         """Get vectors by their IDs.
 
         Args:
@@ -226,7 +226,7 @@ class VectorStoreProtocol(Protocol):
         """
         ...
 
-    async def list_collections(self) -> List[str]:
+    async def list_collections(self) -> list[str]:
         """List all available collections.
 
         Returns:
@@ -238,7 +238,7 @@ class VectorStoreProtocol(Protocol):
     async def create_collection(
         self,
         name: str,
-        metadata: Optional[Dict[str, Any]] = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         """Create a new collection.
 
@@ -268,7 +268,7 @@ class VectorStoreProtocol(Protocol):
         """
         ...
 
-    async def collection_info(self, name: str) -> Dict[str, Any]:
+    async def collection_info(self, name: str) -> dict[str, Any]:
         """Get collection metadata and statistics.
 
         Args:
@@ -311,13 +311,13 @@ class LLMProtocol(Protocol):
         self,
         message: str,
         *,
-        system: Optional[str] = None,
-        session_id: Optional[str] = None,
+        system: str | None = None,
+        session_id: str | None = None,
         enable_rag: bool = False,
         save_session: bool = False,
         stream: bool = False,
-        provider: Optional[str] = None,
-        model: Optional[str] = None,
+        provider: str | None = None,
+        model: str | None = None,
     ) -> str:
         """Send a chat message and get a response.
 

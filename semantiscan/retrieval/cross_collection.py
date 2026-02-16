@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..models.queries import RetrievalResult
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
@@ -29,16 +29,16 @@ logger = logging.getLogger(__name__)
 
 async def cross_collection_retrieve(
     query: str,
-    collections: List[str],
+    collections: list[str],
     embedder: EmbedderProtocol,
     storage: VectorStoreProtocol,
     *,
     top_k: int = 10,
     strategy: str = "vector",
-    filters: Optional[Dict[str, Any]] = None,
-    llm: Optional[Any] = None,
-    config: Optional[Dict[str, Any]] = None,
-) -> List[RetrievalResult]:
+    filters: dict[str, Any] | None = None,
+    llm: Any | None = None,
+    config: dict[str, Any] | None = None,
+) -> list[RetrievalResult]:
     """Retrieve from multiple collections with result fusion.
 
     Each collection is queried independently using the specified
@@ -66,7 +66,7 @@ async def cross_collection_retrieve(
     if not collections:
         raise ValueError("collections must not be empty")
 
-    async def _query_single(collection_name: str) -> List[RetrievalResult]:
+    async def _query_single(collection_name: str) -> list[RetrievalResult]:
         """Query one collection and tag results with source_collection."""
         # Lazy import to avoid circular dependency (cross_collection ↔ __init__)
         from . import get_retriever

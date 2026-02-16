@@ -3,7 +3,8 @@
 Tests for semantiscan collection and indexing data models.
 """
 
-import pytest
+
+from datetime import UTC
 
 from semantiscan.models.collections import CollectionInfo, IndexStats
 
@@ -42,9 +43,9 @@ class TestCollectionInfo:
 
     def test_to_dict_with_datetime(self):
         """to_dict() formats datetime as ISO string."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        now = datetime(2026, 2, 14, 12, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 2, 14, 12, 0, 0, tzinfo=UTC)
         info = CollectionInfo(name="test", created_at=now)
         d = info.to_dict()
         assert d["created_at"] == "2026-02-14T12:00:00+00:00"

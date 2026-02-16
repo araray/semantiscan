@@ -16,7 +16,6 @@ import textwrap
 import pytest
 
 from semantiscan.analysis.structure import (
-    ModuleStructure,
     ProjectStructure,
     Symbol,
     extract_python_structure,

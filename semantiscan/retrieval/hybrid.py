@@ -16,7 +16,7 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..models.queries import RetrievalResult
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
@@ -58,7 +58,7 @@ class HybridRetriever:
         rrf_k: int = 60,
     ) -> None:
         self.vector_retriever = VectorRetriever(embedder, storage, collection)
-        self.bm25_index: Optional[BM25Index] = None
+        self.bm25_index: BM25Index | None = None
         self.collection = collection
         self.storage = storage
         self.semantic_weight = semantic_weight
@@ -75,8 +75,8 @@ class HybridRetriever:
 
     async def build_bm25_index(
         self,
-        documents: List[str],
-        doc_ids: List[str],
+        documents: list[str],
+        doc_ids: list[str],
     ) -> None:
         """Build the BM25 index from provided documents.
 
@@ -101,8 +101,8 @@ class HybridRetriever:
         query: str,
         *,
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[RetrievalResult]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[RetrievalResult]:
         """Hybrid retrieval with RRF fusion.
 
         1. Over-fetch from vector search (3× top_k).
@@ -120,7 +120,7 @@ class HybridRetriever:
         )
 
         # BM25 search (if available)
-        keyword_results: List[RetrievalResult] = []
+        keyword_results: list[RetrievalResult] = []
         if self.bm25_index and self.bm25_index.doc_count > 0:
             bm25_scores = self.bm25_index.score(query)
             for doc_id, score in bm25_scores[:fetch_k]:

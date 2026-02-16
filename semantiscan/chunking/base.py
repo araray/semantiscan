@@ -12,7 +12,7 @@ References:
 
 from __future__ import annotations
 
-from typing import List, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from ..models.chunks import ProcessedChunk
 
@@ -33,7 +33,7 @@ class ChunkerProtocol(Protocol):
         content: str,
         language: str,
         file_path: str,
-    ) -> List[ProcessedChunk]:
+    ) -> list[ProcessedChunk]:
         """Chunk raw text content into embedding-ready pieces.
 
         Args:

@@ -35,20 +35,18 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .exceptions import (
     CollectionNotFoundError,
     RetrievalError,
     SemantiscanError,
-    StorageError,
 )
 from .models.collections import CollectionInfo, IndexStats
 from .models.queries import QueryResult, RetrievalBatch
 from .protocols import (
     EmbedderProtocol,
     LLMProtocol,
-    TokenizerProtocol,
     VectorStoreProtocol,
 )
 
@@ -63,7 +61,7 @@ logger = logging.getLogger(__name__)
 async def list_collections(
     *,
     storage: VectorStoreProtocol,
-) -> List[str]:
+) -> list[str]:
     """List all available vector store collections.
 
     Args:
@@ -129,7 +127,7 @@ async def create_collection(
     name: str,
     *,
     storage: VectorStoreProtocol,
-    metadata: Optional[Dict[str, Any]] = None,
+    metadata: dict[str, Any] | None = None,
 ) -> None:
     """Create a new collection.
 
@@ -160,13 +158,13 @@ async def retrieve(
     embedder: EmbedderProtocol,
     top_k: int = 10,
     strategy: str = "vector",
-    filters: Optional[Dict[str, Any]] = None,
-    llm: Optional[LLMProtocol] = None,
-    retrieval_config: Optional[Dict[str, Any]] = None,
-    query_cache: Optional[Any] = None,
+    filters: dict[str, Any] | None = None,
+    llm: LLMProtocol | None = None,
+    retrieval_config: dict[str, Any] | None = None,
+    query_cache: Any | None = None,
     rerank: bool = False,
-    rerank_model: Optional[str] = None,
-    collections: Optional[List[str]] = None,
+    rerank_model: str | None = None,
+    collections: list[str] | None = None,
 ) -> RetrievalBatch:
     """Retrieve relevant chunks for a query (no LLM synthesis).
 
@@ -294,14 +292,14 @@ async def ask(
     llm: LLMProtocol,
     top_k: int = 10,
     strategy: str = "vector",
-    system_prompt: Optional[str] = None,
-    session_id: Optional[str] = None,
-    filters: Optional[Dict[str, Any]] = None,
-    retrieval_config: Optional[Dict[str, Any]] = None,
-    query_cache: Optional[Any] = None,
+    system_prompt: str | None = None,
+    session_id: str | None = None,
+    filters: dict[str, Any] | None = None,
+    retrieval_config: dict[str, Any] | None = None,
+    query_cache: Any | None = None,
     rerank: bool = False,
-    rerank_model: Optional[str] = None,
-    collections: Optional[List[str]] = None,
+    rerank_model: str | None = None,
+    collections: list[str] | None = None,
 ) -> QueryResult:
     """RAG-powered Q&A about your codebase.
 
@@ -419,10 +417,10 @@ async def index_codebase(
     embedder: EmbedderProtocol,
     mode: str = "snapshot",
     force: bool = False,
-    config: Optional[Dict[str, Any]] = None,
-    progress_callback: Optional[Any] = None,
-    llm: Optional[Any] = None,
-    embedding_cache: Optional[Any] = None,
+    config: dict[str, Any] | None = None,
+    progress_callback: Any | None = None,
+    llm: Any | None = None,
+    embedding_cache: Any | None = None,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
 
@@ -484,9 +482,9 @@ async def get_context_for_query(
     embedder: EmbedderProtocol,
     top_k: int = 10,
     strategy: str = "vector",
-    filters: Optional[Dict[str, Any]] = None,
-    llm: Optional[LLMProtocol] = None,
-    max_tokens: Optional[int] = None,
+    filters: dict[str, Any] | None = None,
+    llm: LLMProtocol | None = None,
+    max_tokens: int | None = None,
 ) -> str:
     """Retrieve and assemble context for prompt injection.
 
@@ -552,13 +550,13 @@ def retrieve_sync(
     embedder: EmbedderProtocol,
     top_k: int = 10,
     strategy: str = "vector",
-    filters: Optional[Dict[str, Any]] = None,
-    llm: Optional[LLMProtocol] = None,
-    retrieval_config: Optional[Dict[str, Any]] = None,
-    query_cache: Optional[Any] = None,
+    filters: dict[str, Any] | None = None,
+    llm: LLMProtocol | None = None,
+    retrieval_config: dict[str, Any] | None = None,
+    query_cache: Any | None = None,
     rerank: bool = False,
-    rerank_model: Optional[str] = None,
-    collections: Optional[List[str]] = None,
+    rerank_model: str | None = None,
+    collections: list[str] | None = None,
 ) -> RetrievalBatch:
     """Synchronous wrapper for :func:`retrieve`.
 
@@ -595,14 +593,14 @@ def ask_sync(
     llm: LLMProtocol,
     top_k: int = 10,
     strategy: str = "vector",
-    system_prompt: Optional[str] = None,
-    session_id: Optional[str] = None,
-    filters: Optional[Dict[str, Any]] = None,
-    retrieval_config: Optional[Dict[str, Any]] = None,
-    query_cache: Optional[Any] = None,
+    system_prompt: str | None = None,
+    session_id: str | None = None,
+    filters: dict[str, Any] | None = None,
+    retrieval_config: dict[str, Any] | None = None,
+    query_cache: Any | None = None,
     rerank: bool = False,
-    rerank_model: Optional[str] = None,
-    collections: Optional[List[str]] = None,
+    rerank_model: str | None = None,
+    collections: list[str] | None = None,
 ) -> QueryResult:
     """Synchronous wrapper for :func:`ask`.
 
@@ -640,10 +638,10 @@ def index_codebase_sync(
     embedder: EmbedderProtocol,
     mode: str = "snapshot",
     force: bool = False,
-    config: Optional[Dict[str, Any]] = None,
-    progress_callback: Optional[Any] = None,
-    llm: Optional[Any] = None,
-    embedding_cache: Optional[Any] = None,
+    config: dict[str, Any] | None = None,
+    progress_callback: Any | None = None,
+    llm: Any | None = None,
+    embedding_cache: Any | None = None,
 ) -> IndexStats:
     """Synchronous wrapper for :func:`index_codebase`.
 

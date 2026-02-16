@@ -24,7 +24,6 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Set
 
 from .structure import ModuleStructure, ProjectStructure, Symbol
 
@@ -59,7 +58,7 @@ class SymbolReference:
     referencing_file: str
     line: int
     context: str = ""
-    referencing_symbol: Optional[str] = None
+    referencing_symbol: str | None = None
 
 
 @dataclass
@@ -73,8 +72,8 @@ class SymbolEntry:
     """
 
     symbol: Symbol
-    references: List[SymbolReference] = field(default_factory=list)
-    imported_by: List[str] = field(default_factory=list)
+    references: list[SymbolReference] = field(default_factory=list)
+    imported_by: list[str] = field(default_factory=list)
 
     @property
     def reference_count(self) -> int:
@@ -99,8 +98,8 @@ class SymbolIndex:
     """
 
     def __init__(self) -> None:
-        self._entries: Dict[str, SymbolEntry] = {}
-        self._name_to_qualified: Dict[str, List[str]] = {}
+        self._entries: dict[str, SymbolEntry] = {}
+        self._name_to_qualified: dict[str, list[str]] = {}
 
     # ── Build ───────────────────────────────────────────────────────
 
@@ -124,7 +123,7 @@ class SymbolIndex:
 
     # ── Queries ─────────────────────────────────────────────────────
 
-    def find_references(self, name: str) -> List[SymbolReference]:
+    def find_references(self, name: str) -> list[SymbolReference]:
         """Find all references to a symbol by short or qualified name.
 
         If *name* is a short name that resolves to multiple qualified
@@ -143,14 +142,14 @@ class SymbolIndex:
 
         # Fall back to short name
         qnames = self._name_to_qualified.get(name, [])
-        refs: List[SymbolReference] = []
+        refs: list[SymbolReference] = []
         for qn in qnames:
             e = self._entries.get(qn)
             if e:
                 refs.extend(e.references)
         return sorted(refs, key=lambda r: (r.referencing_file, r.line))
 
-    def find_definition(self, name: str) -> Optional[Symbol]:
+    def find_definition(self, name: str) -> Symbol | None:
         """Find the definition of a symbol.
 
         Args:
@@ -169,11 +168,11 @@ class SymbolIndex:
             return e.symbol if e else None
         return None
 
-    def get_entry(self, qualified_name: str) -> Optional[SymbolEntry]:
+    def get_entry(self, qualified_name: str) -> SymbolEntry | None:
         """Get the full entry for a symbol by qualified name."""
         return self._entries.get(qualified_name)
 
-    def most_referenced(self, top_n: int = 20) -> List[SymbolEntry]:
+    def most_referenced(self, top_n: int = 20) -> list[SymbolEntry]:
         """Return symbols with the most references.
 
         Args:
@@ -189,7 +188,7 @@ class SymbolIndex:
         )
         return entries[:top_n]
 
-    def unreferenced_symbols(self) -> List[Symbol]:
+    def unreferenced_symbols(self) -> list[Symbol]:
         """Return symbols that are never referenced (potential dead code).
 
         Excludes: ``__init__``, ``__main__``, ``main``, private names
@@ -228,7 +227,7 @@ class SymbolIndex:
 def build_symbol_index(
     project: ProjectStructure,
     *,
-    source_reader: Optional[object] = None,
+    source_reader: object | None = None,
     skip_small_names: int = 2,
 ) -> SymbolIndex:
     """Build a :class:`SymbolIndex` from a :class:`ProjectStructure`.
@@ -255,7 +254,7 @@ def build_symbol_index(
         index.add_definition(sym)
 
     # Collect names worth searching for (avoid very short names)
-    searchable: Dict[str, List[str]] = {}
+    searchable: dict[str, list[str]] = {}
     for sym in project.symbol_index.values():
         if len(sym.name) >= skip_small_names and sym.kind in (
             "function",
@@ -285,8 +284,8 @@ def build_symbol_index(
             continue
 
         # Build set of names *defined* in this file (to avoid self-refs at def site)
-        defined_here: Set[str] = set()
-        defined_lines: Dict[str, Set[int]] = {}
+        defined_here: set[str] = set()
+        defined_lines: dict[str, set[int]] = {}
         for sym in module.symbols:
             defined_here.add(sym.name)
             defined_lines.setdefault(sym.name, set()).add(sym.start_line)
@@ -347,9 +346,9 @@ def build_symbol_index(
     return index
 
 
-def _find_enclosing_symbol(module: ModuleStructure, line: int) -> Optional[str]:
+def _find_enclosing_symbol(module: ModuleStructure, line: int) -> str | None:
     """Find the qualified name of the innermost symbol enclosing a line."""
-    best: Optional[Symbol] = None
+    best: Symbol | None = None
     for sym in module.symbols:
         if sym.start_line <= line <= sym.end_line:
             if best is None or (sym.end_line - sym.start_line) < (best.end_line - best.start_line):

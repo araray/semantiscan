@@ -19,8 +19,8 @@ import json
 import logging
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any
 
 from ..models.queries import RetrievalResult
 
@@ -32,7 +32,7 @@ def _make_cache_key(
     collection: str,
     strategy: str,
     top_k: int,
-    filters: Optional[Dict[str, Any]] = None,
+    filters: dict[str, Any] | None = None,
 ) -> str:
     """Build a deterministic cache key.
 
@@ -55,7 +55,7 @@ def _make_cache_key(
 class _CacheEntry:
     """Internal cache entry with expiry tracking."""
 
-    results: List[Dict[str, Any]]
+    results: list[dict[str, Any]]
     created: float
     ttl: float
 
@@ -96,8 +96,8 @@ class QueryCache:
         collection: str,
         strategy: str,
         top_k: int,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> Optional[List[RetrievalResult]]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[RetrievalResult] | None:
         """Look up cached results.
 
         Returns ``None`` on miss or expired entry.
@@ -145,10 +145,10 @@ class QueryCache:
         collection: str,
         strategy: str,
         top_k: int,
-        filters: Optional[Dict[str, Any]],
-        results: List[RetrievalResult],
+        filters: dict[str, Any] | None,
+        results: list[RetrievalResult],
         *,
-        ttl_seconds: Optional[float] = None,
+        ttl_seconds: float | None = None,
     ) -> None:
         """Store query results.
 
@@ -181,7 +181,7 @@ class QueryCache:
         collection: str,
         strategy: str,
         top_k: int,
-        filters: Optional[Dict[str, Any]] = None,
+        filters: dict[str, Any] | None = None,
     ) -> bool:
         """Remove a specific cache entry.
 
@@ -229,7 +229,7 @@ class QueryCache:
         self._misses = 0
         return count
 
-    def stats(self) -> Dict[str, Any]:
+    def stats(self) -> dict[str, Any]:
         """Return cache statistics.
 
         Returns:

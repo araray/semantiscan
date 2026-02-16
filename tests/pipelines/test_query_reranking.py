@@ -14,12 +14,10 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
-
-import pytest
+from unittest.mock import MagicMock, patch
 
 from semantiscan.data_models import RetrievedChunk
-from semantiscan.models.retrieval import RetrievalMethod, RetrievalResult
+from semantiscan.models.retrieval import RetrievalResult
 
 # ---------------------------------------------------------------------------
 # Helpers

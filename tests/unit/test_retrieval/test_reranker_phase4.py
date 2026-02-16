@@ -19,8 +19,6 @@ import pytest
 
 from semantiscan.models.queries import RetrievalResult
 from semantiscan.retrieval.reranker import (
-    HAS_CROSS_ENCODER,
-    LLMReranker,
     rerank_with_cross_encoder,
     rerank_with_llm,
 )

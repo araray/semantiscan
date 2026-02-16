@@ -13,7 +13,7 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..models.queries import RetrievalResult
 from ..protocols import EmbedderProtocol, LLMProtocol, VectorStoreProtocol
@@ -63,7 +63,7 @@ class MultiQueryRetriever:
         self.num_queries = num_queries
         self._vector_retriever = VectorRetriever(embedder, storage, collection)
 
-    async def _generate_queries(self, query: str) -> List[str]:
+    async def _generate_queries(self, query: str) -> list[str]:
         """Generate alternative query reformulations via LLM.
 
         Returns:
@@ -92,8 +92,8 @@ class MultiQueryRetriever:
         query: str,
         *,
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[RetrievalResult]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[RetrievalResult]:
         """Multi-query retrieval: generate variants → search each → fuse."""
         fetch_k = top_k * 2
 
@@ -104,7 +104,7 @@ class MultiQueryRetriever:
         all_queries = [query] + alt_queries
 
         # 3. Search with each query
-        per_query_results: List[List[RetrievalResult]] = []
+        per_query_results: list[list[RetrievalResult]] = []
         for q in all_queries:
             try:
                 results = await self._vector_retriever.retrieve(

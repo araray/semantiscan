@@ -18,7 +18,7 @@ References:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 @dataclass
@@ -43,10 +43,10 @@ class RetrievalResult:
     chunk_id: str
     content: str
     score: float
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
     strategy: str = "unknown"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary.
 
         Returns:
@@ -81,7 +81,7 @@ class RetrievalResult:
         return self.metadata.get("language", "unknown")
 
     @property
-    def symbol_name(self) -> Optional[str]:
+    def symbol_name(self) -> str | None:
         """Shortcut to metadata['symbol_name'] or None."""
         return self.metadata.get("symbol_name")
 
@@ -105,14 +105,14 @@ class RetrievalBatch:
                   parameters, number of expanded queries, etc.)
     """
 
-    results: List[RetrievalResult] = field(default_factory=list)
+    results: list[RetrievalResult] = field(default_factory=list)
     query: str = ""
     effective_query: str = ""
     strategy: str = "unknown"
     duration_ms: float = 0.0
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary.
 
         Returns:
@@ -157,16 +157,16 @@ class QueryResult:
     """
 
     answer: str = ""
-    sources: List[Dict[str, Any]] = field(default_factory=list)
+    sources: list[dict[str, Any]] = field(default_factory=list)
     query: str = ""
     strategy_used: str = "unknown"
     duration_ms: float = 0.0
-    session_id: Optional[str] = None
-    retrieval_results: Optional[RetrievalBatch] = None
-    model_used: Optional[str] = None
-    tokens_used: Optional[int] = None
+    session_id: str | None = None
+    retrieval_results: RetrievalBatch | None = None
+    model_used: str | None = None
+    tokens_used: int | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary (suitable for JSON output).
 
         Returns:

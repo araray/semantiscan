@@ -31,7 +31,7 @@ References:
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 # =============================================================================
 # BASE EXCEPTION
@@ -56,9 +56,9 @@ class SemantiscanError(Exception):
         self,
         message: str,
         *,
-        code: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None,
-        cause: Optional[Exception] = None,
+        code: str | None = None,
+        details: dict[str, Any] | None = None,
+        cause: Exception | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -66,7 +66,7 @@ class SemantiscanError(Exception):
         self.details = details or {}
         self.cause = cause
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize exception to dict for JSON output / logging.
 
         Returns:
@@ -226,7 +226,7 @@ class UnsupportedLanguageError(ChunkingError):
     def __init__(
         self,
         language: str,
-        file_path: Optional[str] = None,
+        file_path: str | None = None,
         **kwargs: Any,
     ) -> None:
         msg = f"Unsupported language: {language!r}"
@@ -274,7 +274,7 @@ class NoResultsError(RetrievalError):
     def __init__(
         self,
         query: str,
-        strategy: Optional[str] = None,
+        strategy: str | None = None,
         **kwargs: Any,
     ) -> None:
         msg = f"No results found for query: {query!r}"

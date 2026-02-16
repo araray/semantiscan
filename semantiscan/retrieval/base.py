@@ -14,7 +14,7 @@ References:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from ..models.queries import RetrievalResult
 
@@ -38,8 +38,8 @@ class RetrieverProtocol(Protocol):
         query: str,
         *,
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[RetrievalResult]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[RetrievalResult]:
         """Retrieve relevant chunks for a query.
 
         Args:

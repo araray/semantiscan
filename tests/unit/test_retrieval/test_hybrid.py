@@ -10,7 +10,6 @@ Tests cover:
 
 import pytest
 
-from semantiscan.models.queries import RetrievalResult
 from semantiscan.retrieval.bm25 import BM25Index
 from semantiscan.retrieval.hybrid import HybridRetriever
 

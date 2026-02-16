@@ -20,11 +20,9 @@ References:
 from __future__ import annotations
 
 import logging
-import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
 from .structure import ProjectStructure
 
@@ -57,9 +55,9 @@ class ModuleDependency:
 
     file_path: str
     module_name: str
-    imports: Set[str] = field(default_factory=set)
-    imported_by: Set[str] = field(default_factory=set)
-    external_imports: Set[str] = field(default_factory=set)
+    imports: set[str] = field(default_factory=set)
+    imported_by: set[str] = field(default_factory=set)
+    external_imports: set[str] = field(default_factory=set)
 
 
 class DependencyGraph:
@@ -80,11 +78,11 @@ class DependencyGraph:
     """
 
     def __init__(self) -> None:
-        self._nodes: Dict[str, ModuleDependency] = {}
+        self._nodes: dict[str, ModuleDependency] = {}
         # Adjacency: importer → set of imported
-        self._edges: Dict[str, Set[str]] = defaultdict(set)
+        self._edges: dict[str, set[str]] = defaultdict(set)
         # Reverse adjacency: imported → set of importers
-        self._reverse_edges: Dict[str, Set[str]] = defaultdict(set)
+        self._reverse_edges: dict[str, set[str]] = defaultdict(set)
 
     # ── Mutation ────────────────────────────────────────────────────
 
@@ -104,21 +102,21 @@ class DependencyGraph:
 
     # ── Direct queries ──────────────────────────────────────────────
 
-    def get_imports(self, module_name: str) -> Set[str]:
+    def get_imports(self, module_name: str) -> set[str]:
         """Return modules directly imported by *module_name*."""
         return set(self._edges.get(module_name, set()))
 
-    def get_importers(self, module_name: str) -> Set[str]:
+    def get_importers(self, module_name: str) -> set[str]:
         """Return modules that directly import *module_name*."""
         return set(self._reverse_edges.get(module_name, set()))
 
-    def get_dependency(self, module_name: str) -> Optional[ModuleDependency]:
+    def get_dependency(self, module_name: str) -> ModuleDependency | None:
         """Get the :class:`ModuleDependency` for a module."""
         return self._nodes.get(module_name)
 
     # ── Transitive queries ──────────────────────────────────────────
 
-    def get_dependents(self, module_name: str, *, max_depth: int = 10) -> Set[str]:
+    def get_dependents(self, module_name: str, *, max_depth: int = 10) -> set[str]:
         """Return all modules that transitively depend on *module_name*.
 
         A depends on B if there is a directed path of imports from
@@ -133,7 +131,7 @@ class DependencyGraph:
         """
         return self._bfs_reverse(module_name, max_depth)
 
-    def get_transitive_imports(self, module_name: str, *, max_depth: int = 10) -> Set[str]:
+    def get_transitive_imports(self, module_name: str, *, max_depth: int = 10) -> set[str]:
         """Return all modules transitively imported by *module_name*.
 
         This answers "what does this module ultimately depend on?".
@@ -149,7 +147,7 @@ class DependencyGraph:
 
     # ── Analysis ────────────────────────────────────────────────────
 
-    def find_cycles(self) -> List[List[str]]:
+    def find_cycles(self) -> list[list[str]]:
         """Detect circular dependency chains.
 
         Uses iterative DFS-based cycle detection.
@@ -158,10 +156,10 @@ class DependencyGraph:
             List of cycles, each a list of module names forming the
             cycle (first and last element are the same).
         """
-        visited: Set[str] = set()
-        on_stack: Set[str] = set()
-        stack: List[str] = []
-        cycles: List[List[str]] = []
+        visited: set[str] = set()
+        on_stack: set[str] = set()
+        stack: list[str] = []
+        cycles: list[list[str]] = []
 
         def _dfs(node: str) -> None:
             visited.add(node)
@@ -186,15 +184,15 @@ class DependencyGraph:
 
         return cycles
 
-    def leaf_modules(self) -> List[str]:
+    def leaf_modules(self) -> list[str]:
         """Return modules that import nothing from the project."""
         return sorted(m for m in self._nodes if not self._edges.get(m))
 
-    def root_modules(self) -> List[str]:
+    def root_modules(self) -> list[str]:
         """Return modules that are not imported by anything."""
         return sorted(m for m in self._nodes if not self._reverse_edges.get(m))
 
-    def most_imported(self, top_n: int = 10) -> List[Tuple[str, int]]:
+    def most_imported(self, top_n: int = 10) -> list[tuple[str, int]]:
         """Return the most-imported modules.
 
         Args:
@@ -207,7 +205,7 @@ class DependencyGraph:
         counts.sort(key=lambda x: x[1], reverse=True)
         return counts[:top_n]
 
-    def most_importing(self, top_n: int = 10) -> List[Tuple[str, int]]:
+    def most_importing(self, top_n: int = 10) -> list[tuple[str, int]]:
         """Return the modules with the most imports (highest coupling).
 
         Args:
@@ -221,7 +219,7 @@ class DependencyGraph:
         return counts[:top_n]
 
     @property
-    def stats(self) -> Dict[str, int]:
+    def stats(self) -> dict[str, int]:
         """Summary statistics for the graph."""
         edge_count = sum(len(v) for v in self._edges.values())
         return {
@@ -240,13 +238,13 @@ class DependencyGraph:
 
     # ── Private helpers ─────────────────────────────────────────────
 
-    def _bfs_forward(self, start: str, max_depth: int) -> Set[str]:
+    def _bfs_forward(self, start: str, max_depth: int) -> set[str]:
         """BFS along import edges (who does start depend on?)."""
-        visited: Set[str] = set()
+        visited: set[str] = set()
         frontier = [start]
         depth = 0
         while frontier and depth < max_depth:
-            next_frontier: List[str] = []
+            next_frontier: list[str] = []
             for node in frontier:
                 for nb in self._edges.get(node, set()):
                     if nb not in visited and nb != start:
@@ -256,13 +254,13 @@ class DependencyGraph:
             depth += 1
         return visited
 
-    def _bfs_reverse(self, start: str, max_depth: int) -> Set[str]:
+    def _bfs_reverse(self, start: str, max_depth: int) -> set[str]:
         """BFS along reverse edges (who depends on start?)."""
-        visited: Set[str] = set()
+        visited: set[str] = set()
         frontier = [start]
         depth = 0
         while frontier and depth < max_depth:
-            next_frontier: List[str] = []
+            next_frontier: list[str] = []
             for node in frontier:
                 for nb in self._reverse_edges.get(node, set()):
                     if nb not in visited and nb != start:
@@ -298,9 +296,9 @@ def _file_path_to_module_name(file_path: str, root: str) -> str:
 
 def _resolve_import(
     import_name: str,
-    known_modules: Set[str],
-    root_packages: Set[str],
-) -> Optional[str]:
+    known_modules: set[str],
+    root_packages: set[str],
+) -> str | None:
     """Try to resolve an import string to a known project module.
 
     Tries progressively shorter prefixes:
@@ -340,15 +338,15 @@ def build_dependency_graph(
     graph = DependencyGraph()
 
     # Phase 1: Register all modules and compute module names
-    file_to_module: Dict[str, str] = {}
+    file_to_module: dict[str, str] = {}
     for file_path in project.modules:
         module_name = _file_path_to_module_name(file_path, project.root_path)
         file_to_module[file_path] = module_name
 
-    known_modules: Set[str] = set(file_to_module.values())
+    known_modules: set[str] = set(file_to_module.values())
 
     # Determine root packages (top-level directories/modules)
-    root_packages: Set[str] = set()
+    root_packages: set[str] = set()
     for m in known_modules:
         parts = m.split(".")
         if parts:

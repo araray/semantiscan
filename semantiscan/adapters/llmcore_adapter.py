@@ -46,7 +46,7 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 from ..exceptions import (
     CollectionNotFoundError,
@@ -88,7 +88,7 @@ class LLMCoreEmbedderAdapter:
     def __init__(
         self,
         llmcore_instance: Any,
-        model_override: Optional[str] = None,
+        model_override: str | None = None,
     ) -> None:
         self._llmcore = llmcore_instance
         self._model_override = model_override
@@ -100,14 +100,14 @@ class LLMCoreEmbedderAdapter:
                 "Ensure LLMCore was created with embedding support enabled."
             )
         self._embedding_manager = llmcore_instance._embedding_manager
-        self._cached_dimension: Optional[int] = None
+        self._cached_dimension: int | None = None
 
     async def embed(
         self,
-        texts: List[str],
+        texts: list[str],
         *,
-        model: Optional[str] = None,
-    ) -> List[List[float]]:
+        model: str | None = None,
+    ) -> list[list[float]]:
         """Generate embeddings via llmcore's EmbeddingManager.
 
         Args:
@@ -227,10 +227,10 @@ class LLMCoreVectorStoreAdapter:
     async def add(
         self,
         collection: str,
-        ids: List[str],
-        embeddings: List[List[float]],
-        documents: List[str],
-        metadatas: Optional[List[Dict[str, Any]]] = None,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict[str, Any]] | None = None,
     ) -> None:
         """Add vectors to a collection via llmcore's vector storage.
 
@@ -284,10 +284,10 @@ class LLMCoreVectorStoreAdapter:
     async def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query similar vectors via llmcore's similarity_search.
 
         Returns:
@@ -331,8 +331,8 @@ class LLMCoreVectorStoreAdapter:
     async def delete(
         self,
         collection: str,
-        ids: Optional[List[str]] = None,
-        filters: Optional[Dict[str, Any]] = None,
+        ids: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
     ) -> int:
         """Delete vectors from a collection.
 
@@ -373,8 +373,8 @@ class LLMCoreVectorStoreAdapter:
     async def get(
         self,
         collection: str,
-        ids: List[str],
-    ) -> List[Dict[str, Any]]:
+        ids: list[str],
+    ) -> list[dict[str, Any]]:
         """Get vectors by ID.
 
         Returns:
@@ -401,7 +401,7 @@ class LLMCoreVectorStoreAdapter:
                 results = []
                 for doc_id in ids:
                     # Use a placeholder embedding for ID-based lookup
-                    logger.debug(f"get() not natively supported, falling back to per-ID lookup")
+                    logger.debug("get() not natively supported, falling back to per-ID lookup")
                 return results
 
         except Exception as e:
@@ -432,7 +432,7 @@ class LLMCoreVectorStoreAdapter:
                 details={"collection": collection},
             ) from e
 
-    async def list_collections(self) -> List[str]:
+    async def list_collections(self) -> list[str]:
         """List all available collections.
 
         Returns:
@@ -456,7 +456,7 @@ class LLMCoreVectorStoreAdapter:
     async def create_collection(
         self,
         name: str,
-        metadata: Optional[Dict[str, Any]] = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         """Create a new collection (idempotent).
 
@@ -505,7 +505,7 @@ class LLMCoreVectorStoreAdapter:
                 details={"collection": name},
             ) from e
 
-    async def collection_info(self, name: str) -> Dict[str, Any]:
+    async def collection_info(self, name: str) -> dict[str, Any]:
         """Get collection metadata and statistics.
 
         Returns:
@@ -558,8 +558,8 @@ class LLMCoreLLMAdapter:
     def __init__(
         self,
         llmcore_instance: Any,
-        default_provider: Optional[str] = None,
-        default_model: Optional[str] = None,
+        default_provider: str | None = None,
+        default_model: str | None = None,
     ) -> None:
         self._llmcore = llmcore_instance
         self._default_provider = default_provider
@@ -569,13 +569,13 @@ class LLMCoreLLMAdapter:
         self,
         message: str,
         *,
-        system: Optional[str] = None,
-        session_id: Optional[str] = None,
+        system: str | None = None,
+        session_id: str | None = None,
         enable_rag: bool = False,
         save_session: bool = False,
         stream: bool = False,
-        provider: Optional[str] = None,
-        model: Optional[str] = None,
+        provider: str | None = None,
+        model: str | None = None,
     ) -> str:
         """Send a chat message via llmcore.
 
@@ -597,7 +597,7 @@ class LLMCoreLLMAdapter:
         """
         try:
             # Build kwargs for llmcore.chat()
-            kwargs: Dict[str, Any] = {
+            kwargs: dict[str, Any] = {
                 "message": message,
                 "enable_rag": enable_rag,
                 "save_session": save_session,
@@ -687,10 +687,10 @@ class LLMCoreTokenizerAdapter:
 def create_adapters_from_llmcore(
     llmcore_instance: Any,
     *,
-    embedding_model: Optional[str] = None,
-    provider: Optional[str] = None,
-    model: Optional[str] = None,
-) -> Dict[str, Any]:
+    embedding_model: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
     """Create all protocol adapters from a single llmcore instance.
 
     This is the recommended way to initialize semantiscan's backend

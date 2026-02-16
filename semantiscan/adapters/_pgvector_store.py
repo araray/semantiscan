@@ -33,8 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..exceptions import CollectionNotFoundError, StorageConnectionError, StorageError
 
@@ -151,10 +150,10 @@ class PgVectorStore:
     async def add(
         self,
         collection: str,
-        ids: List[str],
-        embeddings: List[List[float]],
-        documents: List[str],
-        metadatas: Optional[List[Dict[str, Any]]] = None,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict[str, Any]] | None = None,
     ) -> None:
         """Add vectors (upsert semantics)."""
         self._ensure_pool()
@@ -219,10 +218,10 @@ class PgVectorStore:
     async def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query similar vectors using cosine distance."""
         self._ensure_pool()
 
@@ -289,8 +288,8 @@ class PgVectorStore:
     async def delete(
         self,
         collection: str,
-        ids: Optional[List[str]] = None,
-        filters: Optional[Dict[str, Any]] = None,
+        ids: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
     ) -> int:
         """Delete vectors by ID or filter."""
         self._ensure_pool()
@@ -316,7 +315,7 @@ class PgVectorStore:
                     total_deleted += int(count_str)
 
                 if filters:
-                    where_parts = [f"collection = $1"]
+                    where_parts = ["collection = $1"]
                     params: list = [collection]
                     for i, (key, value) in enumerate(filters.items(), start=2):
                         where_parts.append(f"metadata->>'{key}' = ${i}")
@@ -342,8 +341,8 @@ class PgVectorStore:
     async def get(
         self,
         collection: str,
-        ids: List[str],
-    ) -> List[Dict[str, Any]]:
+        ids: list[str],
+    ) -> list[dict[str, Any]]:
         """Get vectors by ID."""
         self._ensure_pool()
 
@@ -406,7 +405,7 @@ class PgVectorStore:
         except Exception as e:
             raise StorageError(f"pgvector count failed: {e}", cause=e) from e
 
-    async def list_collections(self) -> List[str]:
+    async def list_collections(self) -> list[str]:
         """List all collection names."""
         self._ensure_pool()
 
@@ -424,7 +423,7 @@ class PgVectorStore:
     async def create_collection(
         self,
         name: str,
-        metadata: Optional[Dict[str, Any]] = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         """Create a collection (idempotent)."""
         self._ensure_pool()
@@ -469,7 +468,7 @@ class PgVectorStore:
                 details={"collection": name},
             ) from e
 
-    async def collection_info(self, name: str) -> Dict[str, Any]:
+    async def collection_info(self, name: str) -> dict[str, Any]:
         """Get collection metadata and statistics."""
         self._ensure_pool()
 

@@ -237,7 +237,7 @@ def prompt_create(ctx, name, description):
         toml.dump(template_data, f)
 
     console.print(f"[green]✓[/green] Created template at [cyan]{filepath}[/cyan]")
-    console.print(f"[dim]Edit the file to customize the system and user prompts.[/dim]")
+    console.print("[dim]Edit the file to customize the system and user prompts.[/dim]")
 
 
 @prompt_group.command("validate")

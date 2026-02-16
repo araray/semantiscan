@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -43,21 +43,21 @@ class GlobalContext:
     """
 
     # CLI options
-    config_path: Optional[str] = None
-    default_collection: Optional[str] = None
+    config_path: str | None = None
+    default_collection: str | None = None
     verbose: int = 0
     quiet: bool = False
     json_output: bool = False
     no_color: bool = False
-    provider_override: Optional[str] = None
-    model_override: Optional[str] = None
-    embedding_model_override: Optional[str] = None
+    provider_override: str | None = None
+    model_override: str | None = None
+    embedding_model_override: str | None = None
 
     # Lazy resources (initialized on first access)
-    _llmcore_instance: Optional[Any] = field(default=None, repr=False)
-    _adapters: Optional[Dict[str, Any]] = field(default=None, repr=False)
-    _config: Optional[Dict[str, Any]] = field(default=None, repr=False)
-    _console: Optional[Any] = field(default=None, repr=False)
+    _llmcore_instance: Any | None = field(default=None, repr=False)
+    _adapters: dict[str, Any] | None = field(default=None, repr=False)
+    _config: dict[str, Any] | None = field(default=None, repr=False)
+    _console: Any | None = field(default=None, repr=False)
 
     # -------------------------------------------------------------------------
     # Properties — lazy initialization
@@ -76,7 +76,7 @@ class GlobalContext:
         return self._console
 
     @property
-    def config(self) -> Dict[str, Any]:
+    def config(self) -> dict[str, Any]:
         """Loaded configuration dict (lazy).
 
         Uses the existing ``config/loader.py`` which handles
@@ -161,7 +161,7 @@ class GlobalContext:
     # Resource initialization
     # -------------------------------------------------------------------------
 
-    def _get_adapters(self) -> Dict[str, Any]:
+    def _get_adapters(self) -> dict[str, Any]:
         """Get or create protocol adapters.
 
         Uses ``create_adapters_from_llmcore()`` when llmcore is available,
@@ -212,7 +212,7 @@ class GlobalContext:
             return None
 
     @staticmethod
-    def _standalone_adapters() -> Dict[str, Any]:
+    def _standalone_adapters() -> dict[str, Any]:
         """Create standalone in-memory adapters for dev/testing.
 
         These allow the CLI to run without llmcore installed, using

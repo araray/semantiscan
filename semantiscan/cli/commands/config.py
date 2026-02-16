@@ -103,7 +103,7 @@ def config_path(ctx):
     console.print("  1. semantiscan.toml")
     console.print("  2. .semantiscan.toml")
     console.print("  3. pyproject.toml [tool.semantiscan]")
-    console.print(f"  4. ~/.config/llmcore/config.toml [semantiscan]")
+    console.print("  4. ~/.config/llmcore/config.toml [semantiscan]")
 
 
 @config_group.command("init")

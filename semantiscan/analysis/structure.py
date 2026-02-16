@@ -30,9 +30,10 @@ from __future__ import annotations
 import ast
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -76,13 +77,13 @@ class Symbol:
     file_path: str
     start_line: int
     end_line: int
-    signature: Optional[str] = None
-    docstring: Optional[str] = None
-    decorators: List[str] = field(default_factory=list)
-    parent: Optional[str] = None
-    children: List[str] = field(default_factory=list)
+    signature: str | None = None
+    docstring: str | None = None
+    decorators: list[str] = field(default_factory=list)
+    parent: str | None = None
+    children: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialise to a plain dict (JSON-safe)."""
         return {
             "name": self.name,
@@ -113,9 +114,9 @@ class ModuleStructure:
 
     file_path: str
     language: str
-    imports: List[str] = field(default_factory=list)
-    symbols: List[Symbol] = field(default_factory=list)
-    module_docstring: Optional[str] = None
+    imports: list[str] = field(default_factory=list)
+    symbols: list[Symbol] = field(default_factory=list)
+    module_docstring: str | None = None
 
 
 @dataclass
@@ -127,8 +128,8 @@ class ProjectStructure:
     """
 
     root_path: str
-    modules: Dict[str, ModuleStructure] = field(default_factory=dict)
-    symbol_index: Dict[str, Symbol] = field(default_factory=dict)
+    modules: dict[str, ModuleStructure] = field(default_factory=dict)
+    symbol_index: dict[str, Symbol] = field(default_factory=dict)
 
     # ── Mutation ────────────────────────────────────────────────────
 
@@ -140,23 +141,23 @@ class ProjectStructure:
 
     # ── Queries ─────────────────────────────────────────────────────
 
-    def get_symbol(self, qualified_name: str) -> Optional[Symbol]:
+    def get_symbol(self, qualified_name: str) -> Symbol | None:
         """Look up a symbol by its fully-qualified name."""
         return self.symbol_index.get(qualified_name)
 
-    def get_children(self, qualified_name: str) -> List[Symbol]:
+    def get_children(self, qualified_name: str) -> list[Symbol]:
         """Return direct children of a symbol.
 
         For a class, this returns methods and nested classes.
         """
         return [s for s in self.symbol_index.values() if s.parent == qualified_name]
 
-    def get_symbols_in_file(self, file_path: str) -> List[Symbol]:
+    def get_symbols_in_file(self, file_path: str) -> list[Symbol]:
         """Return all symbols defined in a specific file."""
         mod = self.modules.get(file_path)
         return list(mod.symbols) if mod else []
 
-    def get_symbols_by_kind(self, kind: str) -> List[Symbol]:
+    def get_symbols_by_kind(self, kind: str) -> list[Symbol]:
         """Return all symbols of a given kind across the project.
 
         Args:
@@ -164,7 +165,7 @@ class ProjectStructure:
         """
         return [s for s in self.symbol_index.values() if s.kind == kind]
 
-    def search_symbols(self, pattern: str) -> List[Symbol]:
+    def search_symbols(self, pattern: str) -> list[Symbol]:
         """Search symbols by name (case-insensitive substring match).
 
         Args:
@@ -178,9 +179,9 @@ class ProjectStructure:
         return sorted(matches, key=lambda s: s.qualified_name)
 
     @property
-    def stats(self) -> Dict[str, int]:
+    def stats(self) -> dict[str, int]:
         """Summary counts by symbol kind."""
-        counts: Dict[str, int] = {}
+        counts: dict[str, int] = {}
         for sym in self.symbol_index.values():
             counts[sym.kind] = counts.get(sym.kind, 0) + 1
         counts["modules"] = len(self.modules)
@@ -194,7 +195,7 @@ class ProjectStructure:
 
 def _format_python_signature(node: ast.FunctionDef) -> str:
     """Build a human-readable signature string from an AST node."""
-    parts: List[str] = []
+    parts: list[str] = []
     args = node.args
 
     # Positional-only
@@ -235,7 +236,7 @@ def _format_python_signature(node: ast.FunctionDef) -> str:
     return sig
 
 
-def _arg_repr(arg: ast.arg, default: Optional[ast.expr] = None) -> str:
+def _arg_repr(arg: ast.arg, default: ast.expr | None = None) -> str:
     """Format a single function argument."""
     s = arg.arg
     if arg.annotation:
@@ -245,7 +246,7 @@ def _arg_repr(arg: ast.arg, default: Optional[ast.expr] = None) -> str:
     return s
 
 
-def _get_docstring_first_line(node: ast.AST) -> Optional[str]:
+def _get_docstring_first_line(node: ast.AST) -> str | None:
     """Extract the first line of a docstring from an AST node."""
     ds = ast.get_docstring(node)
     if not ds:
@@ -254,9 +255,9 @@ def _get_docstring_first_line(node: ast.AST) -> Optional[str]:
     return first_line if first_line else None
 
 
-def _get_decorator_names(node: ast.AST) -> List[str]:
+def _get_decorator_names(node: ast.AST) -> list[str]:
     """Extract decorator names from a function or class node."""
-    decorators: List[str] = []
+    decorators: list[str] = []
     for dec in getattr(node, "decorator_list", []):
         try:
             decorators.append(ast.unparse(dec))
@@ -327,11 +328,11 @@ def extract_python_structure(
 def _walk_python_symbols(
     node: ast.AST,
     *,
-    symbols: List[Symbol],
+    symbols: list[Symbol],
     file_path: str,
     prefix: str,
-    parent_qname: Optional[str],
-    source_lines: List[str],
+    parent_qname: str | None,
+    source_lines: list[str],
 ) -> None:
     """Recursively walk AST nodes and extract symbols."""
     for child in ast.iter_child_nodes(node):
@@ -426,7 +427,7 @@ def _walk_python_symbols(
 
 
 # Patterns for common language constructs
-_FUNCTION_PATTERNS: Dict[str, re.Pattern] = {
+_FUNCTION_PATTERNS: dict[str, re.Pattern] = {
     "javascript": re.compile(
         r"^(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(([^)]*)\)",
         re.MULTILINE,
@@ -446,7 +447,7 @@ _FUNCTION_PATTERNS: Dict[str, re.Pattern] = {
     ),
 }
 
-_CLASS_PATTERNS: Dict[str, re.Pattern] = {
+_CLASS_PATTERNS: dict[str, re.Pattern] = {
     "javascript": re.compile(r"^(?:export\s+)?class\s+(\w+)", re.MULTILINE),
     "typescript": re.compile(r"^(?:export\s+)?class\s+(\w+)", re.MULTILINE),
     "rust": re.compile(r"^(?:pub\s+)?(?:struct|enum|trait)\s+(\w+)", re.MULTILINE),
@@ -522,7 +523,7 @@ def extract_generic_structure(
     return module
 
 
-def _estimate_end_line(source: str, match_end: int, lines: List[str]) -> int:
+def _estimate_end_line(source: str, match_end: int, lines: list[str]) -> int:
     """Heuristic: estimate end line for a construct starting at match_end."""
     current_line = source[:match_end].count("\n") + 1
     # Simple heuristic: look for next blank line or next construct
@@ -569,7 +570,7 @@ class StructureExtractor:
     """
 
     def __init__(self) -> None:
-        self._extractors: Dict[str, Callable[..., ModuleStructure]] = {
+        self._extractors: dict[str, Callable[..., ModuleStructure]] = {
             "python": self._extract_python,
         }
 
@@ -585,7 +586,7 @@ class StructureExtractor:
         self,
         path: Path,
         *,
-        language: Optional[str] = None,
+        language: str | None = None,
         module_prefix: str = "",
     ) -> ModuleStructure:
         """Extract structure from a single source file.
@@ -647,8 +648,8 @@ class StructureExtractor:
         self,
         root: Path,
         *,
-        file_paths: Optional[List[Path]] = None,
-        language_filter: Optional[str] = None,
+        file_paths: list[Path] | None = None,
+        language_filter: str | None = None,
     ) -> ProjectStructure:
         """Extract structure from an entire project directory.
 
@@ -688,9 +689,9 @@ class StructureExtractor:
 
         return project
 
-    def _discover_files(self, root: Path, registry: Any) -> List[Path]:
+    def _discover_files(self, root: Path, registry: Any) -> list[Path]:
         """Discover source files under root using registry extensions."""
-        files: List[Path] = []
+        files: list[Path] = []
         skip_dirs = {
             "__pycache__",
             ".git",

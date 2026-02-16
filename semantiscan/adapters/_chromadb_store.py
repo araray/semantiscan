@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..exceptions import CollectionNotFoundError, StorageError
 
@@ -64,10 +64,10 @@ class ChromaDBVectorStore:
     async def add(
         self,
         collection: str,
-        ids: List[str],
-        embeddings: List[List[float]],
-        documents: List[str],
-        metadatas: Optional[List[Dict[str, Any]]] = None,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict[str, Any]] | None = None,
     ) -> None:
         """Add vectors (upsert semantics)."""
         n = len(ids)
@@ -102,10 +102,10 @@ class ChromaDBVectorStore:
     async def query(
         self,
         collection: str,
-        query_embedding: List[float],
+        query_embedding: list[float],
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Query similar vectors."""
         loop = asyncio.get_event_loop()
 
@@ -118,7 +118,7 @@ class ChromaDBVectorStore:
             if coll.count() == 0:
                 return []
 
-            kwargs: Dict[str, Any] = {
+            kwargs: dict[str, Any] = {
                 "query_embeddings": [query_embedding],
                 "n_results": min(top_k, coll.count()),
                 "include": ["documents", "metadatas", "distances"],
@@ -161,8 +161,8 @@ class ChromaDBVectorStore:
     async def delete(
         self,
         collection: str,
-        ids: Optional[List[str]] = None,
-        filters: Optional[Dict[str, Any]] = None,
+        ids: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
     ) -> int:
         """Delete vectors by ID or filter."""
         if ids is None and filters is None:
@@ -198,8 +198,8 @@ class ChromaDBVectorStore:
     async def get(
         self,
         collection: str,
-        ids: List[str],
-    ) -> List[Dict[str, Any]]:
+        ids: list[str],
+    ) -> list[dict[str, Any]]:
         """Get vectors by ID."""
         loop = asyncio.get_event_loop()
 
@@ -250,7 +250,7 @@ class ChromaDBVectorStore:
         except Exception as e:
             raise StorageError(f"ChromaDB count failed: {e}", cause=e) from e
 
-    async def list_collections(self) -> List[str]:
+    async def list_collections(self) -> list[str]:
         """List all collection names."""
         loop = asyncio.get_event_loop()
 
@@ -275,7 +275,7 @@ class ChromaDBVectorStore:
     async def create_collection(
         self,
         name: str,
-        metadata: Optional[Dict[str, Any]] = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         """Create a collection (idempotent)."""
         loop = asyncio.get_event_loop()
@@ -306,7 +306,7 @@ class ChromaDBVectorStore:
         except Exception as e:
             raise StorageError(f"ChromaDB delete collection failed: {e}", cause=e) from e
 
-    async def collection_info(self, name: str) -> Dict[str, Any]:
+    async def collection_info(self, name: str) -> dict[str, Any]:
         """Get collection metadata and statistics."""
         loop = asyncio.get_event_loop()
 

@@ -20,7 +20,7 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..models.queries import RetrievalResult
 from ..protocols import EmbedderProtocol, LLMProtocol, VectorStoreProtocol
@@ -80,15 +80,15 @@ class HyDERetriever:
         query: str,
         *,
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[RetrievalResult]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[RetrievalResult]:
         """HyDE retrieval: generate hypotheticals → embed → search → fuse.
 
         Falls back to plain vector retrieval if all hypothetical
         generations fail.
         """
         # 1. Generate hypothetical answers
-        hypotheticals: List[str] = []
+        hypotheticals: list[str] = []
         for i in range(self.num_hypotheticals):
             try:
                 prompt = HYDE_PROMPT.format(query=query)
@@ -113,7 +113,7 @@ class HyDERetriever:
 
         # 3. Embed hypotheticals and search with each
         fetch_k = top_k * 2
-        per_hyp_results: List[List[RetrievalResult]] = []
+        per_hyp_results: list[list[RetrievalResult]] = []
 
         for hyp in hypotheticals:
             try:

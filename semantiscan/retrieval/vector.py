@@ -17,7 +17,7 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..models.queries import RetrievalResult
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
@@ -54,8 +54,8 @@ class VectorRetriever:
         query: str,
         *,
         top_k: int = 10,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[RetrievalResult]:
+        filters: dict[str, Any] | None = None,
+    ) -> list[RetrievalResult]:
         """Retrieve by vector similarity.
 
         Args:
@@ -79,7 +79,7 @@ class VectorRetriever:
         )
 
         # 3. Convert to RetrievalResult
-        results: List[RetrievalResult] = []
+        results: list[RetrievalResult] = []
         for item in raw_results:
             results.append(
                 RetrievalResult(

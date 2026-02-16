@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set
 
 logger = logging.getLogger(__name__)
 
@@ -52,12 +51,12 @@ class LanguageInfo:
     """
 
     name: str
-    extensions: List[str]
-    comment_styles: List[str] = field(default_factory=list)
+    extensions: list[str]
+    comment_styles: list[str] = field(default_factory=list)
     tree_sitter_available: bool = False
-    chunk_types: List[str] = field(default_factory=list)
-    string_delimiters: List[str] = field(default_factory=lambda: ['"', "'"])
-    multiline_comment: Optional[tuple] = None
+    chunk_types: list[str] = field(default_factory=list)
+    string_delimiters: list[str] = field(default_factory=lambda: ['"', "'"])
+    multiline_comment: tuple | None = None
 
 
 # ─── Registry ──────────────────────────────────────────────────────────
@@ -82,8 +81,8 @@ class LanguageRegistry:
     """
 
     def __init__(self) -> None:
-        self._languages: Dict[str, LanguageInfo] = {}
-        self._extension_map: Dict[str, str] = {}
+        self._languages: dict[str, LanguageInfo] = {}
+        self._extension_map: dict[str, str] = {}
 
     # ── Mutation ────────────────────────────────────────────────────
 
@@ -99,14 +98,14 @@ class LanguageRegistry:
         for ext in info.extensions:
             self._extension_map[ext.lower()] = info.name
 
-    def register_many(self, items: List[LanguageInfo]) -> None:
+    def register_many(self, items: list[LanguageInfo]) -> None:
         """Batch-register multiple languages."""
         for item in items:
             self.register(item)
 
     # ── Queries ─────────────────────────────────────────────────────
 
-    def get_language(self, extension: str) -> Optional[str]:
+    def get_language(self, extension: str) -> str | None:
         """Get canonical language name from a file extension.
 
         Args:
@@ -118,7 +117,7 @@ class LanguageRegistry:
         """
         return self._extension_map.get(extension.lower())
 
-    def get_language_for_path(self, file_path: str) -> Optional[str]:
+    def get_language_for_path(self, file_path: str) -> str | None:
         """Get language name from a full file path.
 
         Args:
@@ -131,7 +130,7 @@ class LanguageRegistry:
 
         return self.get_language(_P(file_path).suffix)
 
-    def get_info(self, language: str) -> Optional[LanguageInfo]:
+    def get_info(self, language: str) -> LanguageInfo | None:
         """Get full language info by canonical name.
 
         Args:
@@ -143,12 +142,12 @@ class LanguageRegistry:
         return self._languages.get(language)
 
     @property
-    def supported_extensions(self) -> Set[str]:
+    def supported_extensions(self) -> set[str]:
         """All registered file extensions (lower-cased, with dot)."""
         return set(self._extension_map.keys())
 
     @property
-    def supported_languages(self) -> Set[str]:
+    def supported_languages(self) -> set[str]:
         """All registered language names."""
         return set(self._languages.keys())
 
@@ -162,7 +161,7 @@ class LanguageRegistry:
 
     # ── Export / interop ────────────────────────────────────────────
 
-    def to_extension_map(self) -> Dict[str, str]:
+    def to_extension_map(self) -> dict[str, str]:
         """Export a flat ``{ext: language}`` dict for backward compat.
 
         Compatible with ``semantiscan.chunking.configure_language_map()``.
@@ -206,7 +205,7 @@ def get_default_registry() -> LanguageRegistry:
     """
     registry = LanguageRegistry()
 
-    defaults: List[LanguageInfo] = [
+    defaults: list[LanguageInfo] = [
         LanguageInfo(
             name="python",
             extensions=[".py", ".pyw", ".pyi"],

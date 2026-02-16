@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
 
 from ..models.chunks import ChunkMetadata, ProcessedChunk
 from ..protocols import LLMProtocol
@@ -120,13 +119,13 @@ async def enrich_chunk(
 
 
 async def enrich_chunks_with_context(
-    chunks: List[ProcessedChunk],
+    chunks: list[ProcessedChunk],
     document_content: str,
     llm: LLMProtocol,
     *,
     max_context_tokens: int = 100,
     batch_size: int = 5,
-) -> List[ProcessedChunk]:
+) -> list[ProcessedChunk]:
     """Enrich a list of chunks with contextual summaries.
 
     Processes chunks in batches for concurrent throughput while
@@ -146,7 +145,7 @@ async def enrich_chunks_with_context(
     if not chunks:
         return []
 
-    enriched: List[ProcessedChunk] = []
+    enriched: list[ProcessedChunk] = []
 
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i : i + batch_size]

@@ -37,10 +37,10 @@ __all__ = [
 # -----------------------------------------------------------------------
 
 # Built-in defaults; overridable via configure_language_map()
-_LANGUAGE_MAP: Optional[Dict[str, str]] = None
+_LANGUAGE_MAP: dict[str, str] | None = None
 
 
-def _get_language_map() -> Dict[str, str]:
+def _get_language_map() -> dict[str, str]:
     """Return extension→language mapping (lazy init from defaults)."""
     global _LANGUAGE_MAP
     if _LANGUAGE_MAP is None:
@@ -91,7 +91,7 @@ def _get_language_map() -> Dict[str, str]:
 
 
 def configure_language_map(
-    language_config: Dict[str, Dict],
+    language_config: dict[str, dict],
 ) -> None:
     """Override the language map from configuration.
 
@@ -106,7 +106,7 @@ def configure_language_map(
         language_config: Language name → config dict with ``"extensions"`` key.
     """
     global _LANGUAGE_MAP
-    new_map: Dict[str, str] = {}
+    new_map: dict[str, str] = {}
     for lang_name, cfg in language_config.items():
         for ext in cfg.get("extensions", []):
             new_map[ext] = lang_name
@@ -119,7 +119,7 @@ def configure_language_map(
 # -----------------------------------------------------------------------
 
 
-def detect_language(file_path: Path) -> Optional[str]:
+def detect_language(file_path: Path) -> str | None:
     """Detect programming language from file extension.
 
     Args:
@@ -140,7 +140,7 @@ def get_chunker(
     chunk_size: int = 1500,
     min_chunk_size: int = 50,
     overlap: int = 50,
-    language_config: Optional[Dict] = None,
+    language_config: dict | None = None,
 ) -> ChunkerProtocol:
     """Factory function to create the appropriate chunker.
 
