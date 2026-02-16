@@ -21,6 +21,16 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+# Optional dependency check for standalone adapter tests
+try:
+    import openai as _openai  # noqa: F401
+
+    _HAS_OPENAI = True
+except ImportError:
+    _HAS_OPENAI = False
+
+_skip_no_openai = pytest.mark.skipif(not _HAS_OPENAI, reason="openai package not installed")
+
 # Import adapters directly (path setup above allows this)
 from semantiscan.adapters.embedding import (
     EmbeddingAdapterProtocol,
@@ -192,6 +202,7 @@ class TestLLMCoreLLMAdapter:
 # =============================================================================
 
 
+@_skip_no_openai
 class TestStandaloneEmbeddingAdapter:
     """Tests for StandaloneEmbeddingAdapter."""
 
@@ -271,6 +282,7 @@ class TestStandaloneStorageAdapter:
         pass
 
 
+@_skip_no_openai
 class TestStandaloneLLMAdapter:
     """Tests for StandaloneLLMAdapter."""
 
@@ -317,6 +329,7 @@ class TestFactoryFunctions:
 
         assert isinstance(adapter, LLMCoreEmbeddingAdapter)
 
+    @_skip_no_openai
     @patch("openai.OpenAI")
     def test_get_embedding_adapter_standalone(self, mock_openai_class):
         """Test factory returns StandaloneEmbeddingAdapter without llmcore."""
@@ -351,6 +364,7 @@ class TestFactoryFunctions:
 
         assert isinstance(adapter, LLMCoreLLMAdapter)
 
+    @_skip_no_openai
     @patch("openai.OpenAI")
     def test_get_llm_adapter_standalone(self, mock_openai_class):
         """Test factory returns StandaloneLLMAdapter without llmcore."""
@@ -525,6 +539,7 @@ class TestConfigValidation:
 # =============================================================================
 
 
+@_skip_no_openai
 class TestAdapterIntegration:
     """Integration tests with mocked backends."""
 
@@ -574,6 +589,7 @@ class TestAdapterIntegration:
 # =============================================================================
 
 
+@_skip_no_openai
 class TestEmbeddingAdapterEdgeCases:
     """Edge case tests for embedding adapters."""
 
@@ -629,6 +645,7 @@ class TestEmbeddingAdapterEdgeCases:
         assert info["provider"] == "openai"
 
 
+@_skip_no_openai
 class TestLLMAdapterEdgeCases:
     """Edge case tests for LLM adapters."""
 

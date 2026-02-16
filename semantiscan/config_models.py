@@ -240,6 +240,12 @@ class ChunkingConfig(BaseModel):
     parameters: dict[str, Any] = Field(
         default_factory=dict, description="Parameters for each chunking strategy"
     )
+    contextual_enabled: bool = Field(
+        False, description="Enable Anthropic-style contextual enrichment during indexing"
+    )
+    contextual_batch_size: int = Field(
+        5, ge=1, le=50, description="Chunks to enrich concurrently in contextual mode"
+    )
 
 
 # --- LLM Provider Config ---
@@ -474,6 +480,24 @@ class IngestionConfig(BaseModel):
     )
 
 
+# --- Cache Config ---
+class CacheConfig(BaseModel):
+    """Configuration for embedding and query caches (Phase 4)."""
+
+    embedding_cache_enabled: bool = Field(False, description="Enable embedding result caching")
+    embedding_cache_path: str = Field("", description="File path for persistent embedding cache")
+    embedding_cache_max_entries: int = Field(
+        100_000, ge=1, description="Maximum entries in the embedding cache"
+    )
+    query_cache_enabled: bool = Field(False, description="Enable query result caching")
+    query_cache_ttl_seconds: int = Field(
+        300, ge=1, description="Time-to-live for cached query results in seconds"
+    )
+    query_cache_max_entries: int = Field(
+        256, ge=1, description="Maximum entries in the query cache"
+    )
+
+
 # --- Main App Config ---
 class AppConfig(BaseModel):
     """
@@ -491,6 +515,7 @@ class AppConfig(BaseModel):
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    cache: CacheConfig = Field(default_factory=CacheConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     discovery: DiscoveryConfig = Field(default_factory=DiscoveryConfig)
 

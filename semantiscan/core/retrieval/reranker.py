@@ -55,6 +55,32 @@ try:
 except ImportError:
     CrossEncoder = None  # type: ignore[assignment,misc]
 
+_LLMCORE_AVAILABLE = False
+try:
+    from llmcore.providers.base import Message as _LLMMessage  # type: ignore[import-untyped]
+    from llmcore.providers.base import (
+        MessageRole as _LLMMessageRole,  # type: ignore[import-untyped]
+    )
+
+    _LLMCORE_AVAILABLE = True
+except ImportError:
+    from dataclasses import dataclass as _dataclass
+    from enum import Enum as _Enum
+
+    class _LLMMessageRole(str, _Enum):  # type: ignore[no-redef]
+        """Minimal fallback so tests can mock llm_provider without llmcore."""
+
+        SYSTEM = "system"
+        USER = "user"
+        ASSISTANT = "assistant"
+
+    @_dataclass
+    class _LLMMessage:  # type: ignore[no-redef]
+        """Minimal fallback for ``Message``."""
+
+        role: _LLMMessageRole  # type: ignore[assignment]
+        content: str
+
 
 # ---------------------------------------------------------------------------
 # Abstract base
@@ -218,12 +244,10 @@ class LLMReranker(RerankerBase):
         start = time.monotonic()
 
         try:
-            from llmcore.providers.base import Message, MessageRole
-
             response = await self.llm_provider.complete(
                 messages=[
-                    Message(
-                        role=MessageRole.SYSTEM,
+                    _LLMMessage(
+                        role=_LLMMessageRole.SYSTEM,
                         content=(
                             "You are a relevance scoring expert. "
                             "Score each document's relevance to the query "
@@ -232,7 +256,7 @@ class LLMReranker(RerankerBase):
                             "Do NOT include any other text."
                         ),
                     ),
-                    Message(role=MessageRole.USER, content=prompt),
+                    _LLMMessage(role=_LLMMessageRole.USER, content=prompt),
                 ],
                 model=self.model,
                 temperature=0.0,

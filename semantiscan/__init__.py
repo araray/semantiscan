@@ -227,11 +227,15 @@ try:
 except ImportError:
     pass
 
-# Phase 4: Cache exports (§63)
+# Phase 4: CacheConfig always available (pure config model)
+from semantiscan.config_models import CacheConfig
+
+__all__.append("CacheConfig")
+
+# Phase 4: Cache implementation exports (§63)
 try:
     from semantiscan.cache import EmbeddingCache, QueryCache
-    from semantiscan.config_models import CacheConfig
 
-    __all__.extend(["CacheConfig", "EmbeddingCache", "QueryCache"])
+    __all__.extend(["EmbeddingCache", "QueryCache"])
 except ImportError:
     pass

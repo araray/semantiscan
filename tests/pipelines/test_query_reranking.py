@@ -85,14 +85,12 @@ class TestRerankChunksSync:
         return stub
 
     @patch("semantiscan.pipelines.query.asyncio.run")
-    @patch("semantiscan.pipelines.query.RetrievalResult", wraps=RetrievalResult)
-    def test_converts_chunks_and_calls_reranker(self, _mock_rr, mock_run):
+    def test_converts_chunks_and_calls_reranker(self, mock_run):
         """Chunks are converted to RetrievalResult and reranker is invoked."""
 
         # Set up mock to return reranked results (reversed order)
         async def fake_rerank(*args, **kwargs):
-            results = args[1]  # second positional arg
-            # Reverse order to simulate reranking
+            results = args[1] if len(args) > 1 else kwargs.get("results", [])
             for r in results:
                 r.rerank_score = 1.0 - r.score
                 r.score = 1.0 - r.score
@@ -106,12 +104,13 @@ class TestRerankChunksSync:
         ]
 
         with patch(
-            "semantiscan.pipelines.query.rerank_results",
-            new_callable=lambda: lambda *a, **kw: fake_rerank(*a, **kw),
+            "semantiscan.core.retrieval.reranker.rerank_results",
+            side_effect=fake_rerank,
         ):
-            # Use the real _rerank_chunks_sync but via the pipeline stub
-            # to avoid import issues, call it directly
-            pass  # Tested via integration below
+            result = pipeline._rerank_chunks_sync("test query", chunks, top_k=3)
+
+        # Reranker was invoked and returned results
+        assert len(result) == 3
 
     def test_failure_returns_original_order(self):
         """When reranker raises, original chunks are returned truncated to top_k."""
@@ -210,7 +209,7 @@ class TestRetrieveWithReranking:
         with patch.object(
             pipeline,
             "_rerank_chunks_sync",
-            side_effect=lambda q, c, top_k: list(reversed(c)),
+            side_effect=lambda query, chunks, top_k: list(reversed(chunks)),
         ) as mock_rerank:
             result = pipeline.retrieve("test query")
 
