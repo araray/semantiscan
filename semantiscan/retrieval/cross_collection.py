@@ -80,9 +80,7 @@ async def cross_collection_retrieve(
                 llm=llm,
                 config=config,
             )
-            results = await retriever.retrieve(
-                query, top_k=top_k, filters=filters
-            )
+            results = await retriever.retrieve(query, top_k=top_k, filters=filters)
             # Tag each result with source collection
             for r in results:
                 r.metadata["source_collection"] = collection_name
@@ -96,9 +94,7 @@ async def cross_collection_retrieve(
             return []
 
     # Query all collections concurrently
-    per_collection = await asyncio.gather(
-        *[_query_single(c) for c in collections]
-    )
+    per_collection = await asyncio.gather(*[_query_single(c) for c in collections])
 
     # Filter out empty lists before fusion
     non_empty = [results for results in per_collection if results]

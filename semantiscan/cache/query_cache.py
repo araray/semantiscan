@@ -207,7 +207,8 @@ class QueryCache:
         """
         # Build list first to avoid modifying dict during iteration
         to_remove = [
-            k for k, v in self._store.items()
+            k
+            for k, v in self._store.items()
             # We need to check — but we don't store collection in key
             # readily.  We rely on the hash uniqueness.
         ]

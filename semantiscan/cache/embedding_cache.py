@@ -84,9 +84,7 @@ class EmbeddingCache:
             )
             """
         )
-        self._conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_cache_model ON embedding_cache(model)"
-        )
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_cache_model ON embedding_cache(model)")
         self._conn.commit()
 
     def get(self, text: str, model: str) -> list[float] | None:
@@ -166,13 +164,11 @@ class EmbeddingCache:
         """
         if len(texts) != len(embeddings):
             raise ValueError(
-                f"texts ({len(texts)}) and embeddings ({len(embeddings)}) "
-                "must have the same length"
+                f"texts ({len(texts)}) and embeddings ({len(embeddings)}) must have the same length"
             )
         now = time.time()
         rows = [
-            (_cache_key(t, model), model, json.dumps(e), now)
-            for t, e in zip(texts, embeddings)
+            (_cache_key(t, model), model, json.dumps(e), now) for t, e in zip(texts, embeddings)
         ]
         self._conn.executemany(
             """
@@ -195,9 +191,7 @@ class EmbeddingCache:
             ``True`` if an entry was removed.
         """
         key = _cache_key(text, model)
-        cursor = self._conn.execute(
-            "DELETE FROM embedding_cache WHERE key = ?", (key,)
-        )
+        cursor = self._conn.execute("DELETE FROM embedding_cache WHERE key = ?", (key,))
         self._conn.commit()
         return cursor.rowcount > 0
 
@@ -210,9 +204,7 @@ class EmbeddingCache:
         Returns:
             Number of entries removed.
         """
-        cursor = self._conn.execute(
-            "DELETE FROM embedding_cache WHERE model = ?", (model,)
-        )
+        cursor = self._conn.execute("DELETE FROM embedding_cache WHERE model = ?", (model,))
         self._conn.commit()
         return cursor.rowcount
 
@@ -232,9 +224,7 @@ class EmbeddingCache:
         Returns:
             Dict with ``total_entries`` and per-model counts.
         """
-        total = self._conn.execute(
-            "SELECT COUNT(*) FROM embedding_cache"
-        ).fetchone()[0]
+        total = self._conn.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0]
         model_counts = dict(
             self._conn.execute(
                 "SELECT model, COUNT(*) FROM embedding_cache GROUP BY model"
@@ -246,9 +236,7 @@ class EmbeddingCache:
         """Evict oldest entries if max_entries is exceeded."""
         if self._max_entries is None:
             return
-        count = self._conn.execute(
-            "SELECT COUNT(*) FROM embedding_cache"
-        ).fetchone()[0]
+        count = self._conn.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0]
         if count > self._max_entries:
             excess = count - self._max_entries
             self._conn.execute(

@@ -9,7 +9,6 @@ Tests cover:
 - Metadata correctness (file_path, language, line numbers, hash)
 """
 
-
 from semantiscan.chunking.text import TextChunker
 from semantiscan.models.chunks import ProcessedChunk
 

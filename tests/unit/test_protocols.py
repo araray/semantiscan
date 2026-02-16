@@ -11,7 +11,6 @@ References:
     - SEMANTISCAN_SPECIFICATION.md Section 3.2 (Integration Contracts)
 """
 
-
 from semantiscan.adapters.standalone import (
     InMemoryVectorStore,
     SimpleEmbedder,

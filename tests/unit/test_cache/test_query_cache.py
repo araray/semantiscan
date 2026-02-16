@@ -103,7 +103,12 @@ class TestQueryCache:
         cache = QueryCache(ttl_seconds=60)  # Default 60s
         results = _make_results()
         cache.put(
-            "q", "col", "hybrid", 10, None, results,
+            "q",
+            "col",
+            "hybrid",
+            10,
+            None,
+            results,
             ttl_seconds=0.01,  # Override to 10ms
         )
 

@@ -95,10 +95,12 @@ async def enrich_chunk(
         enriched_content = f"{context_text}\n\n{chunk.content}"
 
         # Preserve original metadata, adding enrichment info
-        enriched_meta = ChunkMetadata.from_dict({
-            **chunk.metadata.to_dict(),
-            **chunk.metadata.extra,
-        })
+        enriched_meta = ChunkMetadata.from_dict(
+            {
+                **chunk.metadata.to_dict(),
+                **chunk.metadata.extra,
+            }
+        )
         enriched_meta.extra = {
             **chunk.metadata.extra,
             "contextual_prefix": context_text,
@@ -161,9 +163,7 @@ async def enrich_chunks_with_context(
         batch_results = await asyncio.gather(*tasks, return_exceptions=False)
         enriched.extend(batch_results)
 
-    enriched_count = sum(
-        1 for c in enriched if c.metadata.extra.get("enriched", False)
-    )
+    enriched_count = sum(1 for c in enriched if c.metadata.extra.get("enriched", False))
     logger.info(
         "Contextual enrichment: %d/%d chunks enriched",
         enriched_count,

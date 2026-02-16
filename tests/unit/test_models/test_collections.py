@@ -3,7 +3,6 @@
 Tests for semantiscan collection and indexing data models.
 """
 
-
 from datetime import UTC
 
 from semantiscan.models.collections import CollectionInfo, IndexStats

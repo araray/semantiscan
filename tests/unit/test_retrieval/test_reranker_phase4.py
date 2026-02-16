@@ -56,11 +56,11 @@ class TestRerankWithCrossEncoder:
     async def test_fallback_without_sentence_transformers(self):
         """Without sentence-transformers, returns top_k as-is."""
         results = _make_results(10)
-        with patch(
-            "semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", False
-        ):
+        with patch("semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", False):
             reranked = await rerank_with_cross_encoder(
-                "query", results, top_k=3,
+                "query",
+                results,
+                top_k=3,
             )
         assert len(reranked) == 3
         # Should be first 3 (truncated, not reranked)
@@ -75,15 +75,18 @@ class TestRerankWithCrossEncoder:
         # Return reversed scores so chunk_3 becomes best
         mock_model.predict.return_value = [0.1, 0.3, 0.7, 0.9]
 
-        with patch(
-            "semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True
-        ), patch(
-            "semantiscan.retrieval.reranker._CrossEncoder",
-            return_value=mock_model,
-            create=True,
+        with (
+            patch("semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True),
+            patch(
+                "semantiscan.retrieval.reranker._CrossEncoder",
+                return_value=mock_model,
+                create=True,
+            ),
         ):
             reranked = await rerank_with_cross_encoder(
-                "query", results, top_k=2,
+                "query",
+                results,
+                top_k=2,
             )
 
         assert len(reranked) == 2
@@ -100,12 +103,13 @@ class TestRerankWithCrossEncoder:
         mock_model = MagicMock()
         mock_model.predict.return_value = [0.5, 0.8]
 
-        with patch(
-            "semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True
-        ), patch(
-            "semantiscan.retrieval.reranker._CrossEncoder",
-            return_value=mock_model,
-            create=True,
+        with (
+            patch("semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True),
+            patch(
+                "semantiscan.retrieval.reranker._CrossEncoder",
+                return_value=mock_model,
+                create=True,
+            ),
         ):
             reranked = await rerank_with_cross_encoder("q", results, top_k=2)
 
@@ -116,15 +120,18 @@ class TestRerankWithCrossEncoder:
         """On exception, returns top_k of input."""
         results = _make_results(5)
 
-        with patch(
-            "semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True
-        ), patch(
-            "semantiscan.retrieval.reranker._CrossEncoder",
-            side_effect=RuntimeError("model load failed"),
-            create=True,
+        with (
+            patch("semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True),
+            patch(
+                "semantiscan.retrieval.reranker._CrossEncoder",
+                side_effect=RuntimeError("model load failed"),
+                create=True,
+            ),
         ):
             reranked = await rerank_with_cross_encoder(
-                "q", results, top_k=3,
+                "q",
+                results,
+                top_k=3,
             )
 
         assert len(reranked) == 3

@@ -8,7 +8,6 @@ Verifies:
 - QueryResult end-to-end serialization
 """
 
-
 from semantiscan.models.queries import QueryResult, RetrievalBatch, RetrievalResult
 
 

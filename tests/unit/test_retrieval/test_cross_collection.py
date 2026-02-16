@@ -22,7 +22,9 @@ from semantiscan.retrieval.cross_collection import cross_collection_retrieve
 
 
 def _make_results(
-    collection: str, n: int = 3, base_score: float = 0.9,
+    collection: str,
+    n: int = 3,
+    base_score: float = 0.9,
 ) -> list[RetrievalResult]:
     """Build *n* results tagged with a collection name."""
     return [
@@ -60,7 +62,10 @@ class TestCrossCollectionRetrieve:
 
         with pytest.raises(ValueError, match="must not be empty"):
             await cross_collection_retrieve(
-                "query", [], embedder, storage,
+                "query",
+                [],
+                embedder,
+                storage,
             )
 
     @pytest.mark.asyncio
@@ -75,7 +80,11 @@ class TestCrossCollectionRetrieve:
             side_effect=_mock_retriever_factory({"col_a": results_a}),
         ):
             results = await cross_collection_retrieve(
-                "query", ["col_a"], embedder, storage, top_k=2,
+                "query",
+                ["col_a"],
+                embedder,
+                storage,
+                top_k=2,
             )
 
         assert len(results) == 2
@@ -91,22 +100,26 @@ class TestCrossCollectionRetrieve:
 
         with patch(
             "semantiscan.retrieval.get_retriever",
-            side_effect=_mock_retriever_factory({
-                "col_a": results_a,
-                "col_b": results_b,
-            }),
+            side_effect=_mock_retriever_factory(
+                {
+                    "col_a": results_a,
+                    "col_b": results_b,
+                }
+            ),
         ):
             results = await cross_collection_retrieve(
-                "query", ["col_a", "col_b"], embedder, storage, top_k=4,
+                "query",
+                ["col_a", "col_b"],
+                embedder,
+                storage,
+                top_k=4,
             )
 
         assert len(results) == 4
         # Results should have cross_collection strategy
         assert all(r.strategy == "cross_collection" for r in results)
         # Should contain results from both collections (via metadata)
-        collections_seen = {
-            r.metadata.get("source_collection") for r in results
-        }
+        collections_seen = {r.metadata.get("source_collection") for r in results}
         assert "col_a" in collections_seen or "col_b" in collections_seen
 
     @pytest.mark.asyncio
@@ -121,7 +134,10 @@ class TestCrossCollectionRetrieve:
             side_effect=_mock_retriever_factory({"alpha": results_a}),
         ):
             results = await cross_collection_retrieve(
-                "query", ["alpha"], embedder, storage,
+                "query",
+                ["alpha"],
+                embedder,
+                storage,
             )
 
         for r in results:
@@ -147,14 +163,15 @@ class TestCrossCollectionRetrieve:
             side_effect=factory,
         ):
             results = await cross_collection_retrieve(
-                "query", ["col_a", "col_b"], embedder, storage, top_k=3,
+                "query",
+                ["col_a", "col_b"],
+                embedder,
+                storage,
+                top_k=3,
             )
 
         assert len(results) == 3
-        assert all(
-            r.metadata.get("source_collection") == "col_b"
-            for r in results
-        )
+        assert all(r.metadata.get("source_collection") == "col_b" for r in results)
 
     @pytest.mark.asyncio
     async def test_all_collections_empty(self):
@@ -164,13 +181,18 @@ class TestCrossCollectionRetrieve:
 
         with patch(
             "semantiscan.retrieval.get_retriever",
-            side_effect=_mock_retriever_factory({
-                "col_a": [],
-                "col_b": [],
-            }),
+            side_effect=_mock_retriever_factory(
+                {
+                    "col_a": [],
+                    "col_b": [],
+                }
+            ),
         ):
             results = await cross_collection_retrieve(
-                "query", ["col_a", "col_b"], embedder, storage,
+                "query",
+                ["col_a", "col_b"],
+                embedder,
+                storage,
             )
 
         assert results == []
@@ -188,7 +210,11 @@ class TestCrossCollectionRetrieve:
             side_effect=_mock_retriever_factory({"a": results_a, "b": results_b}),
         ):
             results = await cross_collection_retrieve(
-                "query", ["a", "b"], embedder, storage, top_k=5,
+                "query",
+                ["a", "b"],
+                embedder,
+                storage,
+                top_k=5,
             )
 
         assert len(results) <= 5

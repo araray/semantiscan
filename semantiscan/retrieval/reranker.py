@@ -39,9 +39,7 @@ try:
     HAS_CROSS_ENCODER = True
 except ImportError:
     HAS_CROSS_ENCODER = False
-    logger.debug(
-        "sentence-transformers not available; cross-encoder reranking disabled"
-    )
+    logger.debug("sentence-transformers not available; cross-encoder reranking disabled")
 
 _RERANK_SYSTEM = (
     "You are a relevance scoring assistant. You will be given a query and "
@@ -159,6 +157,7 @@ class LLMReranker:
 # Cross-encoder reranking (Phase 4)
 # ---------------------------------------------------------------------------
 
+
 async def rerank_with_cross_encoder(
     query: str,
     results: list[RetrievalResult],
@@ -234,6 +233,7 @@ async def rerank_with_cross_encoder(
 # ---------------------------------------------------------------------------
 # Standalone LLM reranking helper (Phase 4)
 # ---------------------------------------------------------------------------
+
 
 async def rerank_with_llm(
     query: str,

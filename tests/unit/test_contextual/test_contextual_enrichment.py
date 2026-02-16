@@ -197,10 +197,7 @@ class TestEnrichChunksWithContext:
     @pytest.mark.asyncio
     async def test_multiple_chunks(self):
         """Multiple chunks are all enriched."""
-        chunks = [
-            _make_chunk(content=f"def func_{i}(): pass", chunk_id=f"c{i}")
-            for i in range(5)
-        ]
+        chunks = [_make_chunk(content=f"def func_{i}(): pass", chunk_id=f"c{i}") for i in range(5)]
         call_count = 0
 
         async def mock_chat(message, **kwargs):
@@ -219,14 +216,14 @@ class TestEnrichChunksWithContext:
     @pytest.mark.asyncio
     async def test_batch_size_respected(self):
         """Chunks are processed in batches (no more than batch_size concurrent)."""
-        chunks = [
-            _make_chunk(content=f"chunk_{i}", chunk_id=f"c{i}")
-            for i in range(10)
-        ]
+        chunks = [_make_chunk(content=f"chunk_{i}", chunk_id=f"c{i}") for i in range(10)]
         llm = _make_llm("context")
 
         result = await enrich_chunks_with_context(
-            chunks, "doc", llm, batch_size=3,
+            chunks,
+            "doc",
+            llm,
+            batch_size=3,
         )
 
         assert len(result) == 10
@@ -234,10 +231,7 @@ class TestEnrichChunksWithContext:
     @pytest.mark.asyncio
     async def test_partial_failure(self):
         """If some chunks fail, others still succeed."""
-        chunks = [
-            _make_chunk(content=f"chunk_{i}", chunk_id=f"c{i}")
-            for i in range(4)
-        ]
+        chunks = [_make_chunk(content=f"chunk_{i}", chunk_id=f"c{i}") for i in range(4)]
         call_idx = 0
 
         async def mock_chat(message, **kwargs):
@@ -253,9 +247,7 @@ class TestEnrichChunksWithContext:
         result = await enrich_chunks_with_context(chunks, "doc", llm)
 
         assert len(result) == 4
-        enriched_count = sum(
-            1 for r in result if r.metadata.extra.get("enriched", False)
-        )
+        enriched_count = sum(1 for r in result if r.metadata.extra.get("enriched", False))
         # 3 out of 4 should be enriched (one failed)
         assert enriched_count == 3
 
@@ -266,7 +258,10 @@ class TestEnrichChunksWithContext:
         llm = _make_llm("ctx")
 
         result = await enrich_chunks_with_context(
-            [chunk], "doc", llm, max_context_tokens=50,
+            [chunk],
+            "doc",
+            llm,
+            max_context_tokens=50,
         )
 
         assert len(result) == 1
