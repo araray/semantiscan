@@ -75,7 +75,7 @@ class TestRerankChunksSync:
         from semantiscan.pipelines.query import QueryPipeline
 
         # Build a config object with the retrieval.rerank fields
-        stub = MagicMock(spec=QueryPipeline)
+        stub = MagicMock()
         stub.config = MagicMock()
         stub.config.retrieval.rerank = rerank
         stub.config.retrieval.rerank_model = rerank_model

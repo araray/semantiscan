@@ -41,10 +41,13 @@ from semantiscan.core.metadata.store_client import MetadataStoreClient
 from semantiscan.core.vector_db.client_factory import (
     create_vector_client,
 )
+from semantiscan.pipelines.ingest_processors import process_files_for_commit
 
 # Import refactored utility modules
 from semantiscan.pipelines.ingest_stats import IngestionStats
+from semantiscan.pipelines.ingest_workers import start_workers, stop_workers
 from semantiscan.pipelines.query_utils import estimate_tokens_heuristic, get_tokenizer
+from semantiscan.utils.file_utils import discover_files
 
 # Type hint for LLMCore - using Protocol for loose coupling
 try:

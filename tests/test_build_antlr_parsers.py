@@ -22,7 +22,7 @@ import pytest
 
 # Skip all tests in this module if build_antlr_parsers is not importable
 try:
-    sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts"))
+    sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
     import build_antlr_parsers  # noqa: F401
 
     _has_antlr_module = True

@@ -159,11 +159,13 @@ class QueryPipeline:
                 )
 
         # --- Retriever Initialization ---
+        retrieval_cfg = self.config.retrieval
         self.retriever = Retriever(
-            config=self.config.retrieval,
             db_client=self.db_client,
             embedding_manager=self.embedding_manager,
-            metadata_store_client=self.metadata_store_client,
+            enable_hybrid_search=retrieval_cfg.enable_hybrid_search,
+            bm25_k1=retrieval_cfg.bm25_k1,
+            bm25_b=retrieval_cfg.bm25_b,
         )
         logger.info("Retriever initialized.")
 

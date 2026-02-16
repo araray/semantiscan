@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.21.2"
+version = "0.21.3"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -75,10 +75,12 @@ semantiscan = ["py.typed"]
 testpaths = ["tests"]
 pythonpath = ["semantiscan"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 addopts = "--tb=short"
 filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::PendingDeprecationWarning",
+    "ignore:coroutine.*was never awaited:RuntimeWarning:unittest.mock",
 ]
 markers = [
     "requires_postgres: Tests that require PostgreSQL database",
