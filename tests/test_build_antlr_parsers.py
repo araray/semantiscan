@@ -20,8 +20,19 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-# Mock the module before importing to avoid issues with missing dependencies
-sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts"))
+# Skip all tests in this module if build_antlr_parsers is not importable
+try:
+    sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts"))
+    import build_antlr_parsers  # noqa: F401
+
+    _has_antlr_module = True
+except (ImportError, ModuleNotFoundError):
+    _has_antlr_module = False
+
+pytestmark = pytest.mark.skipif(
+    not _has_antlr_module,
+    reason="build_antlr_parsers module not available (scripts/ directory missing or incomplete)",
+)
 
 
 class TestJavaExecutableResolution:

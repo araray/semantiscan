@@ -75,7 +75,7 @@ semantiscan = ["py.typed"]
 testpaths = ["tests"]
 pythonpath = ["semantiscan"]
 asyncio_mode = "auto"
-addopts = "-v --tb=short"
+addopts = "--tb=short"
 filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::PendingDeprecationWarning",

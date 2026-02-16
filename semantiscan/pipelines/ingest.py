@@ -198,11 +198,25 @@ class IngestionPipeline:
                 )
 
         # Sub-chunker for oversized chunks
-        sub_chunker_params = self.config.chunking.parameters.SubChunker
-        self.sub_chunker = RecursiveCharacterTextSplitter(
-            chunk_size=sub_chunker_params.chunk_size,
-            chunk_overlap=sub_chunker_params.chunk_overlap,
+        sub_chunker_params = self.config.chunking.parameters.get("SubChunker", {})
+        sub_chunk_size = (
+            sub_chunker_params.get("chunk_size", 400)
+            if isinstance(sub_chunker_params, dict)
+            else getattr(sub_chunker_params, "chunk_size", 400)
         )
+        sub_chunk_overlap = (
+            sub_chunker_params.get("chunk_overlap", 50)
+            if isinstance(sub_chunker_params, dict)
+            else getattr(sub_chunker_params, "chunk_overlap", 50)
+        )
+        if RecursiveCharacterTextSplitter is not None:
+            self.sub_chunker = RecursiveCharacterTextSplitter(
+                chunk_size=sub_chunk_size,
+                chunk_overlap=sub_chunk_overlap,
+            )
+        else:
+            self.sub_chunker = None
+            logger.warning("RecursiveCharacterTextSplitter not available; sub-chunking disabled.")
         logger.info("Sub-chunker initialized for oversized chunks.")
 
         # Worker queues

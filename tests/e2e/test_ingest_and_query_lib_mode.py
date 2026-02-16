@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # tests/e2e/test_ingest_and_query_lib_mode.py
 """
 End-to-End Test for Semantiscan Library Mode (Phase 4, Step 4.4)
@@ -19,6 +18,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+# E2E tests require sentence-transformers for real embedding generation
+try:
+    import sentence_transformers  # noqa: F401
+
+    _has_sentence_transformers = True
+except ImportError:
+    _has_sentence_transformers = False
+
+pytestmark = pytest.mark.skipif(
+    not _has_sentence_transformers,
+    reason="sentence-transformers not installed (required for E2E embedding tests)",
+)
 
 from semantiscan.data_models import RetrievedChunk
 

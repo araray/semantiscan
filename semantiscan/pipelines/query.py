@@ -174,13 +174,14 @@ class QueryPipeline:
         logger.info("Prompt template loaded.")
 
         # --- Tokenizer Setup ---
-        # Get tokenizer configuration from LLM settings
-        tokenizer_name = llm_config.tokenizer_name if llm_config else None
+        # Get tokenizer configuration from LLM provider settings
+        tokenizer_name = None
         model_name = None
         if llm_config and llm_config.default_provider:
             provider_config = llm_config.providers.get(llm_config.default_provider)
             if provider_config:
                 model_name = provider_config.model_name
+                tokenizer_name = getattr(provider_config, "tokenizer_name", None)
 
         # Initialize tokenizer (may return None if tiktoken unavailable)
         self.token_estimator = get_tokenizer(tokenizer_name, model_name)
@@ -667,7 +668,14 @@ class QueryPipeline:
         # Render the prompt template
         try:
             final_prompt = render_prompt_template(
-                template_content=self.prompt_template_content, values=template_values
+                template_content=self.prompt_template_content,
+                context_str=final_context_string,
+                question=query_for_prompt,
+                prompt_template_values=prompt_template_values,
+                run_metadata={
+                    "query_original": original_query,
+                    "query_rewritten": rewritten_query,
+                },
             )
         except Exception as e:
             logger.error(f"Failed to render prompt template: {e}", exc_info=True)

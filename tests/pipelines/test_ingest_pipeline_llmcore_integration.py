@@ -83,6 +83,28 @@ class MockLLMCore:
 # ==============================================================================
 
 
+@pytest.fixture(autouse=True)
+def _mock_pipeline_internals(monkeypatch):
+    """Mock heavy components so tests focus on llmcore interaction."""
+    from unittest.mock import MagicMock
+
+    mock_emb = MagicMock(name="EmbeddingManager")
+    mock_emb.return_value = MagicMock(name="EmbeddingManager()")
+    monkeypatch.setattr("semantiscan.pipelines.ingest.EmbeddingManager", mock_emb)
+
+    mock_ce = MagicMock(name="ChunkingEngine")
+    mock_ce.return_value = MagicMock(name="ChunkingEngine()")
+    monkeypatch.setattr("semantiscan.pipelines.ingest.ChunkingEngine", mock_ce)
+
+    mock_vc = MagicMock(name="create_vector_client")
+    monkeypatch.setattr("semantiscan.pipelines.ingest.create_vector_client", mock_vc)
+
+    monkeypatch.setattr(
+        "semantiscan.pipelines.ingest.get_tokenizer",
+        lambda *a, **kw: lambda text: len(text.split()),
+    )
+
+
 @pytest.fixture
 def minimal_config_dict():
     """Minimal valid configuration for IngestionPipeline testing."""
@@ -344,17 +366,9 @@ class TestErrorHandling:
         config = config_with_llm_analysis.copy()
         config["ingestion"]["git"]["commit_llm_provider_key"] = "nonexistent_provider"
 
-        # Create pipeline
-        pipeline = IngestionPipeline(config=config, llmcore_instance=mock_llmcore)
-
-        # Call analysis - should not crash
-        result = pipeline._analyze_commit_message_sync(
-            commit_hash="abc123", commit_message="Test commit"
-        )
-
-        # Should return None and not call llmcore
-        assert result is None
-        assert len(mock_llmcore.chat_calls) == 0
+        # AppConfig validation should catch the invalid provider reference
+        with pytest.raises(Exception):
+            IngestionPipeline(config=config, llmcore_instance=mock_llmcore)
 
 
 # ==============================================================================

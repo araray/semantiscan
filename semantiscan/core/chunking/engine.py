@@ -39,6 +39,53 @@ class ChunkingEngine:
             params: dict[str, Any] = {}
             params_key: str | None = None  # Key to look up in config.parameters
 
+            # Handle simple string strategy values (dict[str, str] config format)
+            # In this format, strategy_name is the file extension and strategy_conf
+            # is the strategy method name (e.g., ".py": "RecursiveSplitter")
+            if isinstance(strategy_conf, str):
+                method_name = strategy_conf
+                # Check agnostic strategies first (most common)
+                if method_name in agnostic_strategy_map:
+                    strategy_type = "agnostic"
+                    func = agnostic_strategy_map[method_name]
+                    params_key = method_name
+                elif method_name in format_strategy_map:
+                    strategy_type = "format"
+                    func = format_strategy_map[method_name]
+                else:
+                    logger.warning(
+                        f"Strategy '{method_name}' for extension '{strategy_name}' not found "
+                        f"in any strategy map. Skipping."
+                    )
+                    continue
+
+                # In simple mode, strategy_name IS the extension
+                ext_lower = strategy_name.lower()
+                if not ext_lower.startswith("."):
+                    ext_lower = f".{ext_lower}"
+
+                # Get parameters from config.parameters dict
+                if params_key:
+                    strategy_params = (
+                        self.config.parameters.get(params_key, {})
+                        if isinstance(self.config.parameters, dict)
+                        else {}
+                    )
+                    if isinstance(strategy_params, dict):
+                        params.update(strategy_params)
+
+                self.extension_map[ext_lower] = {
+                    "name": method_name,
+                    "type": strategy_type,
+                    "function": func,
+                    "params": params,
+                }
+                logger.debug(
+                    f"Mapping extension '{ext_lower}' to {strategy_type} strategy '{method_name}'"
+                )
+                continue
+
+            # Rich strategy object format (original path)
             if strategy_conf.grammar and strategy_conf.entry_points:
                 strategy_type = "antlr"
                 func = chunk_with_antlr
@@ -134,7 +181,12 @@ class ChunkingEngine:
             func = agnostic_strategy_map.get(default_method)
             if func:
                 params = {}
-                if hasattr(self.config.parameters, default_method):
+                # Support both dict and object-based parameters
+                if isinstance(self.config.parameters, dict):
+                    strategy_params = self.config.parameters.get(default_method, {})
+                    if isinstance(strategy_params, dict):
+                        params.update(strategy_params)
+                elif hasattr(self.config.parameters, default_method):
                     params = getattr(self.config.parameters, default_method).model_dump()
                 return func, params
             else:

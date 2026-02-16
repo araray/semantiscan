@@ -89,11 +89,22 @@ class DatabaseConfig(BaseModel):
     """
 
     type: str = Field("chromadb", description="Type of vector database (chromadb or llmcore).")
-    path: DirectoryPath = Field(
+    path: str = Field(
         "./semantiscan_db",
         description="Path to the directory where ChromaDB stores its data. "
         "Only used when vector_backend='chromadb'.",
     )
+
+    @field_validator("path", mode="before")
+    @classmethod
+    def validate_path(cls, v) -> str:
+        """Allow ':memory:' sentinel and empty string; coerce Path objects to str."""
+        v = str(v) if not isinstance(v, str) else v
+        if v in (":memory:", ""):
+            return v
+        p = Path(v)
+        return str(p)
+
     collection_name: str = Field(
         "codebase_default",
         description="Name of the collection within the vector store.",
@@ -402,6 +413,9 @@ class IngestionGitConfig(BaseModel):
     )
     historical_start_ref: str | None = Field(
         None, description="Starting Git reference for historical modes"
+    )
+    commit_llm_prompt_template: str | None = Field(
+        None, description="Custom prompt template for LLM-based commit analysis"
     )
 
     @model_validator(mode="after")

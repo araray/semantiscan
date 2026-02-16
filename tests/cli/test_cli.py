@@ -200,7 +200,18 @@ class TestCLIBasics:
 
     def test_all_commands_registered(self):
         """All Phase 3 commands are registered."""
-        expected = {"ask", "query", "ingest", "index", "prompt", "config", "stats", "version"}
+        expected = {
+            "ask",
+            "query",
+            "ingest",
+            "index",
+            "prompt",
+            "config",
+            "stats",
+            "version",
+            "deps",
+            "structure",
+        }
         assert expected == set(cli.commands.keys())
 
     def test_version_flag(self, runner):

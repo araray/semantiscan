@@ -235,52 +235,68 @@ def prepare_sources_for_output(chunks_with_metadata: list[dict[str, Any]]) -> li
 
 
 def truncate_context_to_token_limit(
-    context_str: str, max_context_tokens: int, token_estimator, buffer_tokens: int = 200
-) -> str:
+    *,
+    chunks_with_metadata: list[dict],
+    token_estimator,
+    token_limit: int = 4000,
+    show_sources_in_text: bool = True,
+    buffer_tokens: int = 200,
+) -> tuple[list[dict], str]:
     """
-    Truncates the context string to fit within a token limit.
+    Build a context string from retrieved chunks, truncating to fit token limit.
+
+    Iteratively includes chunks (highest-scored first) until the token budget
+    is exhausted.  Returns both the list of chunks actually used and the
+    assembled context string.
 
     Args:
-        context_str: The full context string.
-        max_context_tokens: Maximum allowed tokens for context.
-        token_estimator: Function to estimate token count.
-        buffer_tokens: Reserved tokens for prompt formatting.
+        chunks_with_metadata: Retrieved chunk dicts with 'content', 'metadata', 'score'.
+        token_estimator: Callable(str) → int for token counting.
+        token_limit: Maximum tokens available for context.
+        show_sources_in_text: Include source file paths in the context string.
+        buffer_tokens: Safety buffer subtracted from token_limit.
 
     Returns:
-        Potentially truncated context string that fits within limits.
-
-    Notes:
-        This function attempts to preserve as much context as possible
-        while staying under the token limit.
+        Tuple of (used_chunks, context_string).
     """
-    # Estimate current token count
-    try:
-        current_tokens = token_estimator(context_str)
-    except Exception as e:
-        logger.warning(f"Token estimation failed during truncation: {e}")
-        # If estimation fails, return original and hope for the best
-        return context_str
+    available = token_limit - buffer_tokens
+    if available <= 0:
+        return [], ""
 
-    # Check if truncation is needed
-    available_tokens = max_context_tokens - buffer_tokens
-    if current_tokens <= available_tokens:
-        return context_str
+    used_chunks: list[dict] = []
+    parts: list[str] = []
+    current_tokens = 0
 
-    logger.warning(
-        f"Context ({current_tokens} tokens) exceeds limit ({available_tokens} tokens). "
-        f"Truncating to fit."
-    )
+    for chunk in chunks_with_metadata:
+        content = chunk.get("content", "")
+        metadata = chunk.get("metadata", {})
 
-    # Simple truncation strategy: remove chunks from the end
-    # (lower-ranked chunks) until we fit
-    # This is a naive approach - could be improved with smarter strategies
+        # Build a chunk block
+        if show_sources_in_text:
+            file_path = metadata.get("file_path", "unknown")
+            line_start = metadata.get("line_start", "")
+            line_info = f":{line_start}" if line_start else ""
+            block = f"--- {file_path}{line_info} ---\n{content}"
+        else:
+            block = content
 
-    # For now, just truncate the string roughly
-    # Estimate how much we need to cut (very rough heuristic)
-    chars_per_token = len(context_str) / current_tokens if current_tokens > 0 else 4
-    target_chars = int(available_tokens * chars_per_token * 0.95)  # 95% to be safe
+        try:
+            block_tokens = token_estimator(block)
+        except Exception:
+            # Heuristic fallback: ~4 chars per token
+            block_tokens = len(block) // 4
 
-    truncated = context_str[:target_chars]
-    truncated += "\n\n[... Context truncated due to length ...]"
+        if current_tokens + block_tokens > available and used_chunks:
+            # Would exceed limit and we already have at least one chunk
+            logger.info(
+                f"Context truncated: using {len(used_chunks)} of "
+                f"{len(chunks_with_metadata)} chunks ({current_tokens} tokens)."
+            )
+            break
 
-    return truncated
+        parts.append(block)
+        used_chunks.append(chunk)
+        current_tokens += block_tokens
+
+    context_string = "\n\n".join(parts)
+    return used_chunks, context_string
