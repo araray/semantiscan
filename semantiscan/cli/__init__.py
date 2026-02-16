@@ -127,11 +127,13 @@ if CLI_AVAILABLE:
         try:
             from .commands.ask import ask_command
             from .commands.config import config_group
+            from .commands.deps import deps_command
             from .commands.index import index_group
             from .commands.ingest import ingest_command
             from .commands.prompt import prompt_group
             from .commands.query import query_command
             from .commands.stats import stats_command
+            from .commands.structure import structure_command
         except ImportError as exc:
             import warnings
 
@@ -150,6 +152,8 @@ if CLI_AVAILABLE:
         cli.add_command(prompt_group, "prompt")
         cli.add_command(config_group, "config")
         cli.add_command(stats_command, "stats")
+        cli.add_command(structure_command, "structure")
+        cli.add_command(deps_command, "deps")
 
     _register_commands()
 
