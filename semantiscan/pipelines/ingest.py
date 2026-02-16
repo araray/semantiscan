@@ -355,29 +355,37 @@ class IngestionPipeline:
 
     def _start_workers(self):
         """Starts the embedding and storage worker threads."""
-        # Implementation uses existing ingest_workers.py start_workers function
-        # This delegates to the existing worker management code
         logger.info("Starting ingestion worker threads...")
-
-        # The actual implementation would call the existing worker startup code
-        # from ingest_workers.py which is already present in the codebase
-        pass
+        num_workers = self.config.ingestion.embedding_workers
+        self.embedding_workers, self.storage_worker_thread = start_workers(
+            num_embedding_workers=num_workers,
+            embedding_queue=self.embedding_queue,
+            storage_queue=self.storage_queue,
+            config=self.config,
+            db_client=self.db_client,
+            metadata_store_client=self.metadata_store_client,
+            progress_context=self.progress_context,
+            emb_worker_task_ids=self.emb_worker_task_ids or None,
+        )
 
     def _stop_workers(self):
         """Stops all worker threads gracefully."""
         logger.info("Stopping ingestion worker threads...")
-
-        # The actual implementation would call the existing worker shutdown code
-        # from ingest_workers.py which is already present in the codebase
-        pass
+        if self.embedding_workers or self.storage_worker_thread:
+            stop_workers(
+                embedding_workers=self.embedding_workers,
+                storage_worker_thread=self.storage_worker_thread,
+                embedding_queue=self.embedding_queue,
+                storage_queue=self.storage_queue,
+            )
+            self.embedding_workers = []
+            self.storage_worker_thread = None
 
     def _wait_for_queues_to_drain(self):
         """Waits for all queued items to be processed."""
         logger.info("Waiting for processing queues to drain...")
-
-        # The actual implementation would wait for queues to empty
-        # This is handled by existing code in the ingest pipeline
-        pass
+        self.embedding_queue.join()
+        self.storage_queue.join()
 
     def _process_snapshot(self, repo_path: Path, repo_name: str, git_ref: str) -> bool:
         """
@@ -396,11 +404,48 @@ class IngestionPipeline:
         # Get commit information if Git features are enabled
         commit_info = None
         if self.config.ingestion.git.enabled:
-            self._get_commit_info(repo_path, git_ref)
+            commit_info = self._get_commit_info(repo_path, git_ref)
 
-        # Process all files in the repository at this ref
-        # This delegates to existing file processing code
-        # The actual implementation would call process_files_for_commit from ingest_processors.py
+        # Discover files using configuration
+        discovery_cfg = self.config.discovery
+        files_to_process = list(
+            discover_files(
+                start_path=str(repo_path),
+                excluded_dirs=discovery_cfg.excluded_dirs,
+                excluded_files=discovery_cfg.excluded_files,
+                use_gitignore=discovery_cfg.use_gitignore,
+            )
+        )
+
+        if not files_to_process:
+            logger.warning(f"No files discovered in {repo_path}")
+            return True
+
+        logger.info(f"Discovered {len(files_to_process)} files to process.")
+
+        # Process all discovered files
+        file_stats = process_files_for_commit(
+            repo_path=repo_path,
+            files_to_process=files_to_process,
+            commit_info=commit_info,
+            commit_hash=git_ref,
+            repo_name=repo_name,
+            chunking_engine=self.chunking_engine,
+            token_estimator=self.token_estimator,
+            max_embedding_request_tokens=self.max_embedding_request_tokens,
+            sub_chunker=self.sub_chunker,
+            embedding_queue=self.embedding_queue,
+            progress_context=self.progress_context,
+        )
+
+        # Update pipeline statistics from processing results
+        self.stats.increment_processed_files(file_stats.get("processed_files", 0))
+        self.stats.increment_files_with_errors(file_stats.get("files_with_errors", 0))
+        self.stats.add_initial_chunks(file_stats.get("initial_chunks", 0))
+        self.stats.add_sub_chunked(file_stats.get("sub_chunked", 0))
+        self.stats.add_queued_for_embedding(file_stats.get("queued_for_embedding", 0))
+        # total_final_chunks tracks what actually enters the storage pipeline
+        self.stats.total_final_chunks += file_stats.get("queued_for_embedding", 0)
 
         return True
 

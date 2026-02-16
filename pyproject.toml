@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.21.3"
+version = "0.21.4"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -31,13 +31,15 @@ dependencies = [
     "gitpython>=3.1.0",
     "pathspec>=0.12.0",
     "chardet>=5.0.0",
-    "tree-sitter>=0.21.0",
+    "tree-sitter>=0.25.0",
+    "tree-sitter-languages>=1.10.0",
     "tiktoken>=0.5.0",
     "xxhash>=3.4.0",
     "rank-bm25>=0.2.1",
     "tqdm>=4.66.0",
     "tabulate>=0.9.0",
     "pyyaml>=6.0.1",
+    "rank-bm25>=0.2.2",
 ]
 
 [project.optional-dependencies]
