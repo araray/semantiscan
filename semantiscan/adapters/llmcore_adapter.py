@@ -125,9 +125,14 @@ class LLMCoreEmbedderAdapter:
         if not texts:
             raise ValueError("Cannot embed empty text list")
 
+        # Resolve model identifier: call-site > constructor > llmcore default
+        effective_model = model or self._model_override
+
         try:
             # llmcore's EmbeddingManager exposes generate_embeddings for batch
-            embeddings = await self._embedding_manager.generate_embeddings(texts)
+            embeddings = await self._embedding_manager.generate_embeddings(
+                texts, model_identifier=effective_model
+            )
 
             # Cache dimension from first successful call
             if embeddings and self._cached_dimension is None:
