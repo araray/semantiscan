@@ -1,326 +1,571 @@
 # Semantiscan
 
-**Version**: 0.9.0 (Library Mode)
+**Version**: 0.23.7 — **Status**: Beta  
+**Python**: ≥ 3.11
 
-Semantiscan is a **pure Python library** for Retrieval-Augmented Generation (RAG) over codebases. It provides sophisticated code parsing, chunking, embedding, and retrieval capabilities designed for integration with LLM applications.
+Semantiscan is a **RAG-powered code intelligence engine** for building Retrieval-Augmented Generation applications over codebases. It provides multi-strategy chunking (ANTLR syntax-aware, tree-sitter, format-aware, text), hybrid retrieval (vector + BM25, HyDE, multi-query expansion, reranking), Git-aware indexing, code structure analysis, and LLM-powered Q&A — all through a protocol-based adapter architecture that works standalone or integrated with [llmcore](https://github.com/araray/llmcore).
 
-## Important: Library Mode
+---
 
-⚠️ **Semantiscan is now a pure library with no CLI interface.**
+## Architecture
 
-This version has been refactored to integrate with `llmcore` and `llmchat` as part of a unified architecture. The standalone CLI has been removed. Configuration is now managed by the parent application through `llmcore`'s unified configuration system.
+Semantiscan is structured around **protocol-based adapters** that cleanly separate strategy from infrastructure.
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│                        CLI (Click + Rich)                        │
+│  ask · query · ingest · index · prompt · config · stats          │
+│  structure · deps · eval · version                               │
+└──────────────────────────────┬───────────────────────────────────┘
+                               │
+┌──────────────────────────────▼───────────────────────────────────┐
+│                     Public Async API (api.py)                    │
+│  list_collections · collection_info · retrieve · ask             │
+│  index_codebase · create_collection · delete_collection          │
+└───────┬────────────┬──────────────┬──────────────┬───────────────┘
+        │            │              │              │
+   Retrieval     Chunking       Indexing       Analysis
+   ├ vector      ├ tree-sitter   ├ incremental  ├ structure
+   ├ hybrid      ├ ANTLR         ├ git-aware    ├ symbols
+   ├ HyDE        ├ format        └ batched      ├ dependencies
+   ├ multi-query ├ text/md                      └ language registry
+   ├ reranking   └ contextual
+   └ cross-collection
+        │            │              │              │
+┌───────▼────────────▼──────────────▼──────────────▼──────────────┐
+│                     Protocol / Adapter Layer                    │
+│  EmbedderProtocol · VectorStoreProtocol · LLMProtocol           │
+│  TokenizerProtocol                                              │
+├─────────────────────────────┬───────────────────────────────────┤
+│   LLMCore Adapters          │   Standalone Adapters             │
+│   (production, multi-       │   (development, direct API        │
+│    provider, caching)       │    calls, no llmcore dep)         │
+└─────────────────────────────┴───────────────────────────────────┘
+        │                                   │
+    llmcore ← confy                  ChromaDB / OpenAI / etc.
+```
+
+**Key design rules:**
+
+- **External RAG pattern**: semantiscan retrieves context, builds the prompt, then calls `llmcore.chat(enable_rag=False)` — never double-retrieval.
+- **Protocol-based DI**: all backends are injected via protocols, enabling easy testing with mocks or swapping between llmcore and standalone adapters.
+- **Configuration via confy**: when integrated with llmcore, all configuration lives in a unified `config.toml` under the `[semantiscan]` section. Standalone mode uses its own loader.
+
+---
 
 ## Features
 
-- **Advanced Chunking Engine**:
-  - ANTLR-based parsing for syntax-aware code chunking
-  - Format-specific parsers for YAML, JSON, TOML
-  - Agnostic strategies for plain text
-- **Multi-Provider Embeddings**: Support for sentence-transformers, OpenAI, Google, and more
-- **Hybrid Retrieval**: Combines vector similarity with BM25 keyword search
-- **Git-Aware Ingestion**: Track commit history and metadata
-- **External Metadata Store**: Rich metadata storage via SQLite/PostgreSQL
-- **Type-Safe Configuration**: Pydantic models for all configuration
+### Chunking Engine
+- **Tree-sitter** semantic parsing — language-aware AST chunking for 100+ languages (Python, TypeScript, Rust, Go, Java, C++, …)
+- **ANTLR** syntax-aware parsing — grammar-based chunking with configurable entry points (functions, classes, methods)
+- **Format parsers** — structure-aware chunking for YAML, JSON, TOML, XML
+- **Agnostic strategies** — RecursiveSplitter, LineSplitter for plain text, Markdown, RST, logs
+- **Contextual enrichment** — Anthropic-style chunk context prefixes via LLM
+- **Hierarchical chunking** — module → class → method nesting with parent context
+
+### Retrieval Strategies
+- **Vector** — dense embedding similarity search
+- **Hybrid** — vector + BM25 keyword search with Reciprocal Rank Fusion (RRF)
+- **HyDE** — Hypothetical Document Embeddings for improved zero-shot retrieval
+- **Multi-query expansion** — LLM-generated query variants fused via RRF
+- **Cross-collection** — search across multiple indexed codebases
+- **Reranking** — cross-encoder and LLM-based reranking pipelines
+
+### Indexing & Storage
+- **Incremental indexing** — content-hash-based change detection, re-index only what changed
+- **Git-aware ingestion** — snapshot, incremental, historical, and historical-delta modes with blame, commit metadata
+- **Storage backends** — ChromaDB (local dev, embedded) and pgvector (production, multi-user)
+- **Embedding cache** — avoid redundant embedding computations
+- **Query cache** — cache retrieval results for repeated queries
+
+### Code Intelligence
+- **Structure extraction** — module/class/method hierarchies, function signatures, decorators, docstrings
+- **Symbol indexing** — cross-reference index ("find references", "find definition")
+- **Dependency graph** — import analysis, cycle detection, impact assessment
+- **Language registry** — extension-to-language mapping with metadata
+
+### Evaluation Framework
+- **IR metrics** — Precision@K, Recall@K, MRR, NDCG, F1@K, Average Precision, Hit Rate
+- **RAGAS evaluator** — LLM-as-judge for context precision, faithfulness, answer relevance
+- **Chunk quality** — heuristic scoring (information density, boundary quality, coherence, size)
+
+### CLI
+Full command-line interface built with Click and Rich:
+
+```
+semantiscan [global-options] <command> [command-options]
+
+Commands:
+  ask          RAG-powered Q&A about your codebase
+  query        Raw vector similarity search
+  ingest       Index a codebase or directory
+  index        Manage collections (list, delete, status)
+  prompt       Manage prompt templates
+  config       Configuration management (show, validate, init)
+  stats        Analytics and diagnostics dashboard
+  structure    Code structure analysis
+  deps         Dependency analysis
+  eval         Evaluation framework commands
+  version      Show version and dependency status
+
+Global Options:
+  --config PATH          Path to TOML configuration file
+  --collection/-c TEXT   Default collection name
+  --verbose/-v           Increase verbosity (repeat for more)
+  --quiet/-q             Suppress non-essential output
+  --json                 Emit JSON output
+  --no-color             Disable coloured output
+  --provider TEXT        Override LLM provider
+  --model TEXT           Override LLM model
+  --embedding-model TEXT Override embedding model
+```
+
+---
 
 ## Installation
 
 ```bash
+# Core library (lightweight, ~100 MB — no torch/transformers/langchain)
 pip install semantiscan
-```
 
-### Optional Dependencies
+# With CLI (Rich + Click)
+pip install semantiscan[cli]
 
-```bash
-# For enhanced progress bars
-pip install semantiscan[extras]
+# With llmcore integration (recommended for production)
+pip install semantiscan[llmcore]
 
-# Development dependencies
+# Standalone mode (direct ChromaDB + OpenAI, no llmcore)
+pip install semantiscan[standalone]
+
+# Everything
+pip install semantiscan[all]
+
+# Development
 pip install semantiscan[dev]
 ```
 
-## Usage
+### Core Dependencies
 
-### Basic Library Usage
+The core package is deliberately lightweight:
+
+| Dependency | Purpose |
+|---|---|
+| `pydantic ≥2.0` | Configuration validation |
+| `tree-sitter ≥0.25` | AST-based code parsing |
+| `tree-sitter-languages ≥1.10` | Language grammar binaries |
+| `tiktoken ≥0.5` | Token counting |
+| `rank-bm25 ≥0.2` | BM25 keyword search |
+| `gitpython ≥3.1` | Git repository operations |
+| `xxhash ≥3.4` | Fast content hashing |
+| `langchain-text-splitters ≥0.3` | Text splitting utilities |
+| `pathspec, chardet, pyyaml` | File handling |
+| `tqdm, tabulate` | Progress and formatting |
+
+---
+
+## Quick Start
+
+### 1. Protocol-Based API (recommended)
+
+```python
+import asyncio
+from semantiscan.api import retrieve, ask, index_codebase, list_collections
+from semantiscan.adapters.standalone import (
+    InMemoryVectorStore,
+    SimpleEmbedder,
+    SimpleTokenizer,
+)
+
+async def main():
+    # Create lightweight adapters (no external services needed)
+    store = InMemoryVectorStore()
+    embedder = SimpleEmbedder(dim=384)
+
+    # Index a codebase
+    stats = await index_codebase(
+        path="./my-project",
+        collection="my-project",
+        storage=store,
+        embedder=embedder,
+    )
+    print(f"Indexed {stats.total_chunks} chunks from {stats.files_processed} files")
+
+    # Retrieve relevant context
+    batch = await retrieve(
+        "How does authentication work?",
+        collection="my-project",
+        storage=store,
+        embedder=embedder,
+        top_k=5,
+    )
+    for result in batch.results:
+        print(f"  [{result.score:.3f}] {result.metadata.get('source', '?')}")
+
+asyncio.run(main())
+```
+
+### 2. With llmcore (production)
+
+```python
+import asyncio
+from llmcore.api import LLMCore
+from semantiscan.adapters.llmcore_adapter import create_adapters_from_llmcore
+from semantiscan.api import ask
+
+async def main():
+    # Initialize llmcore (loads unified config.toml)
+    core = await LLMCore.create()
+
+    # Create semantiscan adapters backed by llmcore
+    adapters = create_adapters_from_llmcore(core)
+
+    # RAG Q&A — semantiscan retrieves context, then calls llmcore
+    # with enable_rag=False (external RAG pattern)
+    result = await ask(
+        "What does the validate_token function do?",
+        collection="my-project",
+        storage=adapters["storage"],
+        embedder=adapters["embedder"],
+        llm=adapters["llm"],
+    )
+    print(result.answer)
+    for source in result.sources:
+        print(f"  Source: {source.metadata.get('source')} (score: {source.score:.3f})")
+
+asyncio.run(main())
+```
+
+### 3. Legacy Pipeline API
 
 ```python
 from semantiscan.config_models import AppConfig
 from semantiscan.pipelines.ingest import IngestionPipeline
 from semantiscan.pipelines.query import QueryPipeline
 
-# 1. Build configuration (typically provided by llmcore)
-config_dict = {
+# Configuration (typically sourced from llmcore's config.toml)
+config = AppConfig(**{
     "database": {
         "type": "chromadb",
         "path": "~/.llmcore/chroma_db",
-        "collection_name": "my_codebase"
+        "collection_name": "my_codebase",
     },
     "embeddings": {
-        "default_model": "local_minilm",
+        "default_model": "sentence_transformer_local",
         "models": {
-            "local_minilm": {
+            "sentence_transformer_local": {
                 "provider": "sentence-transformers",
                 "model_name": "all-MiniLM-L6-v2",
                 "device": "cpu",
-                "max_request_tokens": 8000
+                "max_request_tokens": 8000,
             }
-        }
+        },
     },
-    # ... other configuration sections
-}
+    # ... see docs/configuration_guide.md for full schema
+})
 
-# 2. Validate configuration
-config = AppConfig(**config_dict)
+# Ingest
+pipeline = IngestionPipeline(config)
+pipeline.run(directory_path="./my-project")
 
-# 3. Run ingestion
-ingest_pipeline = IngestionPipeline(config)
-ingest_pipeline.run(directory_path="./my_project")
-
-# 4. Query the codebase
+# Query
 query_pipeline = QueryPipeline(config, config_file_path=None)
-result = query_pipeline.run(
-    query="How does authentication work?",
-    output_format="text"
-)
+result = query_pipeline.run(query="How does auth work?", output_format="text")
 print(result)
 ```
 
-### Integration with LLMCore
+### 4. CLI
 
-Semantiscan is designed to work with `llmcore` as the LLM backend:
+```bash
+# Index a project
+semantiscan ingest ./my-project -c my-project
 
-```python
-from llmcore.api import LLMCore
-from semantiscan.config_models import AppConfig
-from semantiscan.pipelines.query import QueryPipeline
+# Ask a question
+semantiscan ask "How does the database connection pool work?" -c my-project
 
-# Initialize llmcore
-llmcore_instance = await LLMCore.create()
+# Raw vector search
+semantiscan query "error handling" -c my-project --top-k 5 --show-context
 
-# Get semantiscan config from llmcore's unified config
-semantiscan_config_dict = llmcore_instance.config.get('semantiscan', {})
+# List collections
+semantiscan index list
 
-# Optionally override paths for unified storage
-semantiscan_config_dict['database']['path'] = \
-    llmcore_instance.config.get('storage.vector.path')
+# Code structure analysis
+semantiscan structure ./my-project --format tree
 
-# Create and use pipelines
-config = AppConfig(**semantiscan_config_dict)
-query_pipeline = QueryPipeline(config)
-
-# Note: Phase 2.2 will add direct llmcore integration to pipelines
-# For now, pipelines handle retrieval and context building,
-# while llmcore handles LLM generation
+# Dependency analysis
+semantiscan deps ./my-project --show-cycles
 ```
+
+---
 
 ## Configuration
 
-Configuration is provided via dictionary and validated with Pydantic models. See `semantiscan.config_models` for all available options.
+### With llmcore (unified)
 
-### Configuration Sections
+All semantiscan settings live under `[semantiscan]` in llmcore's unified `config.toml`, managed by confy. There are no separate semantiscan config files.
 
-- **database**: Vector database settings (ChromaDB)
-- **metadata_store**: External metadata storage (SQLite/PostgreSQL)
-- **embeddings**: Embedding model configuration
-- **chunking**: Code parsing and chunking strategies
-- **ingestion**: Pipeline settings (workers, Git mode)
-- **llm**: LLM provider configuration (for query rewriting, commit analysis)
-- **retrieval**: Search settings (top_k, hybrid search, BM25)
-- **logging**: Logging configuration
-- **discovery**: File discovery settings
-
-### Example Configuration
-
-```python
-config_dict = {
-    "database": {
-        "type": "chromadb",
-        "path": "~/.llmcore/chroma_db",
-        "collection_name": "default_semantiscan"
-    },
-    "metadata_store": {
-        "enable": False,
-        "type": "sqlite",
-        "path": "~/.local/share/semantiscan/metadata.db"
-    },
-    "embeddings": {
-        "default_model": "openai_large",
-        "models": {
-            "openai_large": {
-                "provider": "openai",
-                "model_name": "text-embedding-3-large",
-                "api_key_env": "OPENAI_API_KEY",
-                "max_request_tokens": 8000
-            }
-        }
-    },
-    "chunking": {
-        "default_strategy": "RecursiveSplitter",
-        "strategies": {
-            ".py": "AntlrStrategy",
-            ".java": "AntlrStrategy",
-            ".yaml": "FormatStrategy"
-        }
-    },
-    "ingestion": {
-        "embedding_workers": 4,
-        "batch_size": 100,
-        "git": {
-            "enabled": True,
-            "ingestion_mode": "snapshot",
-            "enable_commit_analysis": False
-        }
-    },
-    "retrieval": {
-        "top_k": 5,
-        "enable_hybrid_search": True,
-        "bm25_k1": 1.5,
-        "bm25_b": 0.75
-    }
-}
-
-config = AppConfig(**config_dict)
+```
+~/.config/llmcore/config.toml
+  ├── [llmcore]                    ← Core library settings
+  ├── [providers.*]                ← LLM providers (OpenAI, Anthropic, Ollama, …)
+  ├── [storage.vector]             ← Vector backend (chromadb / pgvector)
+  ├── [embedding.*]                ← Embedding model configs
+  ├── [semantiscan]                ← All semantiscan-specific config
+  │   ├── [semantiscan.database]
+  │   ├── [semantiscan.metadata_store]
+  │   ├── [semantiscan.embeddings]
+  │   ├── [semantiscan.chunking]
+  │   ├── [semantiscan.ingestion]
+  │   ├── [semantiscan.llm]
+  │   └── [semantiscan.retrieval]  (planned)
+  └── ...
 ```
 
-## Architecture
+**Loading precedence** (highest wins):
 
-### Pipelines
+1. CLI flags (`--top-k 20`, `--provider openai`)
+2. Environment variables (`LLMCORE_SEMANTISCAN__RETRIEVAL__TOP_K=20`)
+3. User config file (`~/.config/llmcore/config.toml`)
+4. Package defaults (`llmcore/config/default_config.toml`)
 
-- **IngestionPipeline**: Handles codebase ingestion, chunking, embedding, and storage
-- **QueryPipeline**: Orchestrates RAG queries with retrieval and context building
+### Standalone (self-contained)
 
-### Core Components
+When running without llmcore, semantiscan loads configuration from:
 
-- **ChunkingEngine**: Sophisticated multi-strategy code parser
-- **EmbeddingManager**: Multi-provider embedding generation
-- **Retriever**: Hybrid search with vector similarity and BM25
-- **ChromaDBClient**: Vector database interface
-- **MetadataStoreClient**: External metadata storage
+1. Built-in defaults (in `semantiscan/config/loader.py`)
+2. TOML file in current directory or `~/.config/semantiscan/`
+3. Environment variables (`SEMANTISCAN_*`)
+4. Runtime overrides
 
-## Phase 2 Transition Status
+See [docs/configuration_guide.md](docs/configuration_guide.md) for the complete reference.
 
-⚠️ **Current State**: Phase 2, Step 2.1 Complete
+---
 
-Semantiscan has been converted to a pure library:
-- ✅ CLI removed
-- ✅ Configuration loading removed
-- ✅ Config models preserved for validation
-- ✅ Library exports defined
-- 🔄 **Pending**: LLMCore integration (Phase 2, Step 2.2)
+## Package Structure
 
-### What's Working
-
-- Ingestion pipeline (except LLM-based commit analysis)
-- Retrieval and context building
-- Hybrid search
-- All chunking strategies
-- Embedding generation
-
-### What Requires Phase 2.2
-
-- LLM-based query answering
-- Query rewriting
-- Commit message LLM analysis
-
-Until Phase 2.2 is complete, the QueryPipeline will return placeholder responses when LLM generation is requested.
-
-## API Reference
-
-### Main Classes
-
-#### `IngestionPipeline`
-
-```python
-class IngestionPipeline:
-    def __init__(self, config: AppConfig, progress_context: Optional[Progress] = None):
-        """Initialize ingestion pipeline with validated config."""
-
-    def run(self, directory_path: str, **kwargs) -> None:
-        """Run ingestion on a directory."""
+```
+semantiscan/
+├── __init__.py              # Public API surface, version
+├── api.py                   # High-level async API (retrieve, ask, index_codebase, …)
+├── protocols.py             # EmbedderProtocol, VectorStoreProtocol, LLMProtocol, TokenizerProtocol
+├── config_models.py         # Pydantic models for configuration validation
+├── data_models.py           # Legacy data models (Chunk, RetrievedChunk)
+├── exceptions.py            # Exception hierarchy (SemantiscanError → specific errors)
+│
+├── adapters/                # Backend adapter layer
+│   ├── llmcore_adapter.py   # llmcore integration (production)
+│   ├── standalone.py        # In-memory / direct API adapters (dev/testing)
+│   ├── _chromadb_store.py   # ChromaDB VectorStoreProtocol implementation
+│   ├── _pgvector_store.py   # pgvector VectorStoreProtocol implementation
+│   ├── embedding.py         # Embedding adapter implementations
+│   ├── llm.py               # LLM adapter implementations
+│   └── storage.py           # Storage adapter factory
+│
+├── models/                  # Pydantic data models
+│   ├── chunks.py            # ProcessedChunk, ChunkMetadata
+│   ├── collections.py       # CollectionInfo, IndexStats
+│   ├── queries.py           # RetrievalResult, RetrievalBatch, QueryResult
+│   ├── retrieval.py         # Retrieval-specific models
+│   └── indexing.py          # Indexing state models
+│
+├── chunking/                # Chunking strategy layer (Phase 1 / new API)
+│   ├── base.py              # ChunkerProtocol
+│   ├── text.py              # TextChunker (recursive, line-based)
+│   └── contextual.py        # Contextual chunk enrichment via LLM
+│
+├── core/                    # Legacy core engine modules
+│   ├── chunking/            # ChunkingEngine + strategies (ANTLR, tree-sitter, format, agnostic)
+│   ├── embedding/           # EmbeddingManager
+│   ├── retrieval/           # Retriever + strategies (dense, hybrid, HyDE, sparse)
+│   ├── git/                 # Git integration (blame, context, extractor, modes, state)
+│   ├── metadata/            # MetadataStoreClient (SQLite/PostgreSQL)
+│   ├── vector_db/           # ChromaDBClient, client factory
+│   ├── indexing/             # Incremental indexing, state tracking
+│   └── llm/                 # LLM integration utilities
+│
+├── retrieval/               # Canonical retrieval layer (Phase 1+)
+│   ├── base.py              # RetrieverProtocol
+│   ├── vector.py            # VectorRetriever (dense similarity)
+│   ├── sparse.py            # SparseRetriever (BM25)
+│   ├── hybrid.py            # HybridRetriever (vector + BM25 + RRF)
+│   ├── hyde.py              # HyDERetriever (hypothetical document embeddings)
+│   ├── multi_query.py       # MultiQueryRetriever (query expansion)
+│   ├── reranker.py          # LLMReranker, cross-encoder reranking
+│   ├── fusion.py            # Reciprocal Rank Fusion
+│   ├── router.py            # Strategy routing heuristics
+│   ├── cross_collection.py  # Cross-collection retrieval
+│   └── bm25.py              # BM25 index management
+│
+├── indexing/                # Protocol-based indexing (Phase 1+)
+│   └── manager.py           # IndexManager (discover → check → chunk → embed → store)
+│
+├── analysis/                # Code intelligence
+│   ├── structure.py         # StructureExtractor (module/class/method hierarchies)
+│   ├── symbols.py           # Symbol indexing and cross-references
+│   ├── dependencies.py      # DependencyGraph, import analysis
+│   └── language_registry.py # LanguageRegistry (extension → language mapping)
+│
+├── evaluation/              # RAG quality assessment
+│   ├── metrics.py           # IR metrics (P@K, R@K, MRR, NDCG, …)
+│   ├── ragas.py             # RAGAS-inspired LLM-as-judge evaluation
+│   └── chunk_quality.py     # Heuristic chunk quality scoring
+│
+├── cache/                   # Caching layer
+│   ├── embedding_cache.py   # Embedding result cache
+│   └── query_cache.py       # Query result cache
+│
+├── prompts/                 # Prompt template management
+│   ├── builtins.py          # Built-in prompt templates
+│   └── manager.py           # Template loading, validation, rendering
+│
+├── pipelines/               # Legacy pipeline implementations
+│   ├── ingest.py            # IngestionPipeline
+│   ├── ingest_processors.py # Chunk processing logic
+│   ├── ingest_stats.py      # Ingestion statistics
+│   ├── ingest_workers.py    # Parallel embedding workers
+│   ├── query.py             # QueryPipeline
+│   ├── query_formatting.py  # Output formatting
+│   ├── query_prompts.py     # Prompt construction
+│   └── query_utils.py       # Query utilities
+│
+├── config/                  # Standalone configuration loader
+│   └── loader.py            # Multi-source config loading
+│
+├── cli/                     # Command-line interface
+│   ├── __init__.py          # Click group, command registration, main()
+│   ├── context.py           # GlobalContext (lazy resource initialization)
+│   └── commands/            # Subcommands
+│       ├── ask.py           # RAG Q&A
+│       ├── query.py         # Raw vector search
+│       ├── ingest.py        # Codebase indexing
+│       ├── index.py         # Collection management
+│       ├── prompt.py        # Template management
+│       ├── config.py        # Configuration operations
+│       ├── stats.py         # Analytics dashboard
+│       ├── structure.py     # Code structure analysis
+│       ├── deps.py          # Dependency analysis
+│       └── eval.py          # Evaluation commands
+│
+└── utils/                   # Shared utilities
+    └── file_utils.py        # File discovery, encoding detection
 ```
 
-#### `QueryPipeline`
+---
 
-```python
-class QueryPipeline:
-    def __init__(self, config: AppConfig, config_file_path: Optional[Path] = None):
-        """Initialize query pipeline with validated config."""
+## Protocols
 
-    def run(
-        self,
-        query: str,
-        output_format: str = "text",
-        where_filter: Optional[Dict] = None,
-        prompt_template_values: Optional[Dict] = None
-    ) -> str:
-        """Execute RAG query and return formatted result."""
-```
+Semantiscan's core is decoupled from infrastructure via four protocols (in `protocols.py`):
 
-#### `AppConfig`
+| Protocol | Purpose | Key Methods |
+|---|---|---|
+| `EmbedderProtocol` | Embedding generation | `embed(texts) → List[List[float]]`, `dimension` |
+| `VectorStoreProtocol` | Vector CRUD + search | `add(...)`, `query(...)`, `delete(...)`, `list_collections()` |
+| `LLMProtocol` | Text generation | `generate(prompt, ...) → str` |
+| `TokenizerProtocol` | Token counting | `count_tokens(text) → int`, `truncate(text, max) → str` |
 
-```python
-class AppConfig(BaseModel):
-    """Root configuration model with validation."""
-    database: DatabaseConfig
-    metadata_store: MetadataStoreConfig
-    embeddings: EmbeddingsConfig
-    chunking: ChunkingConfig
-    ingestion: IngestionConfig
-    llm: LLMConfig
-    retrieval: RetrievalConfig
-    logging: LoggingConfig
-    discovery: DiscoveryConfig
-```
+Any object implementing these protocols can be injected — llmcore adapters, standalone adapters, in-memory mocks, or custom implementations.
+
+---
+
+## Embedding Models
+
+Semantiscan supports multiple embedding providers through its adapter layer:
+
+| Model | Dimensions | Provider | Notes |
+|---|---|---|---|
+| `all-MiniLM-L6-v2` | 384 | sentence-transformers | Local, free, fast |
+| `text-embedding-ada-002` | 1536 | OpenAI | Legacy, widely used |
+| `text-embedding-3-small` | 1536 | OpenAI | Better quality |
+| `text-embedding-3-large` | 3072 | OpenAI | Best quality, higher cost |
+| `nomic-embed-text` | 768 | Ollama | Local via Ollama |
+| `text-embedding-004` | 768 | Google | Google Vertex/Generative AI |
+
+**Important**: a collection is bound to one embedding model. Switching models requires re-indexing.
+
+---
 
 ## Development
 
 ### Running Tests
 
 ```bash
-pytest semantiscan/tests/
+# All tests
+pytest
+
+# Unit tests only
+pytest tests/unit/
+
+# Integration tests
+pytest tests/integration/
+
+# CLI tests
+pytest tests/cli/
+
+# With coverage
+pytest --cov=semantiscan --cov-report=term-missing
+
+# Skip slow / database-dependent tests
+pytest -m "not slow and not requires_postgres"
 ```
 
-### Type Checking
+### Code Quality
 
 ```bash
+# Formatting
+black semantiscan/ tests/
+isort semantiscan/ tests/
+
+# Linting
+ruff check semantiscan/
+
+# Type checking
 mypy semantiscan/
 ```
 
-### Linting
+### Building ANTLR Parsers
+
+For ANTLR-based chunking of additional languages:
 
 ```bash
-ruff check semantiscan/
-black semantiscan/
+# Requires Java Runtime Environment and ANTLR4
+python scripts/build_antlr_parsers.py
 ```
 
-## Migration from v0.8.x (CLI Version)
+See [docs/adding_antlr4_parsers.md](docs/adding_antlr4_parsers.md) for details.
 
-If you were using semantiscan's CLI:
+---
 
-1. **Configuration**: Configuration is now provided programmatically via dictionaries, not TOML files
-2. **Ingestion**: Use `IngestionPipeline` class instead of `semantiscan ingest` command
-3. **Queries**: Use `QueryPipeline` class instead of `semantiscan ask` command
-4. **Integration**: Semantiscan is designed to be called from `llmchat` via `llmcore`
+## Documentation
+
+| Document | Description |
+|---|---|
+| [docs/configuration_guide.md](docs/configuration_guide.md) | Complete configuration reference |
+| [docs/adding_antlr4_parsers.md](docs/adding_antlr4_parsers.md) | Guide to adding new ANTLR4 grammars |
+| [docs/antlr_parser_build_system.md](docs/antlr_parser_build_system.md) | ANTLR build system internals |
+| [docs/antlr_parser_build_usage.md](docs/antlr_parser_build_usage.md) | ANTLR parser usage reference |
+| [docs/semantiscan_non-antlr_chunking_guide.md](docs/semantiscan_non-antlr_chunking_guide.md) | Non-ANTLR chunking strategies |
+| [docs/template_guide.md](docs/template_guide.md) | Prompt template authoring |
+| [docs/understanding_semantiscan_embeddings_and_metadata_handling.md](docs/understanding_semantiscan_embeddings_and_metadata_handling.md) | Embedding and metadata internals |
+
+---
+
+## Ecosystem
+
+Semantiscan is part of a larger AI agent ecosystem:
+
+| Project | Role |
+|---|---|
+| **[llmcore](https://github.com/araray/llmcore)** | Core LLM infrastructure — providers, storage, agents, embeddings, sandbox |
+| **semantiscan** | RAG engine — chunking, retrieval, code intelligence, evaluation |
+| **[confy](https://github.com/araray/confy)** | Unified configuration management |
+| **llmchat** | Conversational interface (consumer of llmcore + semantiscan) |
+| **wairu** | Autonomous agentic CLI |
+
+---
 
 ## License
 
-MIT License - see LICENSE file for details
+MIT License — see [LICENSE](LICENSE) for details.
 
 ## Contributing
 
-Semantiscan is part of the larger llmcore/llmchat ecosystem. Please coordinate changes with the overall architecture.
-
-## Changelog
-
-### v0.9.0 (Phase 2, Step 2.1)
-
-- **BREAKING**: Removed CLI interface
-- **BREAKING**: Removed built-in configuration loading
-- **BREAKING**: Removed LLMManager (pending llmcore integration)
-- **NEW**: Pure library architecture
-- **NEW**: Programmatic configuration via Pydantic models
-- **CHANGED**: Configuration models moved to `config_models.py`
-- **CHANGED**: Exports limited to library components only
-
-### v0.8.x
-
-- Legacy CLI-based version (deprecated)
+Semantiscan is part of the llmcore ecosystem. Please coordinate architectural changes with the broader project. Conventional commits are used for version management.

@@ -1,380 +1,863 @@
 # Semantiscan Configuration Guide
 
-`semantiscan` uses a layered configuration system designed for flexibility, allowing you to tailor its behavior to your specific needs and environment. Understanding these settings is key to optimizing performance, controlling costs (especially with cloud APIs), and achieving the best possible results for your codebase queries.
+**Version**: 0.23.7  
+**Last updated**: February 2026
 
-Settings are loaded and applied in the following order of precedence (highest precedence first, meaning later steps override earlier ones):
+This guide covers every configuration parameter for Semantiscan, the loading mechanisms, and how settings interact with [llmcore](https://github.com/araray/llmcore) and [confy](https://github.com/araray/confy).
 
-1. **Command-Line Arguments:** Flags provided directly when running `semantiscan` (e.g., `--db-path`, `--top-k`). These offer quick, temporary overrides for specific runs.
-2. **Environment Variables:** System environment variables (e.g., `SEMANTISCAN_DATABASE_PATH`, `OPENAI_API_KEY`). Useful for deployment, CI/CD pipelines, or managing secrets without hardcoding them in files.
-3. **Configuration File:** A TOML file (`config.toml` or `semantiscan.toml`) located in the current working directory or, as a fallback, `config.toml` in `~/.config/semantiscan/`. This is the recommended place for persistent project-specific or user-specific settings.
-4. **Default Values:** Sensible, hardcoded defaults within the application, designed to provide a working setup out-of-the-box, often prioritizing local execution where possible.
+---
 
-This guide details the settings available primarily through the **`Configuration File (config.toml)`**, while also noting the corresponding Environment Variables and CLI Flags.
+## Table of Contents
 
-## Configuration File (`config.toml`) Structure
+1. [Configuration Architecture](#1-configuration-architecture)
+2. [Loading Precedence](#2-loading-precedence)
+3. [Database (Vector Store)](#3-database-vector-store)
+4. [Metadata Store](#4-metadata-store)
+5. [Embeddings](#5-embeddings)
+6. [Chunking](#6-chunking)
+7. [Ingestion](#7-ingestion)
+8. [LLM (Query Answering)](#8-llm-query-answering)
+9. [Retrieval](#9-retrieval)
+10. [Logging](#10-logging)
+11. [Discovery](#11-discovery)
+12. [Environment Variables](#12-environment-variables)
+13. [CLI Flag Overrides](#13-cli-flag-overrides)
+14. [Migration Guide](#14-migration-guide)
+15. [Validation Rules & Cross-Section Dependencies](#15-validation-rules--cross-section-dependencies)
 
-The configuration file uses the TOML format for readability. Settings are organized into logical sections.
+---
 
-### 1. `[database]`
+## 1. Configuration Architecture
 
-This section configures the vector database where `semantiscan` stores the numerical representations (embeddings) of your code chunks and their associated metadata.
+Semantiscan supports two configuration modes depending on how it is deployed.
 
-- **`type`**
-    - **Purpose:** Specifies the underlying vector database technology to use.
-    - **What it Does:** Determines which database client code (`ChromaDBClient`) is instantiated.
-    - **Possible Values:** String. Currently, only `"chromadb"` is implemented and supported.
-    - **Default Value:** `"chromadb"`
-    - **Rationale for Default:** ChromaDB is a popular, open-source, and easy-to-set-up vector database suitable for local development and moderate scale.
-    - **Impact:** Changing this (if other types were supported) would fundamentally alter the storage backend. Sticking to `"chromadb"` is required for now.
-- **`path`**
-    - **Purpose:** Defines the location on your filesystem where the persistent vector database will be stored.
-    - **What it Does:** Provides the storage path to the ChromaDB client. If the directory doesn't exist, ChromaDB will attempt to create it. The application requires write permissions to this location.
-    - **Possible Values:** String representing a valid filesystem path (absolute or relative). Pydantic validates this as a `DirectoryPath`.
-    - **Default Value:** `"./semantiscan_db"`
-    - **Rationale for Default:** Creates the database in the current working directory for easy discovery and cleanup during initial testing. **Crucially, for persistent storage across different runs or locations, you MUST override this default with a stable, absolute path.**
-    - **Impact:** Determines where your indexed data lives. Using the default relative path means the database is tied to where you run the command. Changing the path effectively switches to a different database instance. Essential for reusing ingested data between runs.
-    - **Environment Variable:** `SEMANTISCAN_DATABASE_PATH`
-    - **CLI Flag:** `--db-path <PATH>`
-- **`collection_name`**
-    - **Purpose:** Allows you to organize data within a single ChromaDB instance. You can use different collection names for different codebases or experiments stored within the same `path`.
-    - **What it Does:** Specifies the name of the ChromaDB collection to interact with. If it doesn't exist, it will be created.
-    - **Possible Values:** String. Choose a descriptive name (e.g., `"my_project_main_branch"`, `"linux_kernel_embeddings"`). Follow ChromaDB naming conventions (e.g., length limits, allowed characters).
-    - **Default Value:** `"codebase_default"`
-    - **Rationale for Default:** Provides a simple starting point.
-    - **Impact:** Isolates data. Changing the name means `semantiscan` will interact with a different set of ingested data within the same database directory. Essential for managing multiple projects or embedding types.
-    - **Environment Variable:** `SEMANTISCAN_DB_COLLECTION_NAME`
+### Unified Mode (with llmcore — recommended)
 
-### 2. `[embeddings]`
+All configuration lives in llmcore's unified `config.toml`, managed by the [confy](https://github.com/araray/confy) library. Semantiscan settings are nested under the `[semantiscan]` section. There are no separate semantiscan config files.
 
-This section controls the crucial process of converting text chunks into numerical vectors (embeddings), which enables semantic similarity searching. The quality of embeddings directly impacts retrieval relevance.
+```
+~/.config/llmcore/config.toml          ← Single file, single source of truth
+  ├── [llmcore]                         ← Core library settings
+  ├── [logging]                         ← Unified logging
+  ├── [providers.*]                     ← LLM providers (OpenAI, Anthropic, Ollama, Gemini, …)
+  ├── [storage.session]                 ← Session storage (SQLite, PostgreSQL, JSON)
+  ├── [storage.vector]                  ← Vector storage (chromadb, pgvector)
+  ├── [embedding.*]                     ← Embedding model configs
+  ├── [semantiscan]                     ← All semantiscan settings
+  │   ├── [semantiscan.database]
+  │   ├── [semantiscan.metadata_store]
+  │   ├── [semantiscan.embeddings]
+  │   ├── [semantiscan.chunking]
+  │   ├── [semantiscan.ingestion]
+  │   ├── [semantiscan.llm]
+  │   └── (retrieval — planned for upcoming spec update)
+  └── …
+```
 
-- **`default_model`**
-    - **Purpose:** Selects which specific embedding model configuration (defined below under `[embeddings.models]`) will be used for generating embeddings during ingestion (`ingest` command) and for embedding user queries (`ask` command).
-    - **What it Does:** Acts as a key to look up the detailed model configuration in the `models` table. Ensures consistency between ingested data and queries.
-    - **Possible Values:** String, must exactly match one of the keys defined in the `[embeddings.models]` table (e.g., `"local_minilm"`, `"openai_large"`).
-    - **Default Value:** `"local_minilm"`
-    - **Rationale for Default:** Prioritizes a local, free, and easy-to-use model (`all-MiniLM-L6-v2` via `sentence-transformers`) that doesn't require API keys or external services, making initial setup simpler.
-    - **Impact:** This is a critical setting affecting retrieval quality, performance, and potentially cost. Different models have different dimensionalities, performance characteristics, and semantic understanding capabilities. **Changing this setting after ingesting data will likely cause errors during querying unless you use a different database path or collection name, as the vector dimensions won't match.** Higher quality models (like OpenAI's newer ones or larger local models) generally yield better results but may incur costs or require more computational resources.
-    - **Environment Variable:** `SEMANTISCAN_EMBEDDING_MODEL`
-    - **CLI Flag:** `--embedding-model <MODEL_KEY>`
-- **`[embeddings.models]`** (Table)
-    - **Purpose:** Defines one or more available embedding model configurations that can be selected using `default_model`. Allows easy switching between different models for experimentation or different projects.
-    - **What it Does:** Acts as a dictionary where you define named configurations (e.g., `local_minilm`, `openai_large`).
-    - **Structure:** Contains nested tables, where each table key is your chosen name for the configuration.
-- **`[embeddings.models.<MODEL_KEY>]`** (Table - e.g., `[embeddings.models.openai_large]`)
-    - Defines the settings for a specific named embedding model configuration.
-    - **`provider`**
-        - **Purpose:** Specifies the backend or library responsible for providing the embedding model.
-        - **What it Does:** Selects the appropriate internal client (SentenceTransformer, OpenAI API client, Ollama client) and associated logic.
-        - **Possible Values:** String. Supported: `"sentence-transformers"`, `"openai"`, `"ollama"`.
-        - **Required:** Yes.
-        - **Impact:** Dictates dependencies (`sentence-transformers`, `openai`, `ollama` Python libraries), setup requirements (local models need downloading, API keys needed for OpenAI, Ollama service must be running), performance characteristics (local vs. network latency), and cost (API calls).
-    - **`model_name`**
-        - **Purpose:** Identifies the specific embedding model to be loaded or accessed via the provider.
-        - **What it Does:** Passed to the provider's library/API to load the correct model weights or call the correct API endpoint.
-        - **Possible Values:** String. Examples: `"all-MiniLM-L6-v2"`, `"BAAI/bge-large-en-v1.5"` (for sentence-transformers); `"text-embedding-ada-002"`, `"text-embedding-3-small"`, `"text-embedding-3-large"` (for OpenAI); `"nomic-embed-text"`, `"mxbai-embed-large"` (for Ollama). Check provider documentation for available models.
-        - **Required:** Yes.
-        - **Impact:** Directly affects embedding quality (semantic understanding), vector dimensionality (storage size, search performance), computational requirements (for local models), and API costs. Ensure the specified model is compatible with the chosen provider and available (installed/pulled/accessible via API).
-    - **`device`**
-        - **Purpose:** (For `sentence-transformers` provider only) Specifies the hardware device (CPU or GPU) to run local embedding models on.
-        - **What it Does:** Tells the `sentence-transformers` library where to load and execute the model.
-        - **Possible Values:** String. `"cpu"`, `"cuda"` (for NVIDIA GPUs with CUDA installed), `"mps"` (for Apple Silicon GPUs on macOS).
-        - **Default Value:** `"cpu"`
-        - **Rationale for Default:** Works universally without requiring specific hardware or drivers.
-        - **Impact:** Significantly affects embedding generation speed during ingestion. Using `"cuda"` or `"mps"` (if available and dependencies like PyTorch with GPU support are correctly installed) will be dramatically faster than `"cpu"` for large codebases but requires appropriate hardware and setup.
-    - **`api_key_env`**
-        - **Purpose:** (For API providers like `openai`) Specifies the *name* of the environment variable that contains the required API key. This avoids hardcoding secrets in the configuration file.
-        - **What it Does:** Tells `semantiscan` which environment variable (e.g., `OPENAI_API_KEY`) to read at runtime to get the actual API key value for authentication.
-        - **Possible Values:** String (name of an environment variable).
-        - **Default Value:** `None`
-        - **Required:** Yes, for providers needing API keys (like `openai`).
-        - **Impact:** Essential for authenticating with paid API services. If the specified environment variable is not set or the key it contains is invalid, API calls will fail.
-    - **`max_request_tokens`**
-        - **Purpose:** Defines a token limit relevant for API interactions and internal chunk processing, preventing errors and ensuring embeddability.
-        - **What it Does:**
-            1. For API providers (like OpenAI), it limits the total tokens sent in a single batch request to avoid exceeding the API's payload size limit.
-            2. During the ingestion pipeline, it acts as a threshold. If the estimated token count of an initial chunk (generated by any strategy) exceeds this value, that chunk is automatically split into smaller pieces using the `SubChunker` before embedding.
-        - **Possible Values:** Integer > 0.
-        - **Default Value:** `8000`
-        - **Rationale for Default:** Aligns with the common context/request limit for older OpenAI embedding models like `text-embedding-ada-002`. Consult your chosen model's documentation for its specific limits.
-        - **Impact:** Prevents API errors due to oversized requests. Influences how very large functions or files are broken down – smaller values lead to more sub-chunking, potentially splitting semantically coherent blocks. Setting it too low might unnecessarily split chunks; setting it too high (above the model's actual limit) might cause API errors or silent truncation by the API. Requires reasonably accurate token estimation (see `tokenizer_name`).
-    - **`base_url`**
-        - **Purpose:** (For `ollama` only) Specifies the network address where the Ollama API service is listening.
-        - **What it Does:** Tells the Ollama Python client where to send API requests.
-        - **Possible Values:** String representing a valid URL (including `http://` or `https://`).
-        - **Default Value:** `"http://localhost:11434"`
-        - **Rationale for Default:** Standard address for a default local Ollama installation.
-        - **Impact:** Needs to be changed if your Ollama service runs on a different host, port, or network path. An incorrect URL will lead to connection errors.
-    - **`tokenizer_name`**
-        - **Purpose:** Allows specifying a precise tokenizer (from the `tiktoken` library) for calculating token counts, primarily used for the `max_request_tokens` check during ingestion.
-        - **What it Does:** If provided (and `tiktoken` is installed), `semantiscan` uses this specific tokenizer for estimating chunk sizes. If `None`, it falls back to heuristics (like character count / 4) or tries to infer a tokenizer based on the provider/model (e.g., `cl100k_base` for OpenAI).
-        - **Possible Values:** String representing a valid `tiktoken` encoding name (e.g., `"cl100k_base"`, `"p50k_base"`).
-        - **Default Value:** `None`
-        - **Rationale for Default:** Avoids a hard dependency on `tiktoken` if not installed or needed, and allows fallback estimation.
-        - **Impact:** Using the correct tokenizer (especially for OpenAI models) ensures more accurate token counting for the `max_request_tokens` check, leading to more appropriate sub-chunking decisions. Fallback estimation is less precise and might lead to unnecessary sub-chunking or (less likely) failure to sub-chunk when needed. Requires `tiktoken` library to be installed for the specified tokenizer to be used.
+The consumer application (e.g. llmchat, wairu, or custom scripts) creates an `LLMCore` instance, and semantiscan accesses its config section via `llmcore_instance.config.semantiscan` or the adapter layer.
 
-### 3. `[chunking]`
+### Standalone Mode (without llmcore)
 
-This section defines how `semantiscan` breaks down your source files into smaller, manageable pieces (chunks) before they are embedded. Effective chunking is crucial for retrieval relevance, as you want chunks to contain coherent, self-contained information relevant to potential queries.
+When running without llmcore, semantiscan loads configuration from its own `config/loader.py` which merges:
 
-- **`default_strategy`**
-    - **Purpose:** Specifies the fallback chunking method to use when a file's extension doesn't match any specific rule defined in `[chunking.strategies]`.
-    - **What it Does:** Selects one of the *agnostic* methods (whose parameters are defined in `[chunking.parameters]`, e.g., `RecursiveSplitter`, `LineSplitter`, `WholeFile`).
-    - **Possible Values:** String, must match a key for an agnostic method defined in `[chunking.parameters]`.
-    - **Default Value:** `"RecursiveSplitter"`
-    - **Rationale for Default:** Recursive splitting attempts to respect semantic boundaries (paragraphs, lines) while enforcing size limits, making it a reasonable general-purpose fallback for unknown text-based files like READMEs or generic text documents.
-    - **Impact:** Determines how files without specific rules (e.g., `.txt`, `.log`, or custom/uncommon file types) are processed. Choosing `"WholeFile"` might be suitable for many small config files but detrimental for large text files (exceeding embedding limits). `"LineSplitter"` is good for line-oriented data like logs.
-- **`[chunking.strategies]`** (Table)
-    - **Purpose:** Defines specific rules for chunking different types of files based on their extensions. Allows using syntax-aware (ANTLR), format-aware (YAML, JSON), or specific agnostic methods tailored to different file types within your project.
-    - **What it Does:** Creates a mapping from file extensions to specific chunking logic and parameters. The first rule matching a file's extension is used.
-    - **Structure:** Contains nested tables, where each table key is your chosen descriptive name for the strategy rule (e.g., `python_code`, `yaml_config`, `markdown_docs`).
-- **`[chunking.strategies.<STRATEGY_KEY>]`** (Table - e.g., `[chunking.strategies.python_code]`)
-    - Defines a specific chunking rule.
-    - **`extensions`**
-        - **Purpose:** Links this rule to specific file types based on their extension.
-        - **What it Does:** Provides a list of file extensions (strings, case-insensitive comparison is used internally, should include the leading dot, e.g., `[".py", ".pyw"]`). When a file with one of these extensions is encountered, this strategy rule is applied.
-        - **Possible Values:** List of strings.
-        - **Required:** Yes.
-        - **Impact:** Determines which files are processed by this specific rule. Ensure comprehensive coverage for your project's important file types to apply the most appropriate chunking logic. Overlapping extensions between rules might lead to unpredictable behavior (last one defined might win, check implementation details).
-    - **Strategy Definition (Choose ONE per rule):** You must define exactly one of the following keys (`grammar`, `parser`, or `method`) within each strategy rule.
-        - **`grammar`** (String, Optional)
-            - **Purpose:** Enables syntax-aware chunking using Abstract Syntax Trees (ASTs) generated by ANTLR parsers. This is the most sophisticated method for code.
-            - **What it Does:** Specifies the name of the ANTLR grammar (must correspond to a generated parser package name, e.g., `"Python3"`, `"Java"`). Triggers the ANTLR chunking logic, which extracts code blocks based on the specified `entry_points`. **`Requires entry_points to also be set.`**
-            - **Impact:** Provides high-quality, semantically meaningful chunks (like entire functions, classes, methods) for supported programming languages. This significantly improves the relevance of retrieved context for code-related questions. Requires ANTLR setup (Java Runtime Environment, ANTLR JAR, running `scripts/build_antlr_parsers.py` for the required grammars).
-        - **`parser`** (String, Optional)
-            - **Purpose:** Enables format-aware chunking for specific structured data files (YAML, JSON, TOML).
-            - **What it Does:** Specifies which built-in format parser to use. The chunking logic depends on the format (e.g., YAML chunks by document, JSON/TOML currently chunk the whole file).
-            - **Possible Values:** `"PyYAML"`, `"JSON"`, `"TOML"`.
-            - **Impact:** Uses dedicated libraries (`PyYAML`, `json`, `toml`) for potentially better handling and representation of these structured formats compared to generic text splitting.
-        - **`method`** (String, Optional)
-            - **Purpose:** Applies a specific *agnostic* chunking method (like text splitting or line splitting) to files matching the extensions, overriding the `default_strategy` for these specific file types.
-            - **What it Does:** Selects an agnostic method by name (e.g., `"RecursiveSplitter"`, `"LineSplitter"`, `"WholeFile"`). Uses parameters defined in `[chunking.parameters]` for that method.
-            - **Impact:** Allows applying different *non-syntax-aware* strategies to specific file types. For example, you could use `"LineSplitter"` for `.log` files and `"RecursiveSplitter"` for `.md` files, while using ANTLR for `.py` files.
-    - **`entry_points`** (List of Strings, Optional)
-        - **Purpose:** (Required only when `grammar` is set) Defines which specific syntax elements in the source code (as recognized by the ANTLR parser) should be treated as the boundaries of a chunk.
-        - **What it Does:** Provides a list of ANTLR rule names (case-sensitive, must match rule names in the corresponding `.g4` grammar file). The ANTLR chunking strategy extracts the complete text span covered by these rules as individual chunks.
-        - **Possible Values:** List of strings, e.g., `["classDef", "functionDef", "decorated"]` for Python, `["methodDeclaration", "classDeclaration", "interfaceDeclaration"]` for Java. Consult the relevant ANTLR grammar (`.g4` file) to identify appropriate rule names for desired chunk types (functions, classes, methods, interfaces, etc.).
-        - **Required:** Yes, and must be non-empty, if `grammar` is specified.
-        - **Impact:** Directly determines the granularity and semantic type of code chunks. Selecting appropriate entry points is crucial for getting meaningful code snippets as context. Chunking at the function/method level is often a good balance.
-- **`[chunking.parameters]`** (Table)
-    - **Purpose:** Centralizes the configuration parameters for the reusable *agnostic* chunking methods (`RecursiveSplitter`, `LineSplitter`) and the internal `SubChunker` used for handling oversized chunks.
-    - **What it Does:** Provides parameter values referenced by strategies using the `method` key or by the internal sub-chunking logic in the ingestion pipeline.
-    - **`RecursiveSplitter`** (Table)
-        - **Purpose:** Configures the `RecursiveCharacterTextSplitter` from LangChain, used when `method = "RecursiveSplitter"` is specified or as the default strategy.
-        - **`chunk_size`** (Integer): The approximate target size for chunks in characters. The splitter tries to split on separators (like `\n\n`, `\n`, ` `) to stay below this size. *Default:* `800`. *Impact:* Directly influences the size of text chunks. Smaller values create more, smaller chunks (potentially more targeted but may lose context). Larger values create fewer, larger chunks (more context but riskier for embedding limits and may contain more noise).
-        - **`chunk_overlap`** (Integer): The number of characters from the end of the previous chunk to include at the beginning of the next chunk. *Default:* `100`. *Impact:* Helps maintain context continuity across chunk boundaries. Reduces the chance of relevant information being split exactly at a boundary. Increases the total amount of data stored and processed.
-    - **`LineSplitter`** (Table)
-        - **Purpose:** Configures the simple line-based splitter, used when `method = "LineSplitter"` is specified.
-        - **`lines_per_chunk`** (Integer): The number of lines grouped into each chunk. *Default:* `50`. *Impact:* Determines chunk size based purely on line count. Suitable for log files or other line-oriented data where character count might be less meaningful.
-    - **`SubChunker`** (Table)
-        - **Purpose:** Configures the secondary `RecursiveCharacterTextSplitter` used *only* when an initial chunk (generated by *any* strategy - ANTLR, Format, or Agnostic) is found to exceed the `max_request_tokens` limit of the selected embedding model during the ingestion pipeline.
-        - **`chunk_size`** (Integer): Target size for these *sub-chunks*. *Default:* `500`. *Rationale:* Should be set significantly smaller than typical `max_request_tokens` to ensure the resulting sub-chunks reliably fit within the embedding limit.
-        - **`chunk_overlap`** (Integer): Overlap for these *sub-chunks*. *Default:* `50`. *Rationale:* Maintain some context even when an oversized chunk had to be forcefully split.
+1. Built-in defaults (hardcoded in `semantiscan/config/loader.py`)
+2. TOML files (`config.toml` / `semantiscan.toml` in CWD, then `~/.config/semantiscan/config.toml`)
+3. Environment variables (`SEMANTISCAN_*` prefix)
+4. Runtime overrides (passed as dicts)
 
-### 4. `[llm]`
+Settings are validated through Pydantic models defined in `semantiscan/config_models.py` (`AppConfig` root model) regardless of loading mode.
 
-This section configures the Large Language Model (LLM) used by the `ask` command to synthesize answers based on the retrieved context and the user's query.
+---
 
-- **`default_provider`**
-    - **Purpose:** Selects which specific LLM provider configuration (defined below under `[llm.providers]`) will be used by default to generate answers for the `ask` command.
-    - **What it Does:** Acts as a key to look up the detailed provider configuration in the `providers` table.
-    - **Possible Values:** String, must exactly match one of the keys defined in the `[llm.providers]` table (e.g., `"ollama_llama3"`, `"openai_gpt4o"`).
-    - **Default Value:** `"ollama_llama3"`
-    - **Rationale for Default:** Prioritizes using a locally running Ollama model (assuming `llama3:8b` is a common default users might pull), avoiding immediate need for API keys or cloud service costs.
-    - **Impact:** Determines which LLM generates the final answer, significantly impacting response quality, reasoning ability, style, speed, and potential cost. Different LLMs have varying strengths and weaknesses.
-    - **Environment Variable:** `SEMANTISCAN_LLM_PROVIDER`
-    - **CLI Flag:** `--llm-provider <PROVIDER_KEY>`
-- **`[llm.providers]`** (Table)
-    - **Purpose:** Defines one or more available LLM provider configurations that can be selected using `default_provider`. Allows configuring multiple LLMs (e.g., a local one for testing, a powerful cloud one for best results) and switching between them easily.
-    - **What it Does:** Acts as a dictionary where you define named configurations (e.g., `ollama_llama3`, `openai_gpt4o`).
-    - **Structure:** Contains nested tables, where each table key is your chosen name for the configuration.
-- **`[llm.providers.<PROVIDER_KEY>]`** (Table - e.g., `[llm.providers.openai_gpt4o]`)
-    - Defines the settings for a specific named LLM provider configuration.
-    - **`provider`**
-        - **Purpose:** Specifies the backend or library responsible for providing the LLM service.
-        - **What it Does:** Determines which internal client (Ollama API client, OpenAI API client) is used to interact with the LLM.
-        - **Possible Values:** String. Supported: `"ollama"`, `"openai"`.
-        - **Required:** Yes.
-        - **Impact:** Dictates dependencies, setup requirements (API keys for OpenAI, Ollama service running), performance (network latency vs. local processing), and cost model (per-token API charges vs. local hardware usage).
-    - **`model_name`**
-        - **Purpose:** Identifies the specific LLM model to be used for generation via the selected provider.
-        - **What it Does:** Passed to the provider's library/API to select the desired generative model.
-        - **Possible Values:** String. Examples: `"llama3:8b"`, `"mistral:latest"`, `"codellama:13b"` (for Ollama); `"gpt-4o"`, `"gpt-4-turbo"`, `"gpt-3.5-turbo"` (for OpenAI). Check provider documentation for available and compatible models.
-        - **Required:** Yes.
-        - **Impact:** This is the most significant factor influencing the quality, coherence, accuracy, and style of the generated answers. More powerful models generally provide better results but may be slower or more expensive. Ensure the model is available through the chosen provider.
-    - **`base_url`**
-        - **Purpose:** (For `ollama` only) Specifies the network address of the running Ollama API service.
-        - **What it Does:** Tells the Ollama Python client where to send generation requests.
-        - **Possible Values:** String representing a valid URL.
-        - **Default Value:** `"http://localhost:11434"`
-        - **Rationale for Default:** Standard address for a default local Ollama installation.
-        - **Impact:** Must match your Ollama setup. An incorrect URL will prevent communication with the local LLM.
-    - **`api_key_env`**
-        - **Purpose:** (For API providers like `openai`) Specifies the *name* of the environment variable containing the API key needed to authenticate with the service.
-        - **What it Does:** Tells `semantiscan` which environment variable to read at runtime to get the API key value.
-        - **Possible Values:** String (name of an environment variable, e.g., `"OPENAI_API_KEY"`).
-        - **Default Value:** `None`
-        - **Required:** Yes, for providers needing API keys.
-        - **Impact:** Essential for using paid cloud LLM services. Missing or invalid keys will result in authentication failures.
-    - **`parameters`**
-        - **Purpose:** Allows passing specific generation parameters to the underlying LLM API to control its behavior.
-        - **What it Does:** Provides a way to customize aspects like the randomness/creativity of the output (`temperature`), the maximum number of tokens to generate (`max_tokens` for OpenAI), or the context window size considered by the model (`num_ctx` for Ollama).
-        - **Possible Values:** Table (dictionary) of key-value pairs. The valid keys and value types depend entirely on the specific LLM provider and model being used. Consult the documentation for your chosen LLM (Ollama API or OpenAI API).
-        - **Default Value:** `{}` (empty table, meaning provider/model defaults are used).
-        - **Impact:** Can significantly alter the LLM's output.
-            - `temperature` (typically 0.0 to 1.0+): Lower values (~0.2) make output more focused and deterministic; higher values (~0.8) increase randomness and creativity.
-            - `num_ctx` (Ollama): Explicitly sets the context window size (in tokens) the model should consider. Crucial for ensuring enough context fits.
-            - `max_tokens` (OpenAI): Limits the length of the *generated response*, not the input context size. Prevents overly long answers and controls cost.
-            - Other parameters might control things like top-p sampling, repetition penalties, etc.
-    - **`tokenizer_name`**
-        - **Purpose:** Allows specifying a precise tokenizer (from the `tiktoken` library) for calculating the number of tokens in the prompt *before* sending it to the LLM, primarily for context window management.
-        - **What it Does:** If provided (and `tiktoken` is installed), the query pipeline uses this tokenizer to estimate the prompt size and truncate the retrieved context if necessary to fit within the LLM's limit (minus the `context_buffer`). If `None`, it falls back to heuristics or model name inference (e.g., trying `cl100k_base` for OpenAI models).
-        - **Possible Values:** String representing a valid `tiktoken` encoding name (e.g., `"cl100k_base"`).
-        - **Default Value:** `None`
-        - **Rationale for Default:** Avoids hard dependency, allows fallback.
-        - **Impact:** Using the correct tokenizer ensures accurate prompt size calculation, preventing errors from exceeding the context limit and allowing the maximum amount of relevant context to be included. Essential for reliable operation, especially with models having large but fixed context windows. Requires `tiktoken` library.
-    - **`context_buffer`**
-        - **Purpose:** Creates a safety margin when constructing the prompt to avoid exceeding the LLM's absolute context token limit.
-        - **What it Does:** The query pipeline calculates the available token space by subtracting this buffer from the LLM's theoretical maximum context limit (determined via `num_ctx` or model inference). The retrieved context chunks are then added until this reduced limit is reached.
-        - **Possible Values:** Integer >= 0.
-        - **Default Value:** `200`
-        - **Rationale for Default:** Provides a reasonable safety net (~50-100 words) to account for potential small inaccuracies in token counting between `tiktoken` and the LLM's internal counter, or slight variations in prompt formatting.
-        - **Impact:** A larger buffer makes context limit errors less likely but reduces the amount of retrieved information sent to the LLM (potentially omitting relevant chunks). A smaller buffer allows more context but increases the risk of hitting the hard limit if token counting isn't perfect. Adjust based on observed behavior and model.
+## 2. Loading Precedence
 
-### 5. `[retrieval]`
+Settings are applied in the following order. Higher-numbered sources override lower-numbered ones.
 
-This section configures the process of finding and ranking relevant chunks from the database to answer a query. This involves vector search and optionally keyword search.
+### Unified Mode (llmcore + confy)
 
-- **`top_k`**
-    - **Purpose:** Controls the maximum number of potentially relevant chunks retrieved from the database *before* they are potentially filtered by the LLM's context window limit.
-    - **What it Does:** Specifies the number of results (`n_results`) requested from the ChromaDB vector search and influences the number requested from BM25 if hybrid search is enabled.
-    - **Possible Values:** Integer > 0.
-    - **Default Value:** `7`
-    - **Rationale for Default:** Provides a moderate amount of context (~a few pages of text/code), often sufficient for many queries without overwhelming smaller LLM context windows or incurring excessive retrieval overhead.
-    - **Impact:** Higher `k` increases the chance of retrieving all relevant chunks but also increases retrieval computation time slightly and makes it more likely that the LLM context limit will be exceeded (requiring truncation of less relevant retrieved chunks). Lower `k` is faster but might miss relevant information if it's not ranked within the top results by the retrieval method(s). Finding the optimal `k` often involves balancing context needs with LLM limits.
-    - **Environment Variable:** `SEMANTISCAN_RETRIEVAL_TOP_K`
-    - **CLI Flag:** `--top-k <NUMBER>`
-- **`enable_hybrid_search`**
-    - **Purpose:** Augments semantic vector search (good for finding conceptually similar text) with traditional keyword-based search (BM25, good for finding exact terms or identifiers) to potentially improve retrieval relevance and recall.
-    - **What it Does:** If `true` and the `rank-bm25` Python library is installed, `semantiscan` will:
-        1. Build an in-memory BM25 index from all documents in the collection upon initialization.
-        2. For each query, perform *both* a vector similarity search and a BM25 keyword search.
-        3. Fuse the results from both searches using Reciprocal Rank Fusion (RRF) to create a combined relevance score.
-        4. Return the top `k` results based on the fused score. If `false` or if `rank-bm25` is not installed, only vector search is performed.
-    - **Possible Values:** `true`, `false`.
-    - **Default Value:** `false`
-    - **Rationale for Default:** Vector search is the core RAG component. Hybrid search adds an extra dependency (`rank-bm25`) and computational overhead (index building, extra search, fusion). It's provided as an optional enhancement for potentially better results in some cases (e.g., queries relying on specific variable names or acronyms).
-    - **Impact:** Can improve retrieval recall by finding documents that match keywords even if semantically slightly different, or vice-versa. Adds overhead: requires fetching all documents to build the index initially (can be memory-intensive for very large collections) and performs an extra search + fusion step per query. Requires `rank-bm25` library to be installed (`pip install rank-bm25`).
-    - **Environment Variable:** `SEMANTISCAN_ENABLE_HYBRID_SEARCH`
-    - **CLI Flag:** `--hybrid-search` / `--no-hybrid-search`
-- **`bm25_k1`**
-    - **Purpose:** Tunes the BM25 algorithm's term frequency (TF) scaling component. Only relevant if `enable_hybrid_search` is `true`.
-    - **What it Does:** Passed as the `k1` parameter when initializing the `BM25Okapi` object. It controls how quickly the score contribution of a query term levels off as that term appears more frequently in a document. Higher `k1` means frequency continues to boost the score more significantly.
-    - **Possible Values:** Float > 0. Typical values range from 1.2 to 2.0.
-    - **Default Value:** `1.5`
-    - **Rationale for Default:** A widely used, empirically effective value in many information retrieval scenarios.
-    - **Impact:** Fine-tunes the BM25 keyword scoring. Lower values might favor documents that simply *mention* a term, while higher values favor documents where the term appears *repeatedly*. Optimal values can be corpus-dependent and usually require experimentation and evaluation if the defaults aren't sufficient.
-    - **Environment Variable:** `SEMANTISCAN_BM25_K1`
-    - **CLI Flag:** `--bm25-k1 <VALUE>`
-- **`bm25_b`**
-    - **Purpose:** Tunes the BM25 algorithm's document length normalization component. Only relevant if `enable_hybrid_search` is `true`.
-    - **What it Does:** Passed as the `b` parameter when initializing `BM25Okapi`. It controls the degree to which longer documents are penalized compared to shorter documents containing the same query terms. `b=0` means no penalty, `b=1` means full normalization.
-    - **Possible Values:** Float between 0.0 and 1.0 inclusive.
-    - **Default Value:** `0.75`
-    - **Rationale for Default:** A standard, widely used value that provides significant normalization, generally preventing very long documents from dominating results simply due to having more words.
-    - **Impact:** Adjusts the influence of chunk length on the BM25 keyword score. If relevant code snippets tend to be very short, slightly increasing `b` might help. If relevant context is often found in longer chunks, slightly decreasing `b` might be beneficial. Tuning typically requires experimentation.
-    - **Environment Variable:** `SEMANTISCAN_BM25_B`
-    - **CLI Flag:** `--bm25-b <VALUE>`
+| Priority | Source | Example |
+|---|---|---|
+| 1 (lowest) | Package defaults | `llmcore/config/default_config.toml` |
+| 2 | User config file | `~/.config/llmcore/config.toml` |
+| 3 | Custom config file | `LLMCore.create(config_file_path="./project.toml")` |
+| 4 | Environment variables | `LLMCORE_SEMANTISCAN__DATABASE__PATH="/data/chroma"` |
+| 5 (highest) | Code / CLI overrides | `--top-k 20`, `config_overrides={…}` |
 
-### 6. `[logging]`
+### Standalone Mode
 
-This section controls how `semantiscan` logs information about its operations, essential for monitoring progress, diagnosing issues, and understanding internal behavior.
+| Priority | Source | Example |
+|---|---|---|
+| 1 (lowest) | Built-in defaults | `DEFAULT_CONFIG` in `config/loader.py` |
+| 2 | Config file | `./config.toml` or `~/.config/semantiscan/config.toml` |
+| 3 | Environment variables | `SEMANTISCAN_DATABASE_PATH="/data/chroma"` |
+| 4 (highest) | CLI flags / runtime overrides | `--db-path /data/chroma` |
 
-- **`log_level_console`**
-    - **Purpose:** Sets the *default* minimum severity level for messages displayed on the console (stdout/stderr) during runtime.
-    - **What it Does:** Filters messages shown directly to the user. Note: This default is typically overridden by the `--verbosity` CLI flag (`debug`, `verbose`, `normal`, `silent`), which provides more direct control over console output.
-    - **Possible Values:** String: `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`, `"CRITICAL"`. Levels are inclusive (e.g., `INFO` shows `INFO`, `WARNING`, `ERROR`, `CRITICAL`).
-    - **Default Value:** `"INFO"`
-    - **Rationale for Default:** Provides a good balance, showing key status messages (`INFO`) and problems (`WARNING`, `ERROR`, `CRITICAL`) without overwhelming the user with low-level details (`DEBUG`).
-    - **Impact:** Controls the default runtime output verbosity when no `--verbosity` flag is used.
-- **`log_file_enabled`**
-    - **Purpose:** Enables or disables writing detailed logs to a persistent file, separate from console output.
-    - **What it Does:** If `true`, the application configures a file handler that writes log messages (typically at a more verbose level like `DEBUG`) to a specified file.
-    - **Possible Values:** `true`, `false`.
-    - **Default Value:** `true`
-    - **Rationale for Default:** Ensures that detailed diagnostic information is captured and saved, which is invaluable for troubleshooting complex issues that might not be obvious from console output alone.
-    - **Impact:** Determines if persistent log files are created. Disabling this (`false`) means losing detailed trace information unless console verbosity is set to `DEBUG`.
-    - **Environment Variable:** `SEMANTISCAN_LOG_FILE_ENABLED`
-    - **CLI Flag:** `--no-log-file` (sets this to `false`)
-- **`log_directory`**
-    - **Purpose:** Specifies the filesystem directory where log files will be saved if file logging is enabled.
-    - **What it Does:** Sets the target directory for the file logging handler. The application process needs write permissions to this directory.
-    - **Possible Values:** String representing a valid filesystem path. Pydantic validates as `DirectoryPath`.
-    - **Default Value:** `"./semantiscan_logs"`
-    - **Rationale for Default:** Creates logs locally relative to where the command is run, making them easy to find during development or testing. Should ideally be overridden with a stable, absolute path (e.g., `/var/log/semantiscan`) for production or shared environments.
-    - **Impact:** Determines the storage location of log files. Ensure the path is appropriate and writable.
-    - **Environment Variable:** `SEMANTISCAN_LOG_DIRECTORY`
-    - **CLI Flag:** `--log-dir <PATH>`
-- **`log_filename_template`**
-    - **Purpose:** Defines the naming pattern for log files, allowing for unique names based on timestamps or other criteria.
-    - **What it Does:** Uses standard Python string formatting. A special `{timestamp}` variable (which is a `datetime.datetime` object) is available. You can use Python's `strftime` format codes after a colon within the braces to format the timestamp (e.g., `{timestamp:%Y-%m-%d_%H-%M-%S}`).
-    - **Possible Values:** String template.
-    - **Default Value:** `"semantiscan_run_{timestamp:%Y%m%d_%H%M%S}.log"`
-    - **Rationale for Default:** Creates a unique log file for each individual run of the application, timestamped down to the second, preventing logs from being overwritten and making it easy to isolate logs from specific runs.
-    - **Impact:** Controls how log files are named. You could change it for daily logs (`semantiscan_{timestamp:%Y%m%d}.log`), hourly logs, or include other variables if the logging setup were extended.
-    - **Environment Variable:** `SEMANTISCAN_LOG_FILENAME_TEMPLATE`
-    - **CLI Flag:** `--log-filename <TEMPLATE>`
-- **`log_level_file`**
-    - **Purpose:** Sets the minimum severity level for messages written specifically to the log *file*, independent of the console level.
-    - **What it Does:** Filters messages saved to the file. This is often set to a more verbose level (like `DEBUG`) than the console to capture maximum detail for later analysis, even if the console output is kept clean (`INFO` or `WARNING`).
-    - **Possible Values:** String: `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`, `"CRITICAL"`.
-    - **Default Value:** `"DEBUG"`
-    - **Rationale for Default:** Captures the maximum amount of available information in the log file, which is essential for effective troubleshooting and understanding the application's internal steps.
-    - **Impact:** Controls the verbosity and consequently the size of the log files. Setting it higher reduces log file size but omits potentially useful debugging information.
-    - **Environment Variable:** `SEMANTISCAN_LOG_LEVEL_FILE`
-    - **CLI Flag:** `--log-level-file <LEVEL>`
-- **`log_format`**
-    - **Purpose:** Defines the layout and content of each log message written to the *file*.
-    - **What it Does:** Uses Python's standard `logging.Formatter` format codes to structure the log entries. See Python's logging documentation for all available codes.
-    - **Possible Values:** String containing valid Python logging format codes. Common codes include:
-        - `%(asctime)s`: Timestamp.
-        - `%(levelname)s`: Log level name (e.g., DEBUG, INFO).
-        - `%(name)s`: Name of the logger (usually the module path).
-        - `%(message)s`: The actual log message.
-        - `%(filename)s`: Source file where the log occurred.
-        - `%(lineno)d`: Line number in the source file.
-        - `%(funcName)s`: Function name where the log occurred.
-    - **Default Value:** `"%(asctime)s [%(levelname)-8s] %(name)-25s - %(message)s (%(filename)s:%(lineno)d)"`
-    - **Rationale for Default:** Provides a comprehensive set of information for each log entry: when it happened, its severity, which part of the code generated it, the message itself, and the precise source location. The formatting (`-8s`, `-25s`) helps align columns for readability.
-    - **Impact:** Changes the appearance and information content of log file entries. You can customize it to be simpler or include different details based on your needs.
+---
 
-### 7. `[discovery]`
+## 3. Database (Vector Store)
 
-This section configures how `semantiscan` finds files to process during the `ingest` command, including how to handle standard and custom exclusions.
+Controls the vector database where code chunk embeddings are stored and queried.
 
-- **`use_gitignore`**
-    - **Purpose:** Allows `semantiscan` to automatically respect the exclusion rules defined in standard `.gitignore` files found within the codebase directory being scanned.
-    - **What it Does:** If `true` and the `gitignorefile` Python library is installed, the file discovery process will parse `.gitignore` files encountered during the directory walk and skip any files or directories that match the ignore patterns.
-    - **Possible Values:** `true`, `false`.
-    - **Default Value:** `true`
-    - **Rationale for Default:** This behavior aligns with the common expectations of developers and tools operating on Git repositories. It prevents the accidental ingestion of files explicitly ignored by the project maintainers (like build artifacts, dependencies, local configurations, sensitive files).
-    - **Impact:** Significantly affects which files are included in the ingestion process. Setting to `false` will likely include many irrelevant files, potentially polluting the vector store and increasing processing time/cost. Requires the `gitignorefile` library (`pip install gitignorefile`).
-    - **Environment Variable:** `SEMANTISCAN_USE_GITIGNORE`
-    - **CLI Flag:** `--use-gitignore` / `--no-gitignore`
-- **`excluded_dirs`**
-    - **Purpose:** Provides a mechanism to explicitly exclude specific directory *names* globally during file discovery, regardless of their location in the directory tree and in addition to `.gitignore` rules.
-    - **What it Does:** The file discovery process checks the name of each directory encountered against this list. If a directory's name matches any string in the list, that directory (and all its contents) will be skipped and not traversed further.
-    - **Possible Values:** List of strings (directory names, case-sensitive match on the name itself, not the full path).
-    - **Default Value:** `['__pycache__', 'node_modules', 'build', 'dist', 'venv', '.venv']`
-    - **Rationale for Default:** Includes common directory names associated with Python bytecode, Node.js dependencies, build outputs, and Python virtual environments, which are generally not useful for codebase understanding via RAG.
-    - **Impact:** Prevents specified directories and their contents from being scanned or ingested. Useful for ensuring certain standard (or project-specific) directories containing non-source material are always ignored, even if not listed in `.gitignore`.
-    - **Environment Variable:** `SEMANTISCAN_EXCLUDED_DIRS` (Provide as a comma-separated string, e.g., `"dir1,dir2,target"`)
-- **`excluded_files`**
-    - **Purpose:** Provides a mechanism to explicitly exclude specific file *names* globally during file discovery, regardless of their location and in addition to `.gitignore` rules.
-    - **What it Does:** The file discovery process checks the name of each file encountered against this list. If a file's name matches any string in the list, that file will be skipped.
-    - **Possible Values:** List of strings (file names, case-sensitive match on the name itself, not the full path).
-    - **Default Value:** `[]` (empty list)
-    - **Rationale for Default:** By default, no specific files are excluded via this mechanism; exclusion primarily relies on `.gitignore` and `excluded_dirs`. This allows users to add specific file exclusions if needed without overriding the defaults.
-    - **Impact:** Prevents specific, named files from being ingested, wherever they might appear in the scanned directory tree. Useful for ignoring particular configuration files, temporary files, or system files (like `.DS_Store`) that might not be covered by `.gitignore` or `excluded_dirs`.
-    - **Environment Variable:** `SEMANTISCAN_EXCLUDED_FILES` (Provide as a comma-separated string, e.g., `".DS_Store,config.local"`)
+```toml
+[semantiscan.database]
+type = "chromadb"                          # Vector database backend
+path = "~/.llmcore/chroma_db"             # Storage path for ChromaDB
+collection_name = "default_semantiscan"    # Default collection name
+```
 
+### Parameters
+
+**`type`** — Backend type.
+
+- Values: `"chromadb"` (currently supported), `"pgvector"` (via llmcore storage layer)
+- Default: `"chromadb"`
+- ChromaDB is embedded and requires zero external setup. For pgvector, configure `[storage.vector.pgvector]` in the llmcore section and use the llmcore adapter.
+
+**`path`** — Filesystem path for ChromaDB persistent storage.
+
+- Default: `"~/.llmcore/chroma_db"`
+- Tilde (`~`) is expanded at runtime. The directory is created if it does not exist.
+- For unified deployments, this should match llmcore's `[storage.vector.chromadb]` path to share a single ChromaDB instance.
+- CLI flag: `--db-path <PATH>` · Env: `SEMANTISCAN_DATABASE_PATH`
+
+**`collection_name`** — Default collection within the vector store.
+
+- Default: `"default_semantiscan"`
+- Collections isolate data. Use different names for different codebases or experiments.
+- Naming convention: `{scope}_{project}[_{variant}]` (e.g. `semantiscan_myapp`, `semantiscan_myapp_v2`).
+- A collection is bound to the embedding model used during ingestion. Switching models requires a new collection or re-indexing.
+- Env: `SEMANTISCAN_DB_COLLECTION_NAME`
+
+---
+
+## 4. Metadata Store
+
+Optional external relational database for rich metadata that is too large or structured for the vector store (Git commit info, file history, ingestion state).
+
+```toml
+[semantiscan.metadata_store]
+enable = false                                      # Enable/disable
+type = "sqlite"                                     # "sqlite" or "postgresql"
+path = "~/.local/share/semantiscan/metadata.db"     # SQLite path
+connection_string = ""                              # PostgreSQL connection string
+table_name = "chunk_metadata"                       # Chunk metadata table
+ingestion_log_table_name = "ingestion_log"          # Ingestion state tracking
+file_history_table_name = "file_history"            # File change tracking
+```
+
+### Parameters
+
+**`enable`** — Whether to activate the metadata store.
+
+- Default: `false`
+- Required for: Git-aware ingestion modes (`historical`, `historical_delta`, `incremental`), commit analysis, and enriching retrieval results with commit metadata.
+
+**`type`** — Backend type.
+
+- Values: `"sqlite"`, `"postgresql"`
+- SQLite is self-contained. PostgreSQL support is available for production multi-user deployments.
+
+**`path`** — SQLite database file path. Required when `type = "sqlite"` and `enable = true`.
+
+**`connection_string`** — PostgreSQL connection URI. Required when `type = "postgresql"` and `enable = true`.  
+Format: `postgresql://user:password@host:port/dbname`
+
+**`table_name`** — Table for storing enriched chunk metadata (authors, commit messages, blame info).
+
+**`ingestion_log_table_name`** — Table for tracking per-repo/branch ingestion state (commit hashes, timestamps). Enables incremental ingestion to resume where it left off.
+
+**`file_history_table_name`** — Table for per-file change tracking in `historical_delta` mode.
+
+---
+
+## 5. Embeddings
+
+Defines which embedding models are available and which one is active. Semantiscan uses these models to convert text chunks into vector representations for similarity search.
+
+When integrated with llmcore, actual embedding generation is delegated to llmcore's `EmbeddingManager`. The settings here identify model configurations and their parameters.
+
+```toml
+[semantiscan.embeddings]
+default_model = "sentence_transformer_local"    # Active model key
+
+[semantiscan.embeddings.models.sentence_transformer_local]
+provider = "sentence-transformers"
+model_name = "all-MiniLM-L6-v2"
+device = "cpu"                      # "cpu" | "cuda" | "mps"
+max_request_tokens = 8000
+base_url = ""
+tokenizer_name = ""
+uses_doc_query_prefixes = false
+query_prefix = ""
+document_prefix = ""
+
+[semantiscan.embeddings.models.openai_ada]
+provider = "openai"
+model_name = "text-embedding-ada-002"
+device = "cpu"
+api_key_env = "OPENAI_API_KEY"
+max_request_tokens = 8000
+base_url = ""
+tokenizer_name = "cl100k_base"
+uses_doc_query_prefixes = false
+query_prefix = ""
+document_prefix = ""
+
+[semantiscan.embeddings.models.openai_large]
+provider = "openai"
+model_name = "text-embedding-3-large"
+device = "cpu"
+api_key_env = "OPENAI_API_KEY"
+max_request_tokens = 8000
+base_url = ""
+tokenizer_name = "cl100k_base"
+uses_doc_query_prefixes = false
+query_prefix = ""
+document_prefix = ""
+
+[semantiscan.embeddings.models.ollama_nomic]
+provider = "ollama"
+model_name = "nomic-embed-text:latest"
+device = "cpu"
+api_key_env = ""
+max_request_tokens = 2048
+base_url = "http://localhost:11434"
+tokenizer_name = ""
+uses_doc_query_prefixes = false
+query_prefix = ""
+document_prefix = ""
+```
+
+### Top-Level
+
+**`default_model`** — Key referencing one of the entries in `embeddings.models.*`.
+
+- Default: `"sentence_transformer_local"`
+- Must exactly match a defined model key. Validated at startup.
+- Changing this after ingestion will cause dimension mismatches unless you re-index into a new collection.
+- CLI flag: `--embedding-model <KEY>` · Env: `SEMANTISCAN_EMBEDDING_MODEL`
+
+### Per-Model Settings
+
+**`provider`** — Backend responsible for generating embeddings.
+
+- Values: `"sentence-transformers"` (local HuggingFace), `"openai"`, `"ollama"`, `"google"`
+- Determines library dependencies, cost profile, and latency characteristics.
+
+**`model_name`** — Identifier passed to the provider to load the correct model.
+
+- Examples: `"all-MiniLM-L6-v2"`, `"text-embedding-3-large"`, `"nomic-embed-text:latest"`
+
+**`device`** — Hardware target for local models (`sentence-transformers` only).
+
+- Values: `"cpu"`, `"cuda"` (NVIDIA GPU), `"mps"` (Apple Silicon)
+- Default: `"cpu"`
+- GPU dramatically accelerates embedding generation for large codebases.
+
+**`api_key_env`** — Name of the environment variable containing the API key (for cloud providers).
+
+- Example: `"OPENAI_API_KEY"` — semantiscan reads `os.environ["OPENAI_API_KEY"]` at runtime.
+
+**`max_request_tokens`** — Maximum token payload per embedding batch request.
+
+- Default: `8000`
+- Also serves as the threshold for sub-chunking: any initial chunk exceeding this token count is automatically split using the `SubChunker`.
+- Set this to match or stay below your model's maximum input token limit.
+
+**`base_url`** — API endpoint URL (for Ollama or custom OpenAI-compatible endpoints).
+
+- Default: `""` (uses provider's standard endpoint)
+- Ollama default: `"http://localhost:11434"`
+
+**`tokenizer_name`** — Explicit tiktoken encoding name for accurate token counting.
+
+- Example: `"cl100k_base"` for OpenAI models
+- If empty, semantiscan falls back to heuristic estimation (chars / 4).
+
+**`uses_doc_query_prefixes`** — Whether the model requires different text prefixes for documents vs. queries (e.g. E5, BGE models).
+
+- If `true`, `query_prefix` and `document_prefix` are prepended automatically.
+
+### Dimension Reference
+
+| Model | Dimensions | Provider |
+|---|---|---|
+| all-MiniLM-L6-v2 | 384 | sentence-transformers |
+| text-embedding-ada-002 | 1536 | OpenAI |
+| text-embedding-3-small | 1536 | OpenAI |
+| text-embedding-3-large | 3072 | OpenAI |
+| nomic-embed-text | 768 | Ollama |
+| text-embedding-004 | 768 | Google |
+
+---
+
+## 6. Chunking
+
+Controls how source files are parsed and split into chunks during ingestion. Effective chunking is the foundation of RAG quality — chunks should be semantically coherent, appropriately sized, and preserve code structure boundaries.
+
+Semantiscan supports four strategy types, selected per file extension:
+
+| Type | Key Field | Best For | Dependencies |
+|---|---|---|---|
+| **ANTLR** | `grammar` + `entry_points` | Source code with available grammars | ANTLR4 + JRE |
+| **Tree-sitter** | (built-in language detection) | Source code (100+ languages) | `tree-sitter-languages` |
+| **Format** | `parser` | Structured data (YAML, JSON, TOML, XML) | `pyyaml`, stdlib |
+| **Agnostic** | `method` | Plain text, Markdown, logs, RST | — |
+
+```toml
+[semantiscan.chunking]
+default_strategy = "RecursiveSplitter"          # Fallback for unrecognized extensions
+
+# ── ANTLR strategies (syntax-aware) ────────────────────────────────
+[semantiscan.chunking.strategies.python_code]
+extensions = [".py", ".pyw"]
+grammar = "Python3"
+entry_points = ["funcdef", "async_funcdef", "classdef", "decorated"]
+parser = ""
+method = ""
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.java_code]
+extensions = [".java"]
+grammar = "Java"
+entry_points = ["methodDeclaration", "classDeclaration", "interfaceDeclaration"]
+parser = ""
+method = ""
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.cpp_code]
+extensions = [".cpp", ".cc", ".cxx", ".hpp", ".h", ".hxx"]
+grammar = "CPP14"
+entry_points = ["functionDefinition", "classSpecifier"]
+parser = ""
+method = ""
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.go_code]
+extensions = [".go"]
+grammar = "Golang"
+entry_points = ["functionDecl", "methodDecl", "typeSpec"]
+parser = ""
+method = ""
+strategy_sequence = []
+hybrid_content = false
+
+# ── Format strategies (structure-aware) ────────────────────────────
+[semantiscan.chunking.strategies.yaml_format]
+extensions = [".yaml", ".yml"]
+grammar = ""
+entry_points = []
+parser = "PyYAML"
+method = ""
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.json_format]
+extensions = [".json"]
+grammar = ""
+entry_points = []
+parser = "json"
+method = ""
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.toml_format]
+extensions = [".toml"]
+grammar = ""
+entry_points = []
+parser = "tomli"
+method = ""
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.xml_format]
+extensions = [".xml"]
+grammar = ""
+entry_points = []
+parser = "xml.etree.ElementTree"
+method = ""
+strategy_sequence = []
+hybrid_content = false
+
+# ── Agnostic strategies (text-based) ──────────────────────────────
+[semantiscan.chunking.strategies.markdown_agnostic]
+extensions = [".md", ".markdown"]
+grammar = ""
+entry_points = []
+parser = ""
+method = "RecursiveSplitter"
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.text_agnostic]
+extensions = [".txt"]
+grammar = ""
+entry_points = []
+parser = ""
+method = "RecursiveSplitter"
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.logs_agnostic]
+extensions = [".log"]
+grammar = ""
+entry_points = []
+parser = ""
+method = "LineSplitter"
+strategy_sequence = []
+hybrid_content = false
+
+[semantiscan.chunking.strategies.rst_agnostic]
+extensions = [".rst"]
+grammar = ""
+entry_points = []
+parser = ""
+method = "RecursiveSplitter"
+strategy_sequence = []
+hybrid_content = false
+
+# ── Chunking method parameters ────────────────────────────────────
+[semantiscan.chunking.parameters.RecursiveSplitter]
+chunk_size = 1000           # Target chunk size (characters)
+chunk_overlap = 150         # Overlap between consecutive chunks
+
+[semantiscan.chunking.parameters.LineSplitter]
+lines_per_chunk = 50        # Lines per chunk
+
+[semantiscan.chunking.parameters.SubChunker]
+chunk_size = 500            # Size for sub-chunking oversized chunks
+chunk_overlap = 50          # Overlap for sub-chunks
+```
+
+### Top-Level
+
+**`default_strategy`** — Fallback chunking method for files whose extension does not match any defined strategy.
+
+- Default: `"RecursiveSplitter"`
+- Must reference a method name whose parameters are defined in `[chunking.parameters.*]`.
+
+### Per-Strategy Fields
+
+Each strategy entry under `[chunking.strategies.<name>]` requires exactly one of `grammar`, `parser`, or `method` to identify the strategy type.
+
+**`extensions`** — List of file extensions (with leading dot) this strategy handles.
+
+- Case-insensitive matching is applied internally.
+- Overlapping extensions across strategies may lead to unpredictable behavior; keep extensions unique.
+
+**`grammar`** — ANTLR grammar name for syntax-aware parsing.
+
+- Requires `entry_points` to be non-empty.
+- Requires ANTLR4 setup: Java Runtime, ANTLR JAR, and running `scripts/build_antlr_parsers.py` for the grammar.
+- Produces high-quality semantic chunks aligned to function, class, and method boundaries.
+
+**`entry_points`** — ANTLR parser rule names identifying chunk boundaries.
+
+- Must match rule names in the corresponding `.g4` grammar file (case-sensitive).
+- Common examples: `funcdef`, `classdef` (Python), `methodDeclaration`, `classDeclaration` (Java).
+
+**`parser`** — Format-aware parser for structured data files.
+
+- Values: `"PyYAML"`, `"json"`, `"tomli"`, `"xml.etree.ElementTree"`
+
+**`method`** — Agnostic text-splitting method.
+
+- Values: `"RecursiveSplitter"`, `"LineSplitter"`, `"WholeFile"`
+- Uses parameters from the corresponding `[chunking.parameters.<method>]` section.
+
+**`hybrid_content`** — Whether this file type may contain mixed content (e.g. Markdown with embedded code). Reserved for future use.
+
+**`strategy_sequence`** — Ordered list of strategies to try in sequence. Reserved for advanced chaining.
+
+### Method Parameters
+
+**RecursiveSplitter** — Splits on semantic separators (`\n\n`, `\n`, ` `) while staying below the target size.
+
+- `chunk_size` (default: `1000`): target chunk size in characters.
+- `chunk_overlap` (default: `150`): characters duplicated between consecutive chunks for context continuity.
+
+**LineSplitter** — Groups a fixed number of lines per chunk.
+
+- `lines_per_chunk` (default: `50`): suitable for log files and line-oriented data.
+
+**SubChunker** — Secondary splitter invoked automatically when any strategy produces a chunk exceeding `max_request_tokens`.
+
+- `chunk_size` (default: `500`): target for the resulting sub-chunks. Set significantly below `max_request_tokens`.
+- `chunk_overlap` (default: `50`): maintains context continuity within the split.
+
+### Tree-sitter Chunking
+
+In addition to the ANTLR-based strategies configured above, semantiscan includes a tree-sitter chunking engine (`semantiscan/core/chunking/strategies/treesitter.py`) that supports 100+ programming languages via the `tree-sitter-languages` package without requiring external grammar setup. Tree-sitter chunking:
+
+- Respects AST boundaries (never splits mid-function/class)
+- Associates docstrings and comments with their parent symbols
+- Handles nested structures (methods within classes)
+- Falls back gracefully for unsupported languages
+
+Tree-sitter is used by the protocol-based API (`semantiscan.chunking.get_chunker()`) and can be selected via `strategy="tree_sitter"` in the Phase 1+ API. The ANTLR-based strategies defined in TOML remain available for the legacy pipeline API.
+
+---
+
+## 7. Ingestion
+
+Controls the ingestion pipeline: parallel embedding, batch sizes, and Git-aware modes.
+
+```toml
+[semantiscan.ingestion]
+embedding_workers = 4       # Parallel workers for embedding generation
+batch_size = 100            # Chunks processed per parallel batch
+
+[semantiscan.ingestion.git]
+enabled = false                    # Enable Git-aware ingestion
+default_ref = "main"               # Default branch
+ingestion_mode = "snapshot"        # snapshot | historical | historical_delta | incremental
+historical_start_ref = ""          # Starting ref for historical modes
+enable_commit_analysis = false     # Extract commit metadata (authors, messages)
+enable_commit_llm_analysis = false # Use LLM to summarize commit messages
+commit_llm_provider_key = ""       # LLM provider for commit analysis
+commit_llm_prompt_template = ""    # Custom prompt template for commit analysis
+commit_message_filter_regex = []   # Regex patterns to exclude commits
+```
+
+### Top-Level
+
+**`embedding_workers`** — Number of parallel workers for embedding generation.
+
+- Default: `4`
+- Increase for faster ingestion on multi-core machines. For API-based embeddings, consider rate limits.
+
+**`batch_size`** — Number of chunks processed in each parallel batch.
+
+- Default: `100`
+- Larger batches improve throughput but increase memory usage.
+
+### Git Settings
+
+**`enabled`** — Activate Git-aware ingestion. Requires the target path to be a Git repository.
+
+- Requires the metadata store to be enabled for modes other than `snapshot`.
+
+**`ingestion_mode`** — How Git history is handled during ingestion.
+
+| Mode | Behavior | Metadata Store Required |
+|---|---|---|
+| `snapshot` | Index the working tree as-is (latest files only) | No |
+| `incremental` | Index only files changed since last ingestion | Yes |
+| `historical` | Walk full commit history, index each state | Yes |
+| `historical_delta` | Like historical but only tracks file-level diffs | Yes |
+
+**`default_ref`** — Git branch or ref to use as the starting point.
+
+**`enable_commit_analysis`** — Extract commit-level metadata (author, date, message) and associate it with indexed chunks.
+
+**`enable_commit_llm_analysis`** — Use an LLM to generate summaries/analysis of commit messages. Requires `commit_llm_provider_key` to reference a valid provider in `[semantiscan.llm.providers.*]`.
+
+---
+
+## 8. LLM (Query Answering)
+
+Configures the Large Language Model used for the `ask` command (answer synthesis from retrieved context) and optional features like query rewriting and commit analysis.
+
+When integrated with llmcore, LLM calls are delegated to llmcore's provider system (with `enable_rag=False` for the external RAG pattern). The settings here specify which provider configuration to use.
+
+```toml
+[semantiscan.llm]
+default_provider = "ollama_llama3"
+prompt_template_path = ""
+enable_query_rewriting = false
+query_rewrite_provider_key = ""
+show_sources_in_text = true
+tokenizer_name = ""
+context_buffer = 200
+
+[semantiscan.llm.providers.ollama_llama3]
+provider = "ollama"
+model_name = "llama3:8b"
+base_url = "http://localhost:11434"
+api_key_env = ""
+tokenizer_name = ""
+context_buffer = 250
+[semantiscan.llm.providers.ollama_llama3.parameters]
+temperature = 0.5
+num_ctx = 4096
+top_p = 0.9
+```
+
+### Top-Level
+
+**`default_provider`** — Key referencing an entry in `llm.providers.*`.
+
+- Default: `"ollama_llama3"` (prioritizes local execution, no API costs)
+- CLI flag: `--llm-provider <KEY>` · Env: `SEMANTISCAN_LLM_PROVIDER`
+
+**`prompt_template_path`** — Path to a custom Jinja2/TOML prompt template file. If empty, the built-in template is used. See [docs/template_guide.md](template_guide.md).
+
+**`enable_query_rewriting`** — Rewrite the user's query before retrieval using an LLM. Can improve retrieval quality by expanding or reformulating vague queries.
+
+**`query_rewrite_provider_key`** — Provider key for query rewriting (separate from the answering provider). If empty, uses `default_provider`.
+
+**`show_sources_in_text`** — Include source file paths and line numbers in the generated answer text.
+
+**`tokenizer_name`** — Tiktoken encoding for prompt token counting. Used to truncate context to fit the LLM's context window.
+
+**`context_buffer`** — Safety margin (in tokens) subtracted from the LLM's context window limit when assembling the prompt. Prevents truncation errors from token-counting inaccuracies.
+
+- Default: `200`
+
+### Per-Provider Settings
+
+**`provider`** — Backend type. Values: `"ollama"`, `"openai"`.
+
+**`model_name`** — Model identifier passed to the provider API.
+
+**`base_url`** — API endpoint (Ollama or custom OpenAI-compatible).
+
+**`api_key_env`** — Environment variable name containing the API key.
+
+**`parameters`** — Provider-specific generation parameters:
+
+- `temperature` (float, 0.0–1.0+): controls randomness. Lower = more focused.
+- `num_ctx` (int, Ollama): context window size in tokens.
+- `max_tokens` (int, OpenAI): maximum generated response tokens.
+- `top_p` (float): nucleus sampling threshold.
+
+---
+
+## 9. Retrieval
+
+Controls how relevant chunks are found and ranked during queries. Settings below are validated by `AppConfig` → `RetrievalConfig`.
+
+```toml
+# (In standalone config_models.py / legacy pipeline config)
+[retrieval]
+top_k = 7                         # Max chunks to retrieve
+enable_hybrid_search = false      # Combine vector + BM25
+bm25_k1 = 1.5                    # BM25 term frequency scaling
+bm25_b = 0.75                    # BM25 document length normalization
+```
+
+### Parameters
+
+**`top_k`** — Number of candidate chunks retrieved before context-window truncation.
+
+- Default: `7`
+- Higher values increase recall but may exceed LLM context limits.
+- CLI flag: `--top-k <N>` · Env: `SEMANTISCAN_RETRIEVAL_TOP_K`
+
+**`enable_hybrid_search`** — Augment vector similarity with BM25 keyword scoring.
+
+- Default: `false`
+- When enabled, both a vector search and a BM25 search are performed, and results are fused via Reciprocal Rank Fusion (RRF).
+- Requires the `rank-bm25` library (included in core dependencies).
+- Particularly helpful for queries containing specific identifiers, variable names, or acronyms.
+- CLI flag: `--hybrid-search` / `--no-hybrid-search`
+
+**`bm25_k1`** — BM25 term frequency saturation parameter.
+
+- Default: `1.5` (standard IR value)
+- Higher values give more weight to repeated terms.
+
+**`bm25_b`** — BM25 document length normalization.
+
+- Default: `0.75`
+- `0` = no length penalty, `1` = full normalization.
+
+### Advanced Retrieval (Protocol-Based API)
+
+The protocol-based retrieval layer (`semantiscan/retrieval/`) supports additional strategies configured programmatically:
+
+| Strategy | Class | Description |
+|---|---|---|
+| `"vector"` / `"dense"` | `VectorRetriever` | Embedding similarity search |
+| `"sparse"` | `SparseRetriever` | BM25 keyword scoring |
+| `"hybrid"` | `HybridRetriever` | Vector + BM25 with RRF |
+| `"hyde"` | `HyDERetriever` | Hypothetical Document Embeddings |
+| `"multi_query"` | `MultiQueryRetriever` | LLM query expansion + RRF fusion |
+
+Strategies are created via `semantiscan.retrieval.get_retriever(strategy, ...)` and can be composed with reranking (`LLMReranker`, cross-encoder) and cross-collection search.
+
+---
+
+## 10. Logging
+
+Logging in unified mode is handled by llmcore's `[logging]` section. The `semantiscan` component log level is controlled by:
+
+```toml
+[logging.components]
+semantiscan = "INFO"    # DEBUG | INFO | WARNING | ERROR | CRITICAL
+```
+
+In standalone mode, semantiscan has its own logging configuration:
+
+```toml
+[logging]
+log_level_console = "INFO"
+log_file_enabled = true
+log_directory = "./semantiscan_logs"
+log_filename_template = "semantiscan_run_{timestamp:%Y%m%d_%H%M%S}.log"
+log_level_file = "DEBUG"
+log_format = "%(asctime)s [%(levelname)-8s] %(name)-25s - %(message)s (%(filename)s:%(lineno)d)"
+```
+
+**`log_level_console`** — Default console verbosity. Overridden by `--verbose`/`--quiet` CLI flags.
+
+**`log_file_enabled`** — Whether to write log files. CLI flag: `--no-log-file`
+
+**`log_directory`** — Where log files are written. CLI flag: `--log-dir <PATH>`
+
+**`log_filename_template`** — Python format string with a `{timestamp}` variable (datetime object). Supports strftime codes.
+
+**`log_level_file`** — File logging verbosity. Typically set to `DEBUG` for full diagnostics.
+
+**`log_format`** — Python `logging.Formatter` format string for file entries.
+
+---
+
+## 11. Discovery
+
+Controls how semantiscan discovers files during the `ingest` command.
+
+```toml
+[discovery]
+use_gitignore = true
+excluded_dirs = ["__pycache__", "node_modules", "build", "dist", "venv", ".venv"]
+excluded_files = []
+```
+
+**`use_gitignore`** — Respect `.gitignore` patterns during file discovery.
+
+- Default: `true`
+- Requires the `gitignore-parser` library (included in core dependencies).
+- Prevents accidental ingestion of build artifacts, dependencies, and secrets.
+
+**`excluded_dirs`** — Directory names to skip globally (name-only matching, not full path).
+
+- Applied in addition to `.gitignore` rules.
+
+**`excluded_files`** — File names to skip globally.
+
+- Useful for patterns not covered by `.gitignore` (e.g. `.DS_Store`, `config.local`).
+
+---
+
+## 12. Environment Variables
+
+### Unified Mode (llmcore + confy)
+
+All `[semantiscan]` settings can be overridden using environment variables with the `LLMCORE_` prefix. Use double underscores (`__`) to represent TOML nesting:
+
+```bash
+# Database
+export LLMCORE_SEMANTISCAN__DATABASE__PATH="/data/chroma"
+export LLMCORE_SEMANTISCAN__DATABASE__COLLECTION_NAME="my_project"
+
+# Embeddings
+export LLMCORE_SEMANTISCAN__EMBEDDINGS__DEFAULT_MODEL="openai_large"
+
+# Ingestion
+export LLMCORE_SEMANTISCAN__INGESTION__EMBEDDING_WORKERS="8"
+export LLMCORE_SEMANTISCAN__INGESTION__BATCH_SIZE="200"
+
+# Retrieval
+export LLMCORE_SEMANTISCAN__RETRIEVAL__TOP_K="15"
+
+# API keys (standard names, also recognized by llmcore)
+export OPENAI_API_KEY="sk-..."
+export ANTHROPIC_API_KEY="sk-ant-..."
+export GOOGLE_API_KEY="..."
+```
+
+### Standalone Mode
+
+Environment variables use the `SEMANTISCAN_` prefix with single underscores:
+
+```bash
+export SEMANTISCAN_DATABASE_PATH="/data/chroma"
+export SEMANTISCAN_DB_COLLECTION_NAME="my_project"
+export SEMANTISCAN_EMBEDDING_MODEL="openai_large"
+export SEMANTISCAN_RETRIEVAL_TOP_K="15"
+export SEMANTISCAN_LLM_PROVIDER="openai_gpt4o"
+export SEMANTISCAN_USE_GITIGNORE="true"
+export SEMANTISCAN_EXCLUDED_DIRS="__pycache__,node_modules,target"
+```
+
+---
+
+## 13. CLI Flag Overrides
+
+The CLI provides flags that override all other configuration sources for the current run:
+
+| Flag | Affects | Example |
+|---|---|---|
+| `--config <PATH>` | Config file | `--config ./project.toml` |
+| `--collection/-c <NAME>` | Active collection | `-c my_project` |
+| `--db-path <PATH>` | Database path | `--db-path /data/chroma` |
+| `--embedding-model <KEY>` | Embedding model | `--embedding-model openai_large` |
+| `--provider <KEY>` | LLM provider override | `--provider openai` |
+| `--model <NAME>` | LLM model override | `--model gpt-4o` |
+| `--top-k <N>` | Retrieval top-k | `--top-k 20` |
+| `--hybrid-search` | Enable hybrid search | `--hybrid-search` |
+| `--verbose/-v` | Console verbosity | `-vv` (DEBUG level) |
+| `--quiet/-q` | Suppress output | `--quiet` |
+| `--json` | JSON output format | `--json` |
+| `--no-color` | Disable colour output | `--no-color` |
+
+---
+
+## 14. Migration Guide
+
+### From Pre-0.9 (Standalone CLI) to 0.23.x
+
+1. **Configuration location**: Move settings from standalone `semantiscan/config.toml` to llmcore's `~/.config/llmcore/config.toml` under the `[semantiscan]` prefix:
+
+   ```toml
+   # Old: semantiscan/config.toml
+   [database]
+   path = "/my/path"
+
+   # New: ~/.config/llmcore/config.toml
+   [semantiscan.database]
+   path = "/my/path"
+   ```
+
+2. **CLI restored**: The CLI has been re-added in v0.23.x. Install with `pip install semantiscan[cli]`.
+
+3. **ANTLR still supported**: ANTLR grammars continue to work alongside the new tree-sitter support. Tree-sitter requires no external setup.
+
+4. **Async API**: The new public API (`semantiscan.api`) is async-first. Synchronous wrappers (`retrieve_sync`, `ask_sync`, `index_codebase_sync`) are available.
+
+5. **Protocol adapters**: LLM, embedding, and storage backends are now injected via protocols. Use `create_adapters_from_llmcore()` for llmcore integration or standalone adapters for independent use.
+
+6. **Embeddings path**: Ensure `[semantiscan.database.path]` matches llmcore's `[storage.vector.chromadb.path]` to share a single ChromaDB instance.
+
+### From 0.9.x (Library-Only) to 0.23.x
+
+1. **CLI re-added**: `semantiscan ingest`, `semantiscan ask`, etc. are available again.
+2. **New commands**: `structure`, `deps`, `eval`, `stats`, `prompt` are new or restored.
+3. **No breaking changes** to `IngestionPipeline` and `QueryPipeline` APIs — they still accept `AppConfig`.
+4. **New API surface**: `semantiscan.api` module with `retrieve()`, `ask()`, `index_codebase()`, etc.
+
+---
+
+## 15. Validation Rules & Cross-Section Dependencies
+
+Semantiscan validates configuration at startup. The following rules are enforced:
+
+### Existence Checks
+- `embeddings.default_model` must match a key in `embeddings.models.*`.
+- `llm.default_provider` must match a key in `llm.providers.*`.
+
+### Conditional Requirements
+- `metadata_store.enable = true` with `type = "sqlite"` → `path` must be non-empty.
+- `metadata_store.enable = true` with `type = "postgresql"` → `connection_string` must be non-empty.
+- `ingestion.git.ingestion_mode` in `{historical, historical_delta, incremental}` → `metadata_store.enable` must be `true`.
+- `ingestion.git.enable_commit_llm_analysis = true` → `commit_llm_provider_key` must reference a valid provider.
+
+### Embedding-Collection Binding
+- A collection is bound to the embedding model (and its dimension) used during ingestion. Querying a collection with a different model will produce incorrect results or errors. Switching models requires re-indexing into a new collection.
+
+### Weights Constraint (Planned Retrieval Config)
+- `retrieval.hybrid.semantic_weight + keyword_weight` must equal `1.0`.
