@@ -11,7 +11,7 @@ is provided by the parent application (llmchat) via llmcore's unified config.
 
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import (
     BaseModel,
@@ -197,9 +197,19 @@ class MetadataStoreConfig(BaseModel):
 class EmbeddingModelConfig(BaseModel):
     """Configuration for a single embedding model."""
 
+    # Providers natively supported by EmbeddingManager.  Other providers
+    # (google, cohere, mistral, …) should be routed through the llmcore
+    # adapter embedding path instead.
+    SUPPORTED_PROVIDERS: ClassVar[frozenset[str]] = frozenset(
+        {"sentence-transformers", "openai", "ollama"}
+    )
+
     provider: str = Field(
         ...,
-        description="Embedding provider (sentence-transformers, openai, google, etc.)",
+        description=(
+            "Embedding provider.  Supported: sentence-transformers, openai, ollama.  "
+            "Other providers (google, cohere, …) require the llmcore adapter path."
+        ),
     )
     model_name: str = Field(..., description="Name of the specific embedding model")
     device: str = Field("cpu", description="Device for local models (cpu, cuda, mps)")
@@ -217,6 +227,18 @@ class EmbeddingModelConfig(BaseModel):
     )
     query_prefix: str | None = Field(None, description="Prefix to prepend to query texts")
     document_prefix: str | None = Field(None, description="Prefix to prepend to document texts")
+
+    @field_validator("provider")
+    @classmethod
+    def validate_provider(cls, v: str) -> str:
+        """Reject providers that EmbeddingManager cannot handle."""
+        if v not in cls.SUPPORTED_PROVIDERS:
+            raise ValueError(
+                f"Unsupported embedding provider '{v}'.  "
+                f"Supported: {sorted(cls.SUPPORTED_PROVIDERS)}.  "
+                f"For other providers use the llmcore adapter embedding path."
+            )
+        return v
 
 
 # --- Embeddings Config ---

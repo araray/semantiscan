@@ -111,10 +111,13 @@ class TestGetChunker:
         # Markdown separators should include heading markers
         assert any("##" in sep for sep in chunker.separators)
 
-    def test_tree_sitter_falls_back(self):
-        # tree_sitter not fully implemented → fallback to TextChunker
+    def test_tree_sitter_returns_adapter(self):
+        # tree_sitter is now wired via _TreeSitterAdapter
         chunker = get_chunker("tree_sitter")
-        assert isinstance(chunker, TextChunker)
+        # The adapter duck-types ChunkerProtocol; it should NOT be a
+        # plain TextChunker anymore.
+        assert not isinstance(chunker, TextChunker)
+        assert hasattr(chunker, "chunk")
 
     def test_hybrid_strategy(self):
         chunker = get_chunker("hybrid")

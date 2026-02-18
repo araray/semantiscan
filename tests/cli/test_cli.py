@@ -202,6 +202,7 @@ class TestCLIBasics:
         """All Phase 3 commands are registered."""
         expected = {
             "ask",
+            "ask",
             "query",
             "ingest",
             "index",
@@ -211,6 +212,7 @@ class TestCLIBasics:
             "version",
             "deps",
             "structure",
+            "eval",
         }
         assert expected == set(cli.commands.keys())
 
@@ -514,7 +516,7 @@ class TestIngestCommand:
             assert "files_processed" in data
 
     def test_ingest_historical_fallback(self, runner, tmp_path, sample_index_stats):
-        """Historical mode falls back to snapshot with warning."""
+        """Historical mode on a non-Git directory errors with a helpful message."""
         (tmp_path / "foo.py").write_text("def foo(): pass")
 
         with (
@@ -529,8 +531,9 @@ class TestIngestCommand:
             ),
         ):
             result = runner.invoke(cli, ["ingest", str(tmp_path), "--mode", "historical"])
-            assert result.exit_code == 0
-            assert "Phase 5" in result.output or "snapshot" in result.output.lower()
+            # Non-git directory should now abort with a clear error
+            assert result.exit_code != 0
+            assert "requires a Git repository" in result.output or "Aborted" in result.output
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -663,9 +666,23 @@ class TestIndexCommands:
             assert data["name"] == "test"
 
     def test_index_compact(self, runner):
-        result = runner.invoke(cli, ["index", "compact", "test"])
-        assert result.exit_code == 0
-        assert "no-op" in result.output.lower() or "Compact" in result.output
+        with patch(
+            "semantiscan.cli.context.GlobalContext._get_adapters",
+            return_value=_patch_ctx_adapters(),
+        ):
+            result = runner.invoke(cli, ["index", "compact", "test"])
+            assert result.exit_code == 0
+            # The compact command now attempts real compaction; with the
+            # standalone in-memory storage the collection won't exist,
+            # so we expect either a "not found" message or a compaction
+            # status message.
+            output_lower = result.output.lower()
+            assert (
+                "compact" in output_lower
+                or "no-op" in output_lower
+                or "not found" in output_lower
+                or "no backend" in output_lower
+            )
 
 
 # ═══════════════════════════════════════════════════════════════════════
