@@ -1,6 +1,6 @@
 # semantiscan/retrieval/__init__.py
 """
-Retrieval strategy package (Phase 1–2 implementation).
+Retrieval strategy package — **canonical retrieval layer**.
 
 Provides:
     - ``get_retriever()`` — factory for creating retrievers by strategy name
@@ -9,21 +9,15 @@ Provides:
     - ``route_query()`` — heuristic strategy selection
     - ``LLMReranker`` — LLM-based reranking
 
-.. admonition:: Dual Retrieval Stacks (IP-AUDIT-0010)
+All retrieval consumers (``api.py``, ``QueryPipeline``) use
+``get_retriever()`` as the single dispatch point (IP-AUDIT-0010).
 
-   Two parallel retrieval implementations currently coexist:
-
-   1. **This package** (``semantiscan.retrieval``) — Used by the
-      async API (``api.retrieve()``).  Classes: ``VectorRetriever``,
-      ``HybridRetriever``, ``HyDERetriever``, ``MultiQueryRetriever``.
-
-   2. ``semantiscan.core.retrieval.strategies`` — Used by
-      ``QueryPipeline``.  Classes: ``DenseRetriever``,
-      ``SparseRetriever``, ``HybridRetriever`` (different interface).
-
-   **Plan:** Unify around the ``core.retrieval.strategies`` module
-   (more feature-complete) in a future release.  Until then, any bug
-   fixes should be applied to **both** stacks.
+Available strategies:
+    - ``"vector"`` / ``"dense"``  — embedding similarity (VectorRetriever)
+    - ``"sparse"``                — BM25 keyword scoring (SparseRetriever)
+    - ``"hybrid"``                — vector + BM25 via RRF (HybridRetriever)
+    - ``"hyde"``                  — hypothetical document embeddings (HyDERetriever)
+    - ``"multi_query"`` / ``"multiquery"`` — query expansion + fusion (MultiQueryRetriever)
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Section 17 (Retrieval Architecture)
@@ -43,11 +37,13 @@ from .hyde import HyDERetriever
 from .multi_query import MultiQueryRetriever
 from .reranker import LLMReranker, rerank_with_cross_encoder, rerank_with_llm
 from .router import route_query
+from .sparse import SparseRetriever
 from .vector import VectorRetriever
 
 __all__ = [
     "RetrieverProtocol",
     "VectorRetriever",
+    "SparseRetriever",
     "BM25Index",
     "HybridRetriever",
     "HyDERetriever",
@@ -58,6 +54,7 @@ __all__ = [
     "reciprocal_rank_fusion",
     "route_query",
     "get_retriever",
+    "get_retriever_from_adapters",
     "cross_collection_retrieve",
 ]
 
@@ -73,8 +70,13 @@ def get_retriever(
 ) -> RetrieverProtocol:
     """Factory: create a retriever by strategy name.
 
+    This is the **canonical** entry point for all retrieval strategy
+    construction.  Both ``api.py`` and ``QueryPipeline`` use this
+    factory to ensure a single code path (IP-AUDIT-0010 resolution).
+
     Args:
-        strategy: One of ``"vector"``, ``"hybrid"``, ``"hyde"``, ``"multi_query"``.
+        strategy: One of ``"vector"``, ``"dense"``, ``"hybrid"``,
+            ``"sparse"``, ``"hyde"``, ``"multi_query"``, ``"multiquery"``.
         embedder: Embedding generator.
         storage: Vector store backend.
         collection: Collection to search.
@@ -86,11 +88,32 @@ def get_retriever(
 
     Raises:
         ValueError: If *strategy* is unknown or LLM is required but not provided.
+
+    Strategy aliases:
+        - ``"dense"`` → ``"vector"`` (VectorRetriever)
+        - ``"multiquery"`` → ``"multi_query"`` (MultiQueryRetriever)
     """
     cfg = config or {}
 
+    # --- Normalise aliases ------------------------------------------------
+    _ALIASES: dict[str, str] = {
+        "dense": "vector",
+        "multiquery": "multi_query",
+    }
+    strategy = _ALIASES.get(strategy, strategy)
+
+    # --- Dispatch ---------------------------------------------------------
+
     if strategy == "vector":
         return VectorRetriever(embedder, storage, collection)
+
+    if strategy == "sparse":
+        return SparseRetriever(
+            storage,
+            collection,
+            k1=cfg.get("bm25_k1", 1.5),
+            b=cfg.get("bm25_b", 0.75),
+        )
 
     if strategy == "hybrid":
         return HybridRetriever(
@@ -126,5 +149,63 @@ def get_retriever(
 
     raise ValueError(
         f"Unknown retrieval strategy: '{strategy}'. "
-        f"Valid strategies: vector, hybrid, hyde, multi_query"
+        f"Valid strategies: vector, dense, hybrid, sparse, hyde, multi_query, multiquery"
+    )
+
+
+def get_retriever_from_adapters(
+    strategy: str,
+    *,
+    embedding_adapter: Any,
+    storage_adapter: Any,
+    collection: str,
+    llmcore_instance: Any | None = None,
+    config: dict[str, Any] | None = None,
+) -> RetrieverProtocol:
+    """Factory: create a retriever from adapter objects.
+
+    Convenience wrapper around :func:`get_retriever` that accepts
+    the adapter types produced by ``semantiscan.adapters`` factories
+    (``EmbeddingAdapterProtocol``, ``StorageAdapterProtocol``) and
+    wraps them in protocol-compatible shims automatically.
+
+    This is the preferred entry point for ``QueryPipeline`` and any
+    other internal consumer that already holds adapter objects rather
+    than protocol-typed objects.
+
+    Args:
+        strategy: Strategy name (canonical or alias).
+        embedding_adapter: An ``EmbeddingAdapterProtocol`` implementation.
+        storage_adapter: A ``StorageAdapterProtocol`` implementation.
+        collection: Collection to search.
+        llmcore_instance: llmcore instance (required for LLM-based
+            strategies: ``"hyde"``, ``"multi_query"``).
+        config: Optional strategy-specific config dict.
+
+    Returns:
+        An object implementing ``RetrieverProtocol``.
+
+    Raises:
+        ValueError: If strategy is unknown or LLM is required but not provided.
+    """
+    from ._protocol_adapters import (
+        EmbedderProtocolShim,
+        LLMProtocolShim,
+        VectorStoreProtocolShim,
+    )
+
+    embedder = EmbedderProtocolShim(embedding_adapter)
+    storage = VectorStoreProtocolShim(storage_adapter)
+
+    llm: LLMProtocol | None = None
+    if llmcore_instance is not None:
+        llm = LLMProtocolShim(llmcore_instance)
+
+    return get_retriever(
+        strategy,
+        embedder=embedder,
+        storage=storage,
+        collection=collection,
+        llm=llm,
+        config=config,
     )
