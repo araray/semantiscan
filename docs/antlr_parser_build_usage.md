@@ -1,3 +1,12 @@
+> **Note (v0.23.x):** ANTLR parser building is only needed when you require
+> custom ANTLR-based chunking for specific languages.  For most use cases,
+> **tree-sitter** provides AST-aware chunking for 100+ languages with zero
+> build steps — just `pip install semantiscan[tree-sitter]`.
+> See the [chunking guide](semantiscan_non-antlr_chunking_guide.md#2-tree-sitter-strategy-recommended)
+> for when to use ANTLR vs. tree-sitter.
+
+---
+
 # ANTLR Parser Build - Usage Guide
 
 This guide provides practical examples for using the cross-platform ANTLR parser build system.

@@ -1,332 +1,645 @@
-## Format-Specific and Agnostic Chunking in Semantiscan
+# Chunking Strategies in Semantiscan (Beyond ANTLR)
+
+> **Applies to:** semantiscan ≥ 0.23.x
+
+While semantiscan's ANTLR-based chunking provides deep syntax-aware parsing for
+supported programming languages, a production RAG system [^1] needs effective
+processing of *all* files in a codebase — including languages without ANTLR grammars,
+configuration files, documentation, logs, and other text formats.
 
-While `semantiscan`'s strength lies in its ANTLR-based, syntax-aware chunking for supported programming languages, a robust Retrieval-Augmented Generation (RAG)[^1] system requires effective processing of *all* relevant files within a codebase. This includes configuration files, documentation, logs, and other text-based formats. `semantiscan` employs a flexible system of format-specific and agnostic chunking strategies to handle these diverse file types, orchestrated by the `ChunkingEngine`.
+Semantiscan addresses this with a layered chunking architecture:
 
-This guide provides an in-depth exploration of these non-ANTLR strategies, detailing their implementation within the codebase, the rationale behind them, configuration options, concrete steps for customization and extension, and references to relevant concepts and tools.
+1. **Tree-sitter** — AST-aware chunking for 100+ languages (no grammar setup required)
+2. **Format-specific parsers** — dedicated parsers for YAML, JSON, TOML, XML
+3. **Agnostic strategies** — text-splitting algorithms for any file type
+4. **Protocol-based chunking** — the higher-level `ChunkerProtocol` abstraction layer
+5. **Contextual enrichment** — LLM-generated situating summaries per chunk
+6. **Sub-chunking** — safety net for oversized chunks before embedding
 
-### 1. Orchestration: The `ChunkingEngine`
+This guide covers items 1–6 in depth.  For ANTLR-based chunking, see
+[adding_antlr4_parsers.md](adding_antlr4_parsers.md).
 
-The core component responsible for selecting and applying the correct chunking strategy is the `ChunkingEngine` class.
 
-- **Code:** `./semantiscan/core/chunking/engine.py`
+## Table of Contents
 
-This engine acts as the central dispatcher. When the ingestion pipeline encounters a file, it asks the `ChunkingEngine` for the appropriate strategy.
+1. [Architecture Overview](#1-architecture-overview)
+2. [Tree-sitter Strategy (Recommended)](#2-tree-sitter-strategy-recommended)
+3. [The ChunkingEngine (Core Orchestration)](#3-the-chunkingengine-core-orchestration)
+4. [Format-Specific Strategies](#4-format-specific-strategies)
+5. [Agnostic Strategies](#5-agnostic-strategies)
+6. [Sub-Chunking Safety Net](#6-sub-chunking-safety-net)
+7. [Protocol-Based Chunking Layer](#7-protocol-based-chunking-layer)
+8. [Contextual Chunk Enrichment](#8-contextual-chunk-enrichment)
+9. [Customization & Extension](#9-customization--extension)
+10. [Choosing the Right Strategy](#10-choosing-the-right-strategy)
 
-- **`Initialization (__init__)`**: When `semantiscan` starts, the `ChunkingEngine` is initialized with the `chunking` section of your configuration (loaded via `semantiscan.config.loaders.py` and defined by models in `semantiscan.config.models.py`).
-- **`Building the Map (_build_extension_map)`**: During initialization, the engine reads your `[chunking.strategies]` configuration. It creates an internal lookup table (`self.extension_map`) that maps file extensions (like `.json`, `.md`) to the specific Python function responsible for handling that type (e.g., `chunk_json`, `chunk_with_recursive_splitter`) and any parameters associated with that strategy. This map allows for efficient strategy selection during ingestion.
-- **`Selecting a Strategy (get_strategy)`**: For each file, this method looks up the file's extension in the `extension_map`. If a specific strategy is found, it returns the corresponding function and parameters. If no specific rule matches, it falls back to the function defined by the `default_strategy` setting in your `config.toml` and its associated parameters.
-- **`Executing Chunking (chunk_file)`**: This method takes the file path, reads the content, calls `get_strategy` to find the right function, and then executes that function with the file content and parameters, ultimately returning a list of `Chunk` objects (defined in `semantiscan.data_models.py`).
 
-Understanding this workflow—Config -> Engine -> Strategy Function -> Chunks—is crucial for effective configuration and customization.
+## 1. Architecture Overview
 
-### 2. Format-Specific Strategies (`parser`)
+Semantiscan has two chunking layers that serve different integration points:
 
-These strategies are designed for files with well-defined, non-code structures like JSON, YAML, and TOML. They leverage existing Python libraries to parse the content accurately according to the format's specification.
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  Protocol Layer (semantiscan/chunking/)                         │
+│  ChunkerProtocol → TextChunker, TreeSitterAdapter, Markdown     │
+│  Used by: semantiscan.api, new CLI (ask, index)                 │
+├─────────────────────────────────────────────────────────────────┤
+│  Core Engine (semantiscan/core/chunking/)                       │
+│  ChunkingEngine → format_strategy, agnostic_strategy,           │
+│                   antlr_strategy, treesitter                    │
+│  Used by: IngestionPipeline (pipelines/ingest.py)               │
+└─────────────────────────────────────────────────────────────────┘
+```
 
-- **Code:** Implemented as functions within `./semantiscan/core/chunking/strategies/format_strategy.py`.
-- **Registration:** Each function is mapped to a key (e.g., `"PyYAML"`, `"JSON"`) in the `format_strategy_map` dictionary at the bottom of that file. This key is what you use as the `parser` value in your `config.toml`.
+Both layers ultimately produce chunk objects ready for embedding.  The protocol
+layer (`semantiscan/chunking/`) provides the modern, integration-friendly API.
+The core engine (`semantiscan/core/chunking/`) handles the full configuration-driven
+strategy dispatch used during batch ingestion.
 
-#### a) YAML (`parser = "PyYAML"`)
+### Key source files
 
-- **Function:** `chunk_yaml`
+| File | Purpose |
+|------|---------|
+| `semantiscan/core/chunking/engine.py` | `ChunkingEngine` — strategy dispatch for ingestion |
+| `semantiscan/core/chunking/strategies/treesitter.py` | `TreeSitterChunker` — AST-aware chunking via tree-sitter |
+| `semantiscan/core/chunking/strategies/format_strategy.py` | YAML, JSON, TOML parsers |
+| `semantiscan/core/chunking/strategies/agnostic_strategy.py` | RecursiveSplitter, LineSplitter, WholeFile |
+| `semantiscan/chunking/__init__.py` | `get_chunker()` factory, `detect_language()` |
+| `semantiscan/chunking/base.py` | `ChunkerProtocol` definition |
+| `semantiscan/chunking/text.py` | `TextChunker` (recursive text splitter) |
+| `semantiscan/chunking/contextual.py` | Contextual chunk enrichment |
+| `semantiscan/config_models.py` | Configuration Pydantic models (`ChunkingParameters`, etc.) |
+| `semantiscan/data_models.py` | Data models (`Chunk`, etc.) |
+| `semantiscan/config/loader.py` | Configuration loading |
 
-- **Library:** [PyYAML](https://pyyaml.org/) (specifically `yaml.safe_load_all`)
 
-- **Logic:** YAML allows multiple "documents" within a single file, separated by `---`. This strategy respects that structure. It uses `yaml.safe_load_all` to parse the entire file into a list of Python objects (one per document). Then, for each document, it converts the parsed object back into a YAML string using `yaml.dump(..., sort_keys=False, default_flow_style=None)` to try and preserve original structure and block formatting. Each of these strings becomes a separate `Chunk`.
+## 2. Tree-sitter Strategy (Recommended)
 
-- **Rationale:** Chunking by document aligns with a common way YAML is used for multiple configurations or data entries in one file. Using `PyYAML` ensures parsing adheres to the [YAML specification](https://yaml.org/spec/1.2.2/). This approach provides semantically meaningful chunks based on the explicit document separators.
+**Added in v0.17.x.** Tree-sitter is the recommended chunking strategy for
+programming languages.  It provides AST-aware parsing for 100+ languages
+out of the box, with no grammar files to build and no JRE dependency.
 
-- **Error Handling:** If the file contains invalid YAML syntax, `yaml.safe_load_all` raises a `yaml.YAMLError`. The strategy catches this, logs the error, and falls back to the `chunk_as_whole_file` agnostic strategy, treating the raw, unparsed content as a single chunk.
+**Code:** `semantiscan/core/chunking/strategies/treesitter.py`
 
-- **`Configuration (config.toml):`**
+**Dependency:** `pip install tree-sitter-languages` (or `pip install semantiscan[tree-sitter]`)
 
-    ```
-    [chunking.strategies.yaml_config]
-    extensions = [".yaml", ".yml"]
-    parser = "PyYAML" # Key in format_strategy_map
-    ```
+### How it works
 
-#### b) JSON (`parser = "JSON"`)
+1. The `TreeSitterChunker` parses source code into an Abstract Syntax Tree (AST)
+   using the `tree-sitter-languages` package
+2. It identifies semantic node types per language (functions, classes, methods,
+   interfaces, structs, etc.) using a language-specific configuration in
+   `LANGUAGE_NODE_TYPES`
+3. It extracts these logical units as chunks, preserving code boundaries — never
+   splitting mid-function
+4. Docstrings and decorators are included with their associated definitions
+5. Nested structures (methods within classes) are handled correctly
 
-- **Function:** `chunk_json`
+### Supported languages
 
-- **Library:** Python's built-in `json` module (`json.loads`, `json.dumps`)
+Tree-sitter has explicit node-type configuration for 14 languages:
 
-- **Logic:** This strategy currently treats the entire valid JSON file as a single unit. It first validates the structure by parsing with `json.loads`. If successful, it re-serializes the entire parsed structure back into a formatted string using `json.dumps(..., indent=2)` for consistent indentation and readability. This formatted string becomes the content of one `Chunk`.
+Python, JavaScript, TypeScript, TSX, Go, Rust, Java, C, C++, C#, Ruby, PHP,
+Kotlin, Scala
 
-- **Rationale:** JSON files typically represent a single, coherent data structure or configuration set ([RFC 8259](https://datatracker.ietf.org/doc/html/rfc8259)). The current whole-file approach ensures this entire context is indexed together. Validation via parsing catches structural errors early. Re-serialization ensures the stored chunk is well-formatted.
+For an additional 25+ languages, tree-sitter falls back to `DEFAULT_NODE_TYPES`
+which recognize common patterns (`function_definition`, `class_declaration`, etc.).
 
-- **Limitations & Trade-offs:** The primary limitation is granularity. For very large JSON files, this single chunk might exceed embedding token limits (triggering sub-chunking, see Section 4) and make it harder for the RAG system to retrieve only the most relevant *part* of the JSON. An alternative (requiring custom implementation) could be to chunk by top-level keys or recursively chunk nested objects, but this adds complexity.
+The full extension → language mapping covers 45+ extensions including shell
+scripts, SQL, Swift, Dart, Elixir, Haskell, OCaml, Markdown, and more.
 
-- **Error Handling:** If `json.loads` fails due to invalid syntax (`json.JSONDecodeError`), the error is logged, and the strategy falls back to `chunk_as_whole_file`.
+### Usage
 
-- **`Configuration (config.toml):`**
+```python
+from semantiscan.core.chunking.strategies.treesitter import TreeSitterChunker
 
-    ```
-    [chunking.strategies.json_data]
-    extensions = [".json"]
-    parser = "JSON" # Key in format_strategy_map
-    ```
+chunker = TreeSitterChunker(
+    max_chunk_size=512,
+    min_chunk_size=50,
+    chunk_overlap=30,
+)
 
-#### c) TOML (`parser = "TOML"`)
+# Chunk a file
+chunks = chunker.chunk_file(Path("src/main.py"))
 
-- **Function:** `chunk_toml`
+# Or chunk content directly
+chunks = chunker.chunk_content(content, "src/main.py", language="python")
+```
 
-- **Library:** `toml` library (`toml.loads`)
+### Configuration
 
-- **Logic:** Similar to JSON, this strategy validates the TOML structure using `toml.loads`. If valid according to the [TOML specification](https://toml.io/en/), it creates a single `Chunk` containing the *original, raw file content*.
+```toml
+[semantiscan.chunking]
+default_strategy = "tree_sitter"  # Use tree-sitter as the default
 
-- **Rationale:** TOML is primarily for configuration. Preserving the original content is vital because TOML heavily relies on comments (`#`) and specific formatting/ordering for human readability, which would be lost if the parsed data were re-serialized. Validation ensures basic correctness.
+[semantiscan.chunking.parameters.TreeSitter]
+max_chunk_size = 512
+min_chunk_size = 50
+chunk_overlap = 30
+```
 
-- **Limitations & Trade-offs:** Shares the same limitations as the JSON strategy regarding granularity and potential size issues for very large TOML files.
+### Graceful fallback
 
-- **Error Handling:** If `toml.loads` fails (`toml.TomlDecodeError`), the error is logged, and the strategy falls back to `chunk_as_whole_file`.
+If `tree-sitter-languages` is not installed, the `TreeSitterChunker` detects
+this at import time (`TSL_AVAILABLE = False`) and the factory falls back to
+`TextChunker`.  A log message advises installing the dependency.
 
-- **`Configuration (config.toml):`**
+### When to use tree-sitter vs. ANTLR
 
-    ```
-    [chunking.strategies.toml_config]
-    extensions = [".toml"]
-    parser = "TOML" # Key in format_strategy_map
-    ```
+| Factor | Tree-sitter | ANTLR |
+|--------|-------------|-------|
+| Setup effort | `pip install tree-sitter-languages` | JRE + ANTLR JAR + grammar build |
+| Language coverage | 100+ built-in | ~10 (must add grammars manually) |
+| Granularity | Function/class level | Function/class + hybrid content chunks |
+| Custom grammars | Not supported | Full custom grammar support |
+| Best for | Broad coverage, quick setup | Deep parsing of specific languages |
 
-### 3. Agnostic Strategies (`method`)
+**Recommendation:** Use tree-sitter as the default strategy for broad language
+coverage.  Use ANTLR for languages where you need custom hybrid content chunks
+or very fine-grained AST control.
 
-These strategies don't rely on specific file formats. They apply general text-splitting algorithms based on characters or lines. They are configured using the `method` key.
 
-- **Code:** Implemented as functions within `./semantiscan/core/chunking/strategies/agnostic_strategy.py`.
-- **Registration:** Functions mapped to keys in the `agnostic_strategy_map` dictionary within this file.
-- **Parameters:** Configured globally under `[chunking.parameters]` in `config.toml` and accessed via Pydantic models defined in `semantiscan.config.models.py` (specifically the `ChunkingParameters` class and nested models like `RecursiveSplitterParams`).
+## 3. The ChunkingEngine (Core Orchestration)
 
-#### a) Recursive Character Splitting (`method = "RecursiveSplitter"`)
+The `ChunkingEngine` is the central strategy dispatcher used by the ingestion
+pipeline.
 
-- **Function:** `chunk_with_recursive_splitter`
+**Code:** `semantiscan/core/chunking/engine.py`
 
-- **Library:** `langchain_text_splitters.RecursiveCharacterTextSplitter`
+### Workflow
 
-- **Logic:** This is the most sophisticated agnostic method. It works by recursively trying to split the text using a list of separators. By default, it tries `"\n\n"` (paragraph break), then `"\n"` (line break), then `" "` (space), and finally `""` (character by character) if needed to enforce the `chunk_size` limit. It aims to create chunks close to `chunk_size` characters long, adding `chunk_overlap` characters from the previous chunk to the beginning of the next one.
+```
+Config → ChunkingEngine → Strategy Function → Chunk objects
+```
 
-- **Rationale:** This strategy attempts to preserve semantic meaning by prioritizing splitting at larger boundaries (paragraphs, lines) first. The overlap is crucial for maintaining context across chunk boundaries, which is vital for effective RAG performance [^3]. It's a robust default for unstructured or semi-structured text like Markdown, READMEs, or even source code comments if ANTLR isn't used.
+1. **Initialization (`__init__`):** Reads the `[chunking]` (or
+   `[semantiscan.chunking]` in unified mode) configuration section.
 
-- **`Configuration (config.toml):`**
+2. **Building the extension map (`_build_extension_map`):** Creates an internal
+   lookup table mapping file extensions to strategy functions and their parameters.
 
-    ```
-    [chunking.strategies.markdown_docs]
-    extensions = [".md", ".mkd", ".mdx"]
-    method = "RecursiveSplitter" # Key in agnostic_strategy_map
-    
-    [chunking.parameters.RecursiveSplitter] # Params read via ChunkingParameters model
-    chunk_size = 800    # Target size. Balance vs. embedding limits.
-    chunk_overlap = 100 # Context overlap. Typically 10-20% of chunk_size.
-    ```
+3. **Strategy selection (`get_strategy`):** For each file, looks up the extension
+   in the map.  If found, returns the matching function and parameters.  If not,
+   falls back to `default_strategy`.
 
-#### b) Line Splitting (`method = "LineSplitter"`)
+4. **Execution (`chunk_file`):** Reads the file content, calls `get_strategy`,
+   executes the strategy function, and returns a list of `Chunk` objects (defined
+   in `semantiscan/data_models.py`).
 
-- **Function:** `chunk_with_line_splitter`
 
-- **Logic:** A straightforward approach. It splits the input content into lines using `content.splitlines()` and then groups these lines into chunks, each containing `lines_per_chunk` lines.
+## 4. Format-Specific Strategies
 
-- **Rationale:** Best suited for data where the primary semantic unit is a line or a fixed group of lines, such as log files, stack traces, or simple tabular text data. It's predictable and easy to configure based on the expected line structure.
+These strategies handle files with well-defined, non-code structures.  They use
+the `parser` key in configuration.
 
-- **Limitations:** Does not consider line length; very long lines could still create large chunks. Provides no context overlap between chunks.
+**Code:** `semantiscan/core/chunking/strategies/format_strategy.py`
 
-- **`Configuration (config.toml):`**
+**Registration:** Each function is mapped to a key in the `format_strategy_map`
+dictionary at the bottom of the file.
 
-    ```
-    [chunking.strategies.log_files]
-    extensions = [".log", ".trace"]
-    method = "LineSplitter" # Key in agnostic_strategy_map
-    
-    [chunking.parameters.LineSplitter] # Params read via ChunkingParameters model
-    lines_per_chunk = 50 # Number of lines per chunk.
-    ```
+### a) YAML (`parser = "PyYAML"`)
 
-#### c) Whole File (`method = "WholeFile"`)
+**Function:** `chunk_yaml`
 
-- **Function:** `chunk_as_whole_file`
+**Library:** [PyYAML](https://pyyaml.org/) (`yaml.safe_load_all`)
 
-- **Logic:** The simplest strategy: creates exactly one chunk containing the entire, unmodified file content.
+YAML supports multiple documents in one file, separated by `---`.  This strategy
+respects that structure — each document becomes a separate `Chunk`.  Documents are
+re-serialized with `yaml.dump(sort_keys=False)` to preserve formatting.
 
-- **Rationale:** Necessary for:
+On parse error, falls back to `chunk_as_whole_file`.
 
-    - **Small Files:** Where splitting would destroy context (e.g., `.gitignore`, `.env`, short config files).
-    - **Fallback:** Used when format-specific parsers encounter errors, ensuring *something* is indexed even if the structure is invalid.
+```toml
+[chunking.strategies.yaml_config]
+extensions = [".yaml", ".yml"]
+parser = "PyYAML"
+```
 
-- **Risk:** Using this for large files is detrimental. It guarantees oversized chunks, relies heavily on sub-chunking (Section 4) which might be suboptimal, and offers zero retrieval granularity. Use deliberately for small files or accept it as a fallback consequence.
+### b) JSON (`parser = "JSON"`)
 
-- **`Configuration (config.toml):`**
+**Function:** `chunk_json`
 
-    ```
-    [chunking.strategies.small_configs]
-    extensions = [".cfg", ".ini", ".env", ".properties"]
-    method = "WholeFile" # Key in agnostic_strategy_map
-    
-    # No parameters needed in [chunking.parameters]
-    ```
+**Library:** Python's built-in `json` module
 
-#### d) Default Strategy (`default_strategy`)
+Validates the JSON structure, then re-serializes with `json.dumps(indent=2)` as
+a single chunk.  This whole-file approach ensures the entire configuration or data
+structure is indexed together.
 
-- **Purpose:** The strategy applied when a file's extension doesn't match any specific rule in `[chunking.strategies]`. This ensures all non-excluded text files are processed somehow.
+For very large JSON files, the chunk may exceed embedding token limits and trigger
+sub-chunking (see [Section 6](#6-sub-chunking-safety-net)).
 
-- **`Configuration (config.toml):`**
+On parse error, falls back to `chunk_as_whole_file`.
 
-    ```
-    [chunking]
-    # Value must be a key from agnostic_strategy_map (e.g., "RecursiveSplitter")
-    default_strategy = "RecursiveSplitter"
-    ```
+```toml
+[chunking.strategies.json_data]
+extensions = [".json"]
+parser = "JSON"
+```
 
-- **Parameters:** The `ChunkingEngine` uses the parameters defined in `[chunking.parameters.<MethodName>]` for the chosen default method. `RecursiveSplitter` is often a good default choice due to its balance of size control and semantic splitting attempts.
+### c) TOML (`parser = "TOML"`)
 
-### 4. Sub-Chunking Interaction
+**Function:** `chunk_toml`
 
-A critical aspect is the interaction with the sub-chunking mechanism, handled within the `IngestionPipeline`:
+**Library:** `toml` (`toml.loads`)
 
-- **Code:** `./semantiscan/pipelines/ingest.py` (within the `run` method)
+Validates the TOML structure, then creates a single chunk with the **original raw
+content** (not re-serialized).  This preserves comments and formatting that are
+critical for configuration file readability.
 
-Regardless of which primary strategy (ANTLR, Format, Agnostic) produced a chunk, the pipeline performs these steps:
+On parse error, falls back to `chunk_as_whole_file`.
 
-1. **Token Estimation:** It estimates the number of tokens in the chunk's content using a tokenizer relevant to the selected embedding model (see `get_embedding_token_estimator` in `ingest.py`, often using [Tiktoken][^4]).
+```toml
+[chunking.strategies.toml_config]
+extensions = [".toml"]
+parser = "TOML"
+```
 
-2. **Size Check:** It compares the estimated token count against the `max_request_tokens` value configured for the embedding model (`[embeddings.models.<model_key>]`).
 
-3. **Sub-Chunking:** If the chunk exceeds the limit, it's deemed "oversized". The pipeline then uses *another* `RecursiveCharacterTextSplitter` (configured via `[chunking.parameters.SubChunker]`) to break the oversized chunk into smaller pieces.
+## 5. Agnostic Strategies
 
-    ```
-    [chunking.parameters.SubChunker]
-    chunk_size = 500   # Target size for sub-chunks (MUST be < max_request_tokens)
-    chunk_overlap = 50 # Overlap for sub-chunks
-    ```
+These strategies apply general text-splitting algorithms regardless of file format.
+They use the `method` key in configuration.
 
-4. **Result:** The original oversized chunk is replaced by its smaller sub-chunks in the list of chunks to be embedded.
+**Code:** `semantiscan/core/chunking/strategies/agnostic_strategy.py`
 
-This mechanism acts as a crucial safety net, especially when using strategies like `WholeFile` or when dealing with unexpectedly large elements (long lines, large YAML documents), preventing errors during the embedding process.
+**Registration:** Functions mapped to keys in `agnostic_strategy_map`.
 
-### 5. Customization and Extension (Enhanced)
+**Parameters:** Configured under `[chunking.parameters]` and accessed via Pydantic
+models in `semantiscan/config_models.py` (`ChunkingParameters` class with nested
+models like `RecursiveSplitterParams`).
 
-`semantiscan`'s design allows for significant customization of chunking behavior.
+### a) Recursive Character Splitting (`method = "RecursiveSplitter"`)
 
-#### a) Tweaking Existing Parameters
+**Function:** `chunk_with_recursive_splitter`
 
-- **Action:** Modify values in `[chunking.parameters]` in `config.toml`.
-- **Impact:** Directly controls the behavior of `RecursiveSplitter`, `LineSplitter`, and the crucial `SubChunker`.
-- **Guidance:** This is the first place to look for tuning. If `RecursiveSplitter` chunks feel too large or small, adjust `chunk_size`. If context seems lost at boundaries, increase `chunk_overlap`. If sub-chunking happens too often or fails, ensure `SubChunker.chunk_size` is appropriate for your embedding model's true limit.
+The most sophisticated agnostic method.  Recursively tries to split text using a
+hierarchy of separators: `"\n\n"` → `"\n"` → `" "` → `""`, preferring larger
+boundaries.  Produces chunks close to `chunk_size` characters with `chunk_overlap`
+characters of context overlap.
 
-#### b) Adding a New Format-Specific Parser
+This is the recommended default for unstructured text, Markdown, READMEs, and
+any file type without a dedicated parser [^3].
 
-1. **Write the Parser Function:**
+```toml
+[chunking.strategies.markdown_docs]
+extensions = [".md", ".mkd", ".mdx"]
+method = "RecursiveSplitter"
 
-    - **File:** `./semantiscan/core/chunking/strategies/format_strategy.py`
+[chunking.parameters.RecursiveSplitter]
+chunk_size = 800      # Target size. Balance vs. embedding limits.
+chunk_overlap = 100   # Context overlap. Typically 10-20% of chunk_size.
+```
 
-    - **Imports:** Add imports for necessary parsing libraries (e.g., `csv`, `xml.etree.ElementTree`) and ensure standard imports are present:
+### b) Line Splitting (`method = "LineSplitter"`)
 
-        ```
-        from semantiscan.data_models import Chunk
-        from .agnostic_strategy import chunk_as_whole_file
-        import logging
-        from typing import List, Dict, Any
-        # Your specific library imports here
-        ```
+**Function:** `chunk_with_line_splitter`
 
-    - **Function Definition:** Follow the required signature `(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]`. Implement parsing, chunk extraction, `Chunk` object creation (with unique IDs and relevant metadata), and error handling (falling back to `chunk_as_whole_file`). Use `logging` for informative messages. (See the CSV example in the previous response).
+Splits content into lines and groups them into chunks of `lines_per_chunk` lines.
+Best for data where the semantic unit is a line or fixed group of lines — log
+files, stack traces, tabular text.
 
-2. **Register the Function:**
+No context overlap between chunks.
 
-    - **File:** `./semantiscan/core/chunking/strategies/format_strategy.py`
+```toml
+[chunking.strategies.log_files]
+extensions = [".log", ".trace"]
+method = "LineSplitter"
 
-    - **Action:** Add a unique key (e.g., `"MyCustomParser"`) and your function name to the `format_strategy_map` dictionary.
+[chunking.parameters.LineSplitter]
+lines_per_chunk = 50
+```
 
-        ```
-        format_strategy_map = {
-            # ... existing ...
-            "MyCustomParser": chunk_my_custom_format,
-        }
-        ```
+### c) Whole File (`method = "WholeFile"`)
 
-3. **`Configure in config.toml:`**
+**Function:** `chunk_as_whole_file`
 
-    - Add a rule under `[chunking.strategies]` mapping relevant extensions to your new parser key:
+Creates exactly one chunk containing the entire file content.  Use for small
+files where splitting would destroy context (`.gitignore`, `.env`, short configs).
+Also used as the fallback when format-specific parsers encounter errors.
 
-        ```
-        [chunking.strategies.my_custom_files]
-        extensions = [".custom"]
-        parser = "MyCustomParser" # Matches the key in the map
-        ```
+For large files, this relies entirely on sub-chunking — use deliberately.
 
-4. **Test:** Ingest `.custom` files and check logs/results.
+```toml
+[chunking.strategies.small_configs]
+extensions = [".cfg", ".ini", ".env", ".properties"]
+method = "WholeFile"
+```
 
-#### c) Adding a New Agnostic Method
+### d) Default Strategy (`default_strategy`)
 
-1. **Write the Method Function:**
+The strategy applied when no extension-specific rule matches:
 
-    - **File:** `./semantiscan/core/chunking/strategies/agnostic_strategy.py`
-    - **Imports:** Add necessary library imports (e.g., `nltk`, `re`) and `Chunk`.
-    - **Function Definition:** Define your function with the signature `(content: str, file_path: str, params: Dict[str, Any]) -> List[Chunk]`.
-    - **Access Parameters:** Retrieve any configuration values needed from the `params` dictionary (e.g., `pattern = params.get("regex_pattern", DEFAULT_PATTERN)`). These parameters will be populated from `config.toml` via the Pydantic models.
-    - **Implement Logic:** Write your text splitting algorithm.
-    - **Create Chunks:** Generate `Chunk` objects with unique IDs and metadata, including `chunk_method` set to your method's name (e.g., `"RegexSplitter"`).
+```toml
+[chunking]
+default_strategy = "RecursiveSplitter"  # Good general default
+```
 
-2. **Register the Function:**
+The engine uses the parameters from `[chunking.parameters.<MethodName>]` for
+the chosen default method.
 
-    - **File:** `./semantiscan/core/chunking/strategies/agnostic_strategy.py`
 
-    - **Action:** Add a unique key (e.g., `"RegexSplitter"`) and your function name to the `agnostic_strategy_map`.
+## 6. Sub-Chunking Safety Net
 
-        ```
-        agnostic_strategy_map = {
-            # ... existing ...
-            "RegexSplitter": chunk_by_regex,
-        }
-        ```
+After any primary strategy produces chunks, the ingestion pipeline performs a
+size check against the embedding model's token limit.
 
-3. **Define Parameters (If needed):**
+**Code:** `semantiscan/pipelines/ingest.py` (within the `run` method)
 
-    - **File:** `./semantiscan/config/models.py`
+### Process
 
-    - **Action:**
+1. **Token estimation:** Estimates token count using a tokenizer appropriate for
+   the embedding model (typically [tiktoken](https://github.com/openai/tiktoken)
+   [^4]).  Falls back to a character-count heuristic if tiktoken is unavailable.
 
-        1. Define a new `BaseModel` subclass for your parameters (e.g., `RegexSplitterParams(BaseModel): ...`).
-        2. Add a field of this new type to the `ChunkingParameters` class, providing a `default_factory` (e.g., `RegexSplitter: RegexSplitterParams = Field(default_factory=RegexSplitterParams)`).
+2. **Size check:** Compares estimated tokens against `max_request_tokens` from
+   the embedding model configuration (`[embeddings.models.<key>]`).
 
-    - **File:** `config.toml`
+3. **Sub-chunking:** Oversized chunks are split using a secondary
+   `RecursiveCharacterTextSplitter` configured via `[chunking.parameters.SubChunker]`.
 
-    - **Action:** Add a corresponding section under `[chunking.parameters]` to set default values:
+```toml
+[chunking.parameters.SubChunker]
+chunk_size = 500     # Target size for sub-chunks (MUST be < max_request_tokens)
+chunk_overlap = 50   # Overlap for sub-chunks
+```
 
-        ```
-        [chunking.parameters.RegexSplitter] # Section name matches field name in ChunkingParameters
-        regex_pattern = "\\n###\\n" # Example: Split by ### sections
-        min_chunk_length = 30
-        ```
+Sub-chunks replace the original oversized chunk before embedding.  Metadata is
+inherited from the parent chunk with an added sub-chunk index.
 
-4. **`Configure in config.toml:`**
+This is a safety net, not a primary strategy.  If you frequently see sub-chunking
+in logs, consider adjusting your primary strategy's `chunk_size` parameter.
 
-    - Use the `method` key in a strategy rule or set it as the `default_strategy`:
 
-        ```
-        [chunking.strategies.sectioned_docs]
-        extensions = [".sec"]
-        method = "RegexSplitter" # Matches the key in the map
-        ```
+## 7. Protocol-Based Chunking Layer
 
-5. **Test:** Ingest relevant files.
+The higher-level chunking abstraction in `semantiscan/chunking/` provides a
+clean protocol-based API used by the modern code paths (API layer, new CLI).
 
-#### d) Modifying Existing Strategies
+**Code:** `semantiscan/chunking/`
 
-- **Files:**
-    - `./semantiscan/core/chunking/strategies/format_strategy.py`
-    - `./semantiscan/core/chunking/strategies/agnostic_strategy.py`
-- **Guidance:** While possible, **`directly modifying the standard functions (chunk_json, chunk_with_recursive_splitter, etc.) is generally discouraged`** unless you fully understand the implications. It can lead to unexpected behavior if other parts of your configuration rely on the standard functionality and makes updating `semantiscan` harder.
-- **Prefer Extension:** If you need different behavior (e.g., chunk JSON by keys), it's almost always better to ***add a new strategy*** (e.g., `JsonByKeyParser`) following the steps above and configure `config.toml` to use your new strategy for `.json` files instead of the default `"JSON"` parser. This keeps the original strategies intact as fallbacks or for other use cases.
-- **If You Must Modify:** Target specific logic blocks. For instance, to change recursive splitting separators, modify the `RecursiveCharacterTextSplitter` instantiation within `chunk_with_recursive_splitter`. To change JSON output, modify the `json.dumps` call in `chunk_json`. Test rigorously.
+### ChunkerProtocol
 
-### 6. Conclusion
+```python
+# semantiscan/chunking/base.py
 
-`semantiscan` provides a robust and extensible framework for handling diverse file types beyond formally structured code. Its combination of format-specific parsers and configurable agnostic methods, managed by the `ChunkingEngine` and backed by a sub-chunking safety net, allows for effective processing of configurations, documentation, logs, and more. By understanding the implementation details (in `engine.py`, `strategies/*.py`, `pipelines/ingest.py`, and `config/`) and following the extension patterns outlined here, you can fine-tune `semantiscan`'s chunking to perfectly match the nuances of your specific codebase, leading to more relevant context retrieval and more accurate RAG results [^5].
+@runtime_checkable
+class ChunkerProtocol(Protocol):
+    def chunk(
+        self,
+        content: str,
+        language: str,
+        file_path: str,
+    ) -> list[ProcessedChunk]:
+        ...
+```
+
+All chunkers implementing this protocol accept raw text content, a language name,
+and a file path, and return a list of `ProcessedChunk` objects ready for embedding.
+
+### Available implementations
+
+| Chunker | Strategy name | Description |
+|---------|---------------|-------------|
+| `TextChunker` | `"text"` / `"recursive"` | Recursive text splitting with separator hierarchy |
+| Tree-sitter adapter | `"tree_sitter"` | Wraps `TreeSitterChunker` to satisfy `ChunkerProtocol` |
+| Markdown chunker | `"markdown"` | TextChunker with markdown-aware separators (`## `, `### `, etc.) |
+| Hybrid chunker | `"hybrid"` | Per-file-type dispatch (delegates to appropriate chunker) |
+
+### Factory function
+
+```python
+from semantiscan.chunking import get_chunker, detect_language
+
+# Create a chunker by strategy name
+chunker = get_chunker(
+    "tree_sitter",
+    chunk_size=1500,
+    min_chunk_size=50,
+    overlap=50,
+)
+
+# Detect language from file extension
+lang = detect_language(Path("src/main.py"))  # "python"
+
+# Chunk content
+chunks = chunker.chunk(content, lang, "src/main.py")
+```
+
+### Language detection
+
+`detect_language()` maps file extensions to language names using a configurable
+language map.  The built-in map covers 40+ extensions.  Override it from
+configuration:
+
+```python
+from semantiscan.chunking import configure_language_map
+
+configure_language_map({
+    "python": {"extensions": [".py", ".pyw"]},
+    "typescript": {"extensions": [".ts", ".tsx"]},
+    # ...
+})
+```
+
+This integrates with the `[semantiscan.chunking.languages.*]` configuration section.
+
+
+## 8. Contextual Chunk Enrichment
+
+Semantiscan implements Anthropic's contextual retrieval technique to improve
+retrieval quality by prepending a short situating summary to each chunk before
+embedding.
+
+**Code:** `semantiscan/chunking/contextual.py`
+
+### Why it matters
+
+A chunk like `return self.users[id]` is semantically meaningless without knowing
+it's inside an authentication module.  Contextual enrichment addresses this by
+using an LLM to generate a brief summary (50–100 tokens) that places the chunk
+in the context of its parent document.
+
+Anthropic reports a 49% reduction in failed retrievals from contextual retrieval
+alone, and 67% when combined with hybrid search and reranking — the full pipeline
+semantiscan implements.
+
+### How it works
+
+```python
+from semantiscan.chunking.contextual import enrich_chunk
+
+enriched = await enrich_chunk(
+    chunk,
+    document_content=full_file_content,
+    llm=llm_protocol_instance,
+    max_context_tokens=100,
+)
+```
+
+1. The full document content (truncated to ~8000 characters) and the target chunk
+   are assembled into a structured prompt
+2. The LLM generates a concise situating context
+3. The context is prepended to the chunk content
+4. On failure, the original chunk is returned unchanged (graceful degradation)
+
+### The prompt
+
+```
+<document>
+{document_content}
+</document>
+
+Here is the chunk we want to situate within the whole document:
+
+<chunk>
+{chunk_content}
+</chunk>
+
+Please give a short succinct context to situate this chunk within the overall
+document for the purposes of improving search retrieval of the chunk.
+Answer only with the succinct context and nothing else.
+```
+
+### Tradeoffs
+
+| Benefit | Cost |
+|---------|------|
+| Significant retrieval accuracy improvement | LLM call per chunk during indexing |
+| No impact on query-time latency | Increased indexing time and cost |
+| Graceful degradation on failure | Requires an LLM protocol implementation |
+
+Contextual enrichment is optional and configured per-ingestion.  It is most
+impactful for codebases with many small, contextually dependent functions.
+
+
+## 9. Customization & Extension
+
+### Adding a new format-specific parser
+
+1. **Add the function** in `semantiscan/core/chunking/strategies/format_strategy.py`:
+
+   ```python
+   def chunk_xml(content: str, file_path: str, **params) -> list[Chunk]:
+       """Parse XML into element-level chunks."""
+       # ... implementation ...
+   ```
+
+2. **Register** in `format_strategy_map` at the bottom of the file:
+
+   ```python
+   format_strategy_map = {
+       "PyYAML": chunk_yaml,
+       "JSON": chunk_json,
+       "TOML": chunk_toml,
+       "XML": chunk_xml,        # ← new
+   }
+   ```
+
+3. **Configure** in `config.toml`:
+
+   ```toml
+   [chunking.strategies.xml_files]
+   extensions = [".xml", ".xsl", ".xslt"]
+   parser = "XML"
+   ```
+
+### Adding a new agnostic strategy
+
+1. **Add the function** in `semantiscan/core/chunking/strategies/agnostic_strategy.py`:
+
+   ```python
+   def chunk_with_regex_splitter(content: str, file_path: str, **params) -> list[Chunk]:
+       """Split text by regex pattern."""
+       # ... implementation ...
+   ```
+
+2. **Register** in `agnostic_strategy_map`.
+
+3. **Define parameters** (if needed) in `semantiscan/config_models.py`:
+
+   ```python
+   class RegexSplitterParams(BaseModel):
+       regex_pattern: str = r"\n###\n"
+       min_chunk_length: int = 30
+   ```
+
+   Add a field to `ChunkingParameters`:
+
+   ```python
+   RegexSplitter: RegexSplitterParams = Field(default_factory=RegexSplitterParams)
+   ```
+
+4. **Configure**:
+
+   ```toml
+   [chunking.strategies.sectioned_docs]
+   extensions = [".sec"]
+   method = "RegexSplitter"
+
+   [chunking.parameters.RegexSplitter]
+   regex_pattern = "\\n###\\n"
+   min_chunk_length = 30
+   ```
+
+### Modifying existing strategies
+
+Directly modifying standard functions (`chunk_json`, `chunk_with_recursive_splitter`,
+etc.) is **discouraged**.  It can break configurations that depend on standard
+behavior and complicates upgrades.
+
+**Prefer extension:** Add a new strategy (e.g., `JsonByKeyParser`) and configure
+`config.toml` to use it for `.json` files.  The original strategies remain as
+fallbacks.
+
+### Implementing ChunkerProtocol
+
+For the protocol-based layer, implement the `ChunkerProtocol` interface and
+register it in the `get_chunker()` factory:
+
+```python
+from semantiscan.chunking.base import ChunkerProtocol
+from semantiscan.models.chunks import ProcessedChunk
+
+class MyCustomChunker:
+    def chunk(self, content: str, language: str, file_path: str) -> list[ProcessedChunk]:
+        # ... your implementation ...
+        pass
+```
+
+
+## 10. Choosing the Right Strategy
+
+| File type | Recommended strategy | Rationale |
+|-----------|---------------------|-----------|
+| Source code (Python, JS, Go, Rust, etc.) | `tree_sitter` | AST-aware, 100+ languages, zero setup |
+| Source code (need hybrid content chunks) | ANTLR | Deep grammar control, custom chunk composition |
+| YAML, JSON, TOML | Format-specific parsers | Respects file structure semantics |
+| Markdown, README, plain text | `RecursiveSplitter` | Splits at paragraph/line boundaries |
+| Log files, stack traces | `LineSplitter` | Preserves line-based structure |
+| Small config files (.env, .ini) | `WholeFile` | Too small to split meaningfully |
+| Unknown / fallback | `RecursiveSplitter` | Robust default with overlap |
+
+### Decision tree
+
+```
+Is a tree-sitter parser available?
+├─ Yes → Use tree_sitter
+├─ No → Is an ANTLR grammar available?
+│       ├─ Yes → Use ANTLR
+│       └─ No → Is it a known format (YAML/JSON/TOML)?
+│               ├─ Yes → Use format-specific parser
+│               └─ No → Use RecursiveSplitter (default)
+```
+
+
+---
 
 ### Further Reading and References
 
-[^1]: Lewis, P., Perez, E., Piktus, A., Petroni, F., Karpukhin, V., Goyal, N., ... & Kiela, D. (2020). Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. arXiv preprint arXiv:2005.11401. Link
-[^2]: LangChain Blog: "The Art of the Chunk: Strategies for Optimal RAG Performance"
-[^3]: Pinecone Learning Center: "Chunking Strategies for LLM Applications"
-[^4]: OpenAI: "What are tokens and how to count them?". Tiktoken GitHub.
-[^5]: Gao, Y., Xiong, Y., Gao, X., Jia, K., Pan, J., Bi, Y., ... & Sun, M. (2023). Retrieval-Augmented Generation for Large Language Models: A Survey. arXiv preprint arXiv:2312.10997. Link
+[^1]: Lewis, P., Perez, E., Piktus, A., et al. (2020). Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. *arXiv:2005.11401*. [Link](https://arxiv.org/abs/2005.11401)
+[^2]: Anthropic (2024). Introducing Contextual Retrieval. [Link](https://www.anthropic.com/news/contextual-retrieval)
+[^3]: Pinecone Learning Center: Chunking Strategies for LLM Applications. [Link](https://www.pinecone.io/learn/chunking-strategies/)
+[^4]: OpenAI: What are tokens? Tiktoken GitHub. [Link](https://github.com/openai/tiktoken)
+[^5]: Gao, Y., Xiong, Y., et al. (2023). Retrieval-Augmented Generation for Large Language Models: A Survey. *arXiv:2312.10997*. [Link](https://arxiv.org/abs/2312.10997)
+[^6]: tree-sitter: An incremental parsing system. [Link](https://tree-sitter.github.io/tree-sitter/)
+[^7]: tree-sitter-languages Python package. [Link](https://github.com/grantjenks/py-tree-sitter-languages)

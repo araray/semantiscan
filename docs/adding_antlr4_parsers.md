@@ -1,3 +1,16 @@
+> **Note (v0.23.x):** Before adding an ANTLR parser, consider whether
+> **tree-sitter** meets your needs.  Tree-sitter provides AST-aware
+> chunking for 100+ languages out of the box — no grammar files to build,
+> no JRE dependency.  Install with `pip install semantiscan[tree-sitter]`
+> and set `default_strategy = "tree_sitter"`.
+>
+> Use ANTLR when you need custom hybrid content chunks, very fine-grained
+> AST control, or support for a language not covered by tree-sitter.
+> See the [chunking guide](semantiscan_non-antlr_chunking_guide.md#2-tree-sitter-strategy-recommended)
+> for a detailed comparison.
+
+---
+
 ## **Adding an ANTLR 4 Parser to Semantiscan**
 
 This guide details the process of integrating a new language parser, based on ANTLR v4 grammars, into the semantiscan project. This allows semantiscan to perform syntax-aware chunking for the newly added language.
@@ -95,8 +108,10 @@ python scripts/build_antlr_parsers.py --antlr-jar /path/to/your/antlr-4.x.y-comp
 
 ### **5. Configure Semantiscan to Use the New Parser**
 
-* Edit your config.toml file (or config.toml.example as a template).  
-* Add a new strategy definition under the \[chunking.strategies\] section.
+* Edit your configuration file:
+  * **Unified mode (with llmcore):** Settings go under `[semantiscan.chunking.strategies]` in llmcore's `config.toml`
+  * **Standalone mode:** Settings go under `[chunking.strategies]` in semantiscan's own `config.toml`
+* Add a new strategy definition under the strategies section.
 ```toml
   # --- Chunking Configuration ---  
   [chunking]  

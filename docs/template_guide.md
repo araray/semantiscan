@@ -1,250 +1,596 @@
 # Semantiscan Prompt Template Guide
 
+> **Applies to:** semantiscan ≥ 0.23.x
+
 ## Introduction
 
-Semantiscan's `ask` command uses a Large Language Model (LLM) to generate answers based on retrieved context from your codebase. Prompt templates allow you to customize the exact instructions given to the LLM, influencing the style, format, and focus of its responses.
+Semantiscan's `ask` command uses a Large Language Model (LLM) to generate answers
+based on retrieved context from your codebase.  Prompt templates let you control
+the exact instructions given to the LLM — the system prompt that sets personality
+and constraints, and the user prompt that delivers context + question.
 
-By using templates, you can:
+Semantiscan ships **two template subsystems** that coexist:
 
-* **Tailor LLM Behavior:** Instruct the LLM to act as a specific persona, focus on certain aspects (e.g., security, performance), or provide summaries in a particular format.
-* **Inject Dynamic Information:** Automatically include details like the current date, repository name, or user-defined variables into the prompt.
-* **Ensure Consistency:** Maintain a consistent prompting strategy across different queries or users.
-* **Experiment:** Easily switch between different prompt strategies by changing the template file.
+| Subsystem | Format | Used by | Status |
+|-----------|--------|---------|--------|
+| **PromptManager** (TOML templates) | `.toml` files with `[prompts]` section | `prompt` CLI group, library API | Current / recommended |
+| **Legacy pipeline templates** | Plain `.tmpl` text files | `QueryPipeline` (legacy pipeline) | Maintained for backward compatibility |
 
-This guide explains how to create, configure, and use prompt templates effectively with `semantiscan`.
+Most users should use the **PromptManager** system.  The legacy pipeline
+templates are documented in [Appendix A](#appendix-a-legacy-pipeline-templates)
+for users of the `QueryPipeline` code path.
 
-## Creating a Template
 
-1.  **File Format:** Prompt templates are simple plain text files, typically saved with a `.tmpl` extension (e.g., `my_rag_prompt.tmpl`).
+## Table of Contents
 
-2.  **Basic Structure:** Write the instructions for the LLM as you would normally. The key is to include specific placeholders that `semantiscan` will replace with dynamic content before sending the prompt to the LLM.
+1. [Template Format (TOML)](#1-template-format-toml)
+2. [Built-in Templates](#2-built-in-templates)
+3. [Creating Custom Templates](#3-creating-custom-templates)
+4. [Template Discovery & Loading Order](#4-template-discovery--loading-order)
+5. [Using the PromptManager API](#5-using-the-promptmanager-api)
+6. [CLI Commands](#6-cli-commands)
+7. [Variable Substitution](#7-variable-substitution)
+8. [Validation](#8-validation)
+9. [Configuration Integration](#9-configuration-integration)
+10. [Advanced: Registering Templates Programmatically](#10-advanced-registering-templates-programmatically)
+11. [Appendix A: Legacy Pipeline Templates](#appendix-a-legacy-pipeline-templates)
 
-3.  **Mandatory Placeholders:** Your template **must** include the following two placeholders, as they are essential for the RAG process:
-    * `{context}`: This will be replaced by the relevant code snippets and text chunks retrieved from your codebase based on the query.
-    * `{question}`: This will be replaced by the final query (potentially rewritten by `semantiscan` if query rewriting is enabled) that the LLM should answer based on the provided context.
 
-4.  **Built-in Placeholders:** You can use various built-in placeholders that `semantiscan` automatically provides. See the "Available Placeholders" section below for a full list (e.g., `{current_date}`, `{repo_name}`).
+## 1. Template Format (TOML)
 
-5.  **Custom Placeholders:** You can define your own placeholders using the `{your_placeholder_name}` syntax (using letters, numbers, and underscores). You will need to provide values for these custom placeholders when running the `ask` command (see below).
+Templates are TOML files.  Each file defines one template with the following
+structure:
 
-**Example Template (`detailed_analysis.tmpl`):**
+```toml
+[template]
+name = "my_template"
+description = "What this template does"
+version = "1.0"
+
+[template.prompts]
+system = """
+You are a code analysis assistant.  Answer the question based on
+the provided code context.  Be specific, cite file names and line
+numbers when relevant.
+"""
+user = """
+Context:
+{context}
+
+Question: {question}
+"""
+
+[template.defaults]
+# Default values for custom placeholders (optional)
+```
+
+### Required fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | string | Unique template identifier (also used as the filename stem) |
+| `prompts.system` | string | System prompt sent to the LLM |
+| `prompts.user` | string | User prompt template — **must** contain `{context}` and `{question}` |
+
+### Optional fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `description` | string | Human-readable description (shown in `prompt list`) |
+| `version` | string | Version tag for tracking changes |
+| `defaults` | table | Default values for any custom placeholders in the prompts |
+
+### Wrapper format
+
+The `[template]` wrapper is optional.  A bare TOML file without the
+`[template]` section is also accepted — keys are read from the top level:
+
+```toml
+# Also valid (unwrapped):
+name = "quick"
+prompts.system = "You are a concise code assistant."
+prompts.user = "Context:\n{context}\n\nQuestion: {question}"
+```
+
+
+## 2. Built-in Templates
+
+Semantiscan ships five built-in templates in `semantiscan/prompts/builtins.py`.
+These are always available without any file on disk.
+
+| Name | Description | Custom placeholders | Defaults |
+|------|-------------|-------------------|----------|
+| `default` | General-purpose code Q&A | — | — |
+| `code_review` | Structured code review feedback | `{focus_area}`, `{min_severity}` | `focus_area="all"`, `min_severity="info"` |
+| `explain` | Code explanation / documentation | — | — |
+| `debug` | Debugging assistance | `{error_message}` | `error_message=""` |
+| `commit_analysis` | Git commit / PR analysis | — | — |
+
+### Example: `code_review` template
+
+System prompt:
+
+> You are a senior code reviewer. Analyze the code context and provide
+> constructive feedback on:
+> 1. Correctness and potential bugs
+> 2. Performance concerns
+> 3. Maintainability and readability
+> 4. Security implications
+
+User prompt:
+
+```
+Based on the following code context, review and provide feedback.
+
+Context:
+{context}
+
+Focus area: {focus_area}
+Severity filter: {min_severity}
+
+Provide your review:
+```
+
+
+## 3. Creating Custom Templates
+
+### Via CLI (recommended)
+
+```bash
+semantiscan prompt create security_audit --description "Security-focused review"
+# ✓ Created template at ~/.config/semantiscan/prompts/security_audit.toml
+```
+
+This creates a skeleton TOML file you can edit.
+
+### Manually
+
+Create a `.toml` file in one of the [discovery directories](#4-template-discovery--loading-order):
+
+```toml
+# ~/.config/semantiscan/prompts/security_audit.toml
+[template]
+name = "security_audit"
+description = "Security-focused code review"
+version = "1.0"
+
+[template.prompts]
+system = """
+You are a security engineer performing a code audit.
+Focus on: injection vulnerabilities, authentication flaws,
+data exposure, insecure defaults, and dependency risks.
+Classify each finding by severity: CRITICAL, HIGH, MEDIUM, LOW, INFO.
+"""
+
+user = """
+Code context from repository: {repo_name}
+
+{context}
+
+Security audit query: {question}
+
+Scope: {audit_scope}
+Compliance: {compliance_framework}
+
+Provide your findings:
+"""
+
+[template.defaults]
+audit_scope = "full"
+compliance_framework = "OWASP Top 10"
+repo_name = "unknown"
+```
+
+
+## 4. Template Discovery & Loading Order
+
+The `PromptManager` loads templates from three sources, in order.  When
+names collide, **later sources override earlier ones**:
+
+| Priority | Source | Location |
+|----------|--------|----------|
+| 1 (lowest) | Built-in templates | `semantiscan/prompts/builtins.py` |
+| 2 | User templates | `~/.config/semantiscan/prompts/*.toml` |
+| 3 (highest) | Project-local templates | `./prompts/*.toml` (relative to CWD) |
+
+This means you can override a built-in like `default` by placing a
+`default.toml` in your project's `prompts/` directory.
+
+Files that fail to parse are logged as warnings and skipped — they do not
+block loading of other templates.
+
+
+## 5. Using the PromptManager API
+
+The library API lives in `semantiscan.prompts`:
+
+```python
+from semantiscan.prompts import PromptManager, TemplateError
+
+# Initialize (loads builtins + user + project templates)
+pm = PromptManager()
+
+# List available templates
+names = pm.list_templates()
+# ['code_review', 'commit_analysis', 'debug', 'default', 'explain']
+
+# Check if a template exists
+pm.has_template("code_review")  # True
+
+# Get full template dict
+tmpl = pm.get_template("code_review")
+# {'name': 'code_review', 'description': '...', 'prompts': {...}, 'defaults': {...}, '_source': 'built-in'}
+
+# Render (returns system_prompt, user_prompt tuple)
+system, user = pm.render(
+    "code_review",
+    context="def transfer(amount, to_account): ...",
+    question="Are there security issues?",
+    extra_vars={"focus_area": "security", "min_severity": "high"},
+)
+
+# Inspect variables and defaults
+pm.get_variables("debug")    # ['context', 'error_message', 'question']
+pm.get_defaults("debug")     # {'error_message': ''}
+
+# Get individual prompt strings
+pm.get_system_prompt("default")
+pm.get_user_template("default")  # Returns template with {placeholders}
+```
+
+### Constructor options
+
+```python
+pm = PromptManager(
+    user_dir="~/.config/semantiscan/prompts",  # default
+    project_dir="./prompts",                    # default: auto-detect from CWD
+    load_builtins=True,                         # default: True
+)
+```
+
+### Loading individual TOML files
+
+```python
+pm = PromptManager(load_builtins=False)
+name = pm.load_toml_file("/path/to/custom_template.toml")
+# Returns the template name; raises TemplateError on invalid files
+```
+
+
+## 6. CLI Commands
+
+The `prompt` command group provides five subcommands for template management.
+
+### `semantiscan prompt list`
+
+List all available templates (built-in + user-defined):
+
+```bash
+$ semantiscan prompt list
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Name             ┃ Description                                ┃ Source               ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━┩
+│ code_review      │ Review code for issues and improvements     │ built-in             │
+│ commit_analysis  │ Analyze git commits and changes             │ built-in             │
+│ debug            │ Help debug issues in the codebase           │ built-in             │
+│ default          │ General-purpose code Q&A                    │ built-in             │
+│ explain          │ Explain code structure and purpose          │ built-in             │
+│ security_audit   │ Security-focused code review                │ ~/.config/seman...   │
+└──────────────────┴────────────────────────────────────────────┴──────────────────────┘
+```
+
+Add `--json` for machine-readable output.
+
+### `semantiscan prompt show <name>`
+
+Display full details of a template — system prompt, user prompt, defaults,
+and source location:
+
+```bash
+semantiscan prompt show code_review
+```
+
+Add `--json` for structured output.
+
+### `semantiscan prompt create <name>`
+
+Create a new template skeleton in `~/.config/semantiscan/prompts/`:
+
+```bash
+semantiscan prompt create api_docs --description "Generate API documentation"
+# ✓ Created template at ~/.config/semantiscan/prompts/api_docs.toml
+# Edit the file to customize the system and user prompts.
+```
+
+### `semantiscan prompt validate <path>`
+
+Validate a template file for structural correctness:
+
+```bash
+$ semantiscan prompt validate ./prompts/my_template.toml
+✓ Template 'my_template' is valid
+```
+
+Checks performed:
+
+- `name` field present
+- `prompts` section with `system` and `user` keys
+- `{context}` placeholder present in user prompt
+- TOML syntax valid
+
+### `semantiscan prompt test <name> --query <query>`
+
+Dry-run a template with a sample query — renders the prompts with
+placeholder context and displays the result.  No LLM call is made.
+
+```bash
+semantiscan prompt test code_review --query "Check the auth module"
+```
+
+This renders both the system and user prompts into rich panels so you can
+verify the output before running a real query.  Default values from the
+template are applied; missing custom variables are shown as placeholders
+with a warning.
+
+
+## 7. Variable Substitution
+
+### How it works
+
+The `PromptManager.render()` method performs variable substitution using
+Python's `str.format()` with the following merge order:
+
+```
+template defaults → extra_vars → mandatory (context, question)
+```
+
+Specifically:
+
+1. Start with the template's `defaults` dict
+2. Overlay any `extra_vars` passed by the caller
+3. Set `context` and `question` (always override everything else)
+4. Validate: every `{placeholder}` in both system and user prompts must
+   have a corresponding value — missing variables raise `TemplateError`
+5. Apply `str.format(**variables)` to both prompts
+
+### Placeholder syntax
+
+Placeholders use Python format string syntax: `{variable_name}`.
+
+Valid names match the regex `[a-zA-Z_][a-zA-Z0-9_]*` — letters, digits, and
+underscores, starting with a letter or underscore.
+
+### Mandatory placeholders
+
+Every user prompt template **must** include:
+
+- `{context}` — replaced with the retrieved code context
+- `{question}` — replaced with the user's query
+
+### Custom placeholders
+
+Any additional `{placeholder}` in the system or user prompt is a custom
+variable.  Provide default values in the `[template.defaults]` section,
+or pass them at render time via `extra_vars`.
+
+If a placeholder has no default and no value is provided, rendering raises
+`TemplateError` with a descriptive message listing the missing variables.
+
+
+## 8. Validation
+
+### Programmatic validation
+
+```python
+from semantiscan.prompts import PromptManager
+
+pm = PromptManager()
+errors = pm.validate_template({
+    "name": "test",
+    "prompts": {
+        "system": "You are helpful.",
+        "user": "Answer: {question}",  # Missing {context}!
+    },
+})
+# errors = ["User prompt should contain {context} placeholder"]
+```
+
+Returns an empty list if the template is valid.
+
+### Validation checks
+
+| Check | Severity |
+|-------|----------|
+| Missing `name` field | Error |
+| Missing `prompts` section | Error |
+| Missing `prompts.system` | Error |
+| Missing `prompts.user` | Error |
+| `{context}` not in user prompt | Error |
+| `{question}` not in user prompt | Error |
+| Custom placeholder without default or value | Error (at render time) |
+
+
+## 9. Configuration Integration
+
+### Unified mode (with llmcore)
+
+When running through llmcore, the legacy pipeline prompt template path is
+configured in llmcore's `config.toml`:
+
+```toml
+[semantiscan.llm]
+default_provider = "anthropic"
+prompt_template_path = "prompts/custom_rag.tmpl"   # Legacy pipeline path
+```
+
+The `PromptManager` is independent of this setting — it discovers TOML templates
+from the filesystem locations described in [Section 4](#4-template-discovery--loading-order).
+
+### Standalone mode
+
+In standalone mode, the same `prompt_template_path` setting lives in
+semantiscan's own configuration:
+
+```toml
+[llm]
+prompt_template_path = "prompts/custom_rag.tmpl"
+```
+
+### Environment variable override
+
+```bash
+export SEMANTISCAN_PROMPT_TEMPLATE_PATH="/path/to/template.tmpl"
+```
+
+### CLI flag override
+
+```bash
+semantiscan --prompt-template-path /path/to/template.tmpl ask "Explain this"
+```
+
+**Precedence:** CLI flag > environment variable > config file > built-in default.
+
+> **Note:** The `prompt_template_path` setting and environment variable apply
+> to the **legacy pipeline** template path.  The `PromptManager` always loads
+> from its standard TOML directories regardless of this setting.
+
+
+## 10. Advanced: Registering Templates Programmatically
+
+You can register templates at runtime without TOML files:
+
+```python
+from semantiscan.prompts import PromptManager
+
+pm = PromptManager()
+
+pm.register_template({
+    "name": "dynamic_review",
+    "description": "Dynamically registered template",
+    "version": "1.0",
+    "prompts": {
+        "system": "You are a code reviewer for {language} projects.",
+        "user": "Context:\n{context}\n\nReview: {question}",
+    },
+    "defaults": {"language": "Python"},
+})
+
+system, user = pm.render(
+    "dynamic_review",
+    context="def foo(): pass",
+    question="Any issues?",
+    extra_vars={"language": "Rust"},
+)
+```
+
+### Source tracking
+
+Templates loaded from files have a `_source` key set to the file path.
+Built-in templates have `_source = "built-in"`.  Programmatically registered
+templates have no `_source` unless you add one.
+
+
+---
+
+
+## Appendix A: Legacy Pipeline Templates
+
+The `QueryPipeline` in `semantiscan/pipelines/query.py` uses a separate,
+older template system based on plain text `.tmpl` files.  This system is
+maintained for backward compatibility with the legacy query pipeline.
+
+### Format
+
+Legacy templates are plain text files (typically `.tmpl`) containing the
+full prompt — system instructions, context, and question — in a single
+string.  Mandatory placeholders:
+
+- `{context}` — retrieved code chunks
+- `{question}` — the user's query (potentially rewritten)
+
+Example (`default_rag.tmpl`):
 
 ```text
-Act as an expert code reviewer. Analyze the following retrieved context based on the user's question.
-Provide a detailed explanation, highlighting potential issues, best practices, and relevant file locations mentioned in the context.
-Reference the original query if helpful: {query_original}
+You are an AI assistant specialized in answering questions about codebases.
+Use ONLY the following retrieved context to answer the user's question.
+If the answer is not found in the context, state that clearly.
 
-Retrieved Context (from repo: {repo_name}, ref: {git_ref}):
+Context:
 ---------------------
 {context}
 ---------------------
 
-User's Question: {question}
-
-Analysis (Generated on {current_date}):
-Focus specifically on the {custom_focus_area} aspect mentioned by the user.
+Question: {question}
 
 Answer:
 ```
 
-*In this example, `{context}` and `{question}` are mandatory. `{repo_name}`, `{git_ref}`, `{query_original}`, and `{current_date}` are built-in. `{custom_focus_area}` is a custom placeholder.*
+### Built-in placeholders
 
-## Using Templates with `semantiscan ask`
+The legacy system provides automatic built-in placeholders via
+`get_builtin_placeholder_values()` in `semantiscan/pipelines/query_prompts.py`:
 
-There are several ways to tell `semantiscan` which template file to use:
+| Placeholder | Description |
+|-------------|-------------|
+| `{current_date}` | Current date (YYYY-MM-DD) |
+| `{current_time}` | Current time (HH:MM:SS) |
+| `{current_datetime_iso}` | ISO 8601 datetime |
+| `{username}` | OS username |
+| `{hostname}` | Machine hostname |
+| `{cwd}` | Current working directory |
+| `{repo_name}` | Repository name (from ingestion metadata) |
+| `{git_ref}` | Git reference / commit hash |
+| `{query_original}` | Original user query |
+| `{query_rewritten}` | Query after LLM rewriting (if enabled) |
 
-1. **Configuration File (`config.toml`):**
+### Custom placeholder values
 
-    - Set the `prompt_template_path` key within the `[llm]` section of your `config.toml`.
-    - This path is relative to the location of the `config.toml` file itself, or you can use an absolute path.
-    - This is the recommended way to set a default template for your project or user profile.
+When using the legacy `QueryPipeline` code path, provide custom placeholder
+values via CLI options:
 
-    Ini, TOML
+- `--values-file <path.toml|path.json>` — load key-value pairs from a file
+- `--set <key=value>` — set individual values (overrides `--values-file`)
 
-    ```
-    [llm]
-    # ... other llm settings ...
-    prompt_template_path = "prompts/detailed_analysis.tmpl"
-    ```
+### Default template search order
 
-2. **Environment Variable:**
+If no `prompt_template_path` is configured:
 
-    - Set the `SEMANTISCAN_PROMPT_TEMPLATE_PATH` environment variable to the path of your template file.
-    - This overrides the value set in the configuration file.
+1. `./prompts/default_rag.tmpl` (relative to CWD)
+2. `~/.config/semantiscan/prompts/default_rag.tmpl`
+3. Built-in default prompt string (hardcoded in `query_prompts.py`)
 
-    Bash
+### Rendering mechanism
 
-    ```
-    export SEMANTISCAN_PROMPT_TEMPLATE_PATH="/path/to/my/special_prompt.tmpl"
-    semantiscan ask "Explain this function"
-    ```
+The legacy renderer (`render_prompt_template()`) uses direct `str.format()`
+substitution with safe placeholder detection.  The substitution order is:
 
-3. **Command-Line Override:**
+1. Mandatory placeholders (`{context}`, `{question}`)
+2. Built-in placeholders (`{current_date}`, `{repo_name}`, etc.)
+3. User-provided custom values (from `--set` / `--values-file`)
 
-    - Use the global `--prompt-template-path` flag when running `semantiscan`.
-    - This overrides both the environment variable and the configuration file setting for that specific command execution.
+Missing placeholders raise `ValueError` with a descriptive message listing
+all available variables.
 
-    Bash
+### Source files
 
-    ```
-    semantiscan --prompt-template-path /path/to/another.tmpl ask "Summarize this class"
-    ```
+| File | Purpose |
+|------|---------|
+| `semantiscan/pipelines/query_prompts.py` | `load_prompt_template()`, `render_prompt_template()`, `get_builtin_placeholder_values()`, default strings |
+| `semantiscan/pipelines/query.py` | `QueryPipeline` — loads and renders templates during the `ask` flow |
+| `prompts/default.tmpl` | Default RAG template file shipped with semantiscan |
 
-**Precedence:** Command-Line Flag > Environment Variable > Config File Setting.
 
-**Default Template Loading:**
+---
 
-- If 
 
-    ```
-    prompt_template_path
-    ```
+## Source Files Reference
 
-     is not set via any of the above methods, 
-
-    ```
-    semantiscan
-    ```
-
-     will automatically look for a default template file named 
-
-    ```
-    default_rag.tmpl
-    ```
-
-     in the following locations (in order):
-
-    1. `./prompts/default_rag.tmpl` (relative to the directory containing the loaded `config.toml`, if any)
-    2. `./prompts/default_rag.tmpl` (relative to the current working directory)
-    3. `~/.config/semantiscan/prompts/default_rag.tmpl` (in the user's config directory)
-
-- If none of these default files are found, `semantiscan` falls back to using a built-in, hardcoded default prompt string.
-
-**Providing Values for Custom Placeholders:**
-
-If your template uses custom placeholders (like `{custom_focus_area}` in the example), you **must** provide values for them when running the `ask` command. Use these options:
-
-1. **`--values-file <path/to/file.toml_or_json>`:**
-
-    - Specify a path to a TOML or JSON file containing key-value pairs for your placeholders.
-
-    - Keys in the file should match the placeholder names in your template (without the braces).
-
-    - Example 
-
-        ```
-        values.toml
-        ```
-
-        :
-
-        Ini, TOML
-
-        ```
-        custom_focus_area = "thread safety"
-        another_var = "some detail"
-        ```
-
-    - Example 
-
-        ```
-        values.json
-        ```
-
-        :
-
-        JSON
-
-        ```
-        {
-          "custom_focus_area": "error handling",
-          "another_var": "different detail"
-        }
-        ```
-
-2. **`--set <key=value>`:**
-
-    - Provide key-value pairs directly on the command line.
-    - You can use this option multiple times for different placeholders.
-    - Values provided via `--set` **override** values for the same key loaded from a `--values-file`.
-    - Example: `--set custom_focus_area="memory usage" --set priority=high`
-
-**Example `ask` Command with Custom Values:**
-
-Bash
-
-```
-semantiscan \
-  --prompt-template-path prompts/detailed_analysis.tmpl \
-  ask "Review the caching logic" \
-  --values-file config/analysis_vars.toml \
-  --set custom_focus_area="cache invalidation"
-```
-
-*In this example, `prompts/detailed_analysis.tmpl` is used. Values are loaded from `config/analysis_vars.toml`, but the value for `custom_focus_area` is specifically overridden to `"cache invalidation"` by the `--set` flag.*
-
-**Error Handling:** If your template contains a custom placeholder (e.g., `{my_var}`) but you don't provide a value for it via `--set` or `--values-file`, the `ask` command will fail with an error message indicating the missing value.
-
-## Template Rendering Mechanism
-
-Semantiscan uses a robust rendering process to avoid errors caused by literal curly braces (`{` or `}`) that might appear within the retrieved code context:
-
-1. The raw template content is loaded.
-2. The mandatory `{context}` and `{question}` placeholders are substituted using direct string replacement (`string.replace()`).
-3. Values for all built-in placeholders (like `{current_date}`) and any custom placeholders provided via `--set` or `--values-file` are gathered.
-4. The system iterates through the remaining placeholders found in the template (e.g., `{current_date}`, `{repo_name}`, `{custom_focus_area}`) and substitutes their corresponding values, again using direct string replacement.
-
-This approach ensures that only the explicitly defined placeholders (`{context}`, `{question}`, built-ins, and user-provided custom ones) are processed, and any `{...}` patterns naturally occurring within the code context are left untouched, preventing accidental formatting errors like the one encountered previously.
-
-## Managing Templates
-
-`semantiscan` provides commands to help you manage and validate your templates:
-
-1. `semantiscan prompt list`:
-    - Searches the standard locations (`./prompts/` and `~/.config/semantiscan/prompts/`) for any files ending with `.tmpl`.
-    - Lists the names of the found templates and the directory they were found in.
-    - Useful for seeing which templates are readily available in common locations.
-2. `semantiscan prompt validate <path/to/template.tmpl>`:
-    - Checks a specific template file for common issues.
-    - **Verifies:** Ensures the mandatory `{context}` and `{question}` placeholders are present. Reports an **error** if they are missing.
-    - **Identifies:** Finds all placeholders (`{...}`) in the template.
-    - **Reports:** Lists any placeholders found that are *not* mandatory or known built-ins. These are considered **custom placeholders**, and the command will issue a **warning** indicating they need values provided via `--set` or `--values-file`.
-    - Use this command to check your template's structure before using it with `ask`.
-
-## Available Placeholders
-
-You can use the following placeholders within your template files.
-
-**Essential Placeholders (Mandatory):**
-
-- `{context}`: The retrieved context chunks relevant to the query.
-- `{question}`: The final question (potentially rewritten) for the LLM to answer.
-
-**Built-in Placeholders (Automatically Provided):**
-
-- `{current_date}`: The current date (YYYY-MM-DD).
-- `{current_time}`: The current time (HH:MM:SS).
-- `{current_datetime_iso}`: The current date and time in ISO 8601 format.
-- `{username}`: The username of the user running the command.
-- `{hostname}`: The hostname of the machine running the command.
-- `{cwd}`: The current working directory where the command was run.
-- `{repo_name}`: The name of the repository being queried (from `--repo-name` during `ingest`). Will be "[Not Applicable]" if context doesn't yield this info.
-- `{git_ref}`: The Git reference (commit hash) associated with the retrieved context. Will be "[Not Applicable]" if context doesn't yield this info.
-- `{query_original}`: The original query string provided by the user to the `ask` command.
-- `{query_rewritten}`: The query string after potential LLM rewriting (same as original if rewrite disabled/failed).
-
-You can always see the up-to-date list of built-in placeholders and their descriptions by running:
-
-Bash
-
-```
-semantiscan prompt placeholders
-```
-
-## Advanced: Adding More Built-in Placeholders
-
-Adding new built-in placeholders requires modifying the `semantiscan` source code. This is intended for developers contributing to the tool.
-
-1. **Define the Placeholder:** Add the new placeholder name and its description to the `BUILTIN_PLACEHOLDERS` dictionary in `semantiscan/cli/prompt_cmd.py`.
-2. **Generate the Value:** Modify the `get_builtin_placeholder_values` function in `semantiscan/cli/prompt_cmd.py` to calculate and return the value for your new placeholder.
-3. **Pass Data (If Needed):** If generating the value requires data not already available in `get_builtin_placeholder_values` (like specific configuration settings or pipeline results), you will need to modify the `QueryPipeline` in `semantiscan/pipelines/query.py` to gather that data and pass it when calling `get_builtin_placeholder_values` within the `_render_prompt_template` method.
+| Component | File |
+|-----------|------|
+| PromptManager (TOML system) | `semantiscan/prompts/manager.py` |
+| Built-in template definitions | `semantiscan/prompts/builtins.py` |
+| Package exports | `semantiscan/prompts/__init__.py` |
+| CLI `prompt` commands | `semantiscan/cli/commands/prompt.py` |
+| Legacy pipeline templates | `semantiscan/pipelines/query_prompts.py` |
+| Legacy query pipeline | `semantiscan/pipelines/query.py` |
+| Default `.tmpl` file | `prompts/default.tmpl` |
