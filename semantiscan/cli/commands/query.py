@@ -47,9 +47,27 @@ import click
     default=False,
     help="Apply cross-encoder reranking (Phase 4)",
 )
+@click.option(
+    "--rerank-model",
+    default=None,
+    help=(
+        "Cross-encoder model for reranking "
+        "(e.g. 'cross-encoder/ms-marco-MiniLM-L-6-v2'). "
+        "Implies --rerank."
+    ),
+)
 @click.pass_obj
 def query_command(
-    ctx, question, collection, top_k, strategy, show_context, filter_str, collections, rerank
+    ctx,
+    question,
+    collection,
+    top_k,
+    strategy,
+    show_context,
+    filter_str,
+    collections,
+    rerank,
+    rerank_model,
 ):
     """Raw vector similarity search (no LLM synthesis).
 
@@ -62,6 +80,10 @@ def query_command(
         semantiscan query "database connection" -k 5
         semantiscan query "API endpoints" --show-context
     """
+    # --rerank-model implies --rerank
+    if rerank_model and not rerank:
+        rerank = True
+
     asyncio.run(
         _run_query(
             ctx,
@@ -73,12 +95,22 @@ def query_command(
             filter_str,
             collections,
             rerank,
+            rerank_model,
         )
     )
 
 
 async def _run_query(
-    ctx, question, collection, top_k, strategy, show_context, filter_str, collections, rerank
+    ctx,
+    question,
+    collection,
+    top_k,
+    strategy,
+    show_context,
+    filter_str,
+    collections,
+    rerank,
+    rerank_model,
 ):
     """Execute the query pipeline."""
     from ...api import retrieve
@@ -108,6 +140,12 @@ async def _run_query(
         console.print()
 
     try:
+        # Resolve reranking config: CLI > config file > default (off)
+        if not rerank:
+            rerank = bool(ctx._cfg("retrieval", "rerank", default=False))
+        if rerank_model is None:
+            rerank_model = ctx._cfg("retrieval", "rerank_model", default=None)
+
         with console.status("[bold blue]Searching..."):
             # Use llm adapter only for strategies that need it
             llm = ctx.llm if actual_strategy in ("hyde", "multi_query") else None
@@ -122,6 +160,7 @@ async def _run_query(
                 llm=llm,
                 collections=collections_list,
                 rerank=rerank,
+                rerank_model=rerank_model,
             )
 
         # JSON output (via click.echo so --quiet doesn't suppress it)

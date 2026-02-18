@@ -69,6 +69,15 @@ import click
     default=False,
     help="Apply cross-encoder reranking (Phase 4)",
 )
+@click.option(
+    "--rerank-model",
+    default=None,
+    help=(
+        "Cross-encoder model for reranking "
+        "(e.g. 'cross-encoder/ms-marco-MiniLM-L-6-v2'). "
+        "Implies --rerank."
+    ),
+)
 @click.pass_obj
 def ask_command(
     ctx,
@@ -82,6 +91,7 @@ def ask_command(
     output_format,
     collections,
     rerank,
+    rerank_model,
 ):
     """Ask a question about your codebase using RAG-powered Q&A.
 
@@ -96,6 +106,10 @@ def ask_command(
     if not question:
         question = click.prompt("Your question")
 
+    # --rerank-model implies --rerank
+    if rerank_model and not rerank:
+        rerank = True
+
     asyncio.run(
         _run_ask(
             ctx,
@@ -109,6 +123,7 @@ def ask_command(
             output_format,
             collections,
             rerank,
+            rerank_model,
         )
     )
 
@@ -125,6 +140,7 @@ async def _run_ask(
     output_format,
     collections,
     rerank,
+    rerank_model,
 ):
     """Execute the ask pipeline."""
     from ...api import ask as api_ask
@@ -151,6 +167,12 @@ async def _run_ask(
     if collections:
         collections_list = [c.strip() for c in collections.split(",") if c.strip()]
 
+    # Resolve reranking config: CLI > config file > default (off)
+    if not rerank:
+        rerank = bool(ctx._cfg("retrieval", "rerank", default=False))
+    if rerank_model is None:
+        rerank_model = ctx._cfg("retrieval", "rerank_model", default=None)
+
     # JSON mode: use ctx-level override or per-command format
     use_json = ctx.json_output or output_format == "json"
 
@@ -168,6 +190,7 @@ async def _run_ask(
             filters=filters,
             collections=collections_list,
             rerank=rerank,
+            rerank_model=rerank_model,
         )
 
     # ---- Format output ----
