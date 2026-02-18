@@ -48,6 +48,9 @@ _RERANK_SYSTEM = (
 _RERANK_USER = "Query: {query}\n\nSnippet:\n{content}\n\nRelevance score (0-10):"
 
 
+DEFAULT_CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-12-v2"
+
+
 class LLMReranker:
     """Reranks retrieval results using LLM-as-judge scoring.
 
@@ -159,7 +162,7 @@ async def rerank_with_cross_encoder(
     query: str,
     results: list[RetrievalResult],
     *,
-    model_name: str = "cross-encoder/ms-marco-MiniLM-L-12-v2",
+    model_name: str | None = None,
     top_k: int = 5,
 ) -> list[RetrievalResult]:
     """Rerank results using a cross-encoder model.
@@ -170,7 +173,8 @@ async def rerank_with_cross_encoder(
     Args:
         query: The search query.
         results: Initial retrieval results to rerank.
-        model_name: Cross-encoder model to use.
+        model_name: Cross-encoder model to use.  When *None*,
+            falls back to :data:`DEFAULT_CROSS_ENCODER_MODEL`.
         top_k: Number of results to return after reranking.
 
     Returns:
@@ -182,6 +186,10 @@ async def rerank_with_cross_encoder(
     """
     if not results:
         return results
+
+    # Resolve None → module default (callers may pass None explicitly)
+    if model_name is None:
+        model_name = DEFAULT_CROSS_ENCODER_MODEL
 
     if not HAS_CROSS_ENCODER:
         logger.warning(

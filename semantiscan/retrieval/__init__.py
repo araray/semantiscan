@@ -35,7 +35,12 @@ from .fusion import reciprocal_rank_fusion
 from .hybrid import HybridRetriever
 from .hyde import HyDERetriever
 from .multi_query import MultiQueryRetriever
-from .reranker import LLMReranker, rerank_with_cross_encoder, rerank_with_llm
+from .reranker import (
+    DEFAULT_CROSS_ENCODER_MODEL,
+    LLMReranker,
+    rerank_with_cross_encoder,
+    rerank_with_llm,
+)
 from .router import route_query
 from .sparse import SparseRetriever
 from .vector import VectorRetriever
@@ -49,6 +54,7 @@ __all__ = [
     "HyDERetriever",
     "MultiQueryRetriever",
     "LLMReranker",
+    "DEFAULT_CROSS_ENCODER_MODEL",
     "rerank_with_cross_encoder",
     "rerank_with_llm",
     "reciprocal_rank_fusion",
