@@ -183,6 +183,52 @@ class GlobalContext:
                 self._adapters = self._standalone_adapters()
         return self._adapters
 
+    def _configure_logging(self) -> None:
+        """Configure unified logging via llmcore's logging manager.
+
+        Must be called BEFORE ``LLMCore.create()`` so that initialization
+        messages respect the configured console/file levels.
+
+        CLI flags override config-file settings:
+          * ``-v``       → console at INFO
+          * ``-vv``      → console at DEBUG
+          * ``--quiet``  → console disabled
+          * (default)    → console at WARNING (per config / llmcore default)
+        """
+        import warnings
+
+        # Suppress psycopg_pool deprecation warning (not ours to fix)
+        warnings.filterwarnings(
+            "ignore",
+            message="opening the async pool.*",
+            category=RuntimeWarning,
+            module="psycopg_pool",
+        )
+
+        try:
+            from llmcore.logging_config import configure_logging
+        except ImportError:
+            # llmcore not installed or old version without logging_config
+            return
+
+        # Build logging config overrides from CLI flags
+        log_overrides: dict[str, Any] = {}
+        if self.verbose >= 2:
+            log_overrides["console_enabled"] = True
+            log_overrides["console_level"] = "DEBUG"
+        elif self.verbose == 1:
+            log_overrides["console_enabled"] = True
+            log_overrides["console_level"] = "INFO"
+        elif self.quiet:
+            log_overrides["console_enabled"] = False
+        # else: use config-file values (default console_level is WARNING)
+
+        configure_logging(
+            app_name="semantiscan",
+            config=log_overrides or None,
+            config_file_path=self.config_path,
+        )
+
     def _init_llmcore(self) -> Any:
         """Initialize an llmcore ``LLMCore`` instance.
 
@@ -194,6 +240,9 @@ class GlobalContext:
         Raises:
             click.Abort: If initialization fails and no fallback.
         """
+        # Configure logging BEFORE LLMCore.create() to suppress init spam
+        self._configure_logging()
+
         if not self.quiet:
             self.console.print("[dim]Initializing llmcore...[/dim]", highlight=False)
         try:
