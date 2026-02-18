@@ -10,6 +10,8 @@ The workers communicate via thread-safe queues and use a sentinel value
 to signal completion.
 """
 
+from __future__ import annotations
+
 import logging
 import queue
 import threading
@@ -82,8 +84,9 @@ def embedding_worker(
         )
         return
 
-    # Process chunks in batches for potentially better performance
-    batch_size = 50  # TODO: Make this configurable?
+    # Process chunks in batches for better performance.
+    # Honour config.indexing.batch_size when available; default to 50.
+    batch_size = getattr(getattr(config, "indexing", None), "batch_size", 50)
     batch: list[tuple[Chunk, dict[str, Any]]] = []  # (chunk, rich_metadata) tuples
 
     while True:  # Loop indefinitely until sentinel is received

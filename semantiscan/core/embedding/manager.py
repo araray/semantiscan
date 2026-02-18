@@ -90,6 +90,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_OPENAI_BATCH_SIZE_COUNT = 128
 DEFAULT_OPENAI_MAX_TOKENS = 8000
 
+# Providers with working implementations in this module.
+# Others (google, cohere, mistral, etc.) should be routed through
+# the llmcore adapter embedding path instead.
+SUPPORTED_PROVIDERS = frozenset({"sentence-transformers", "openai", "ollama"})
+
 
 class EmbeddingManager:
     """Manages loading and using embedding models (SentenceTransformers, OpenAI, Ollama)."""
@@ -175,7 +180,14 @@ class EmbeddingManager:
                 ) from e
         else:
             logger.error(f"Unsupported embedding provider: {provider}")
-            raise NotImplementedError(f"Provider '{provider}' not implemented yet.")
+            raise ValueError(
+                f"Embedding provider '{provider}' is not supported by "
+                f"EmbeddingManager (standalone mode).  "
+                f"Supported providers: {sorted(SUPPORTED_PROVIDERS)}.  "
+                f"For providers like 'google', 'cohere', or 'mistral', "
+                f"use the llmcore adapter embedding path instead "
+                f"(semantiscan.adapters.embedding)."
+            )
 
     def _load_tokenizer_if_needed(self):
         """Loads tokenizer on demand if not already loaded."""

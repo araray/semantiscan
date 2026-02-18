@@ -121,8 +121,15 @@ from semantiscan.protocols import (
     VectorStoreProtocol,
 )
 
-# Version — bumped to 0.11.0 for Phase 1 release
-__version__ = "0.11.0"
+# Version — derived from pyproject.toml at runtime via importlib.metadata.
+# Falls back to a hardcoded string only when the package is not installed
+# (e.g. running directly from source checkout).
+try:
+    from importlib.metadata import version as _pkg_version
+
+    __version__ = _pkg_version("semantiscan")
+except Exception:  # PackageNotFoundError or any lookup failure
+    __version__ = "0.21.5"
 
 # Public API — Phase 1 core (always present)
 __all__: list[str] = [

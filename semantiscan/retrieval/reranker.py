@@ -14,9 +14,6 @@ Supports two reranking approaches:
 2. **LLM-as-judge** (heavy, most accurate) — uses an LLM to evaluate
    relevance of each result.  Reserved for high-stakes queries.
 
-Phase 2 delivered the LLM-based reranker.
-Phase 4 adds the cross-encoder reranker and standalone helpers.
-
 References:
     - SEMANTISCAN_SPECIFICATION.md §23 (Reranking Pipeline)
 """

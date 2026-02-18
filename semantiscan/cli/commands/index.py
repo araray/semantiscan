@@ -202,10 +202,45 @@ async def _run_export(ctx, collection_name, output_path):
 @click.argument("collection")
 @click.pass_obj
 def index_compact(ctx, collection):
-    """Optimize storage for a collection (backend-specific)."""
+    """Optimize storage for a collection (backend-specific).
+
+    Runs backend-specific compaction if supported:
+    - ChromaDB: currently a no-op (ChromaDB manages storage internally)
+    - pgvector: VACUUM/REINDEX (when available)
+    - Metadata SQLite: VACUUM
+    """
+    import asyncio
+
     console = ctx.console
-    # Compact is a no-op for most backends; placeholder for Phase 4.
-    console.print(
-        f"[dim]Compact requested for '{collection}'. "
-        f"This is a no-op for the current storage backend.[/dim]"
-    )
+
+    async def _compact():
+        storage = ctx.storage
+
+        # Report collection status before compaction
+        try:
+            info = await storage.collection_info(collection)
+            count = info.get("count", 0)
+            console.print(f"[dim]Collection '{collection}': {count} vectors stored.[/dim]")
+        except Exception as e:
+            console.print(f"[red]Error:[/red] Collection '{collection}' not found: {e}")
+            return
+
+        # Attempt backend-specific compaction
+        compacted = False
+
+        # Check for compact/optimize method on the storage backend
+        if hasattr(storage, "compact"):
+            try:
+                await storage.compact(collection)
+                compacted = True
+                console.print(f"[green]✓[/green] Storage compacted for '{collection}'.")
+            except Exception as e:
+                console.print(f"[yellow]Storage compact failed: {e}[/yellow]")
+
+        if not compacted:
+            console.print(
+                f"[dim]No backend-specific compaction available for the current "
+                f"storage backend.  ChromaDB manages storage automatically.[/dim]"
+            )
+
+    asyncio.run(_compact())

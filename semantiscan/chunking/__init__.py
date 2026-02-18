@@ -167,20 +167,73 @@ def get_chunker(
     if strategy == "tree_sitter":
         # Try to load tree-sitter chunker; fall back to TextChunker
         try:
-            from ..core.chunking.strategies.treesitter import TreeSitterStrategy
+            from ..core.chunking.strategies.treesitter import (
+                TSL_AVAILABLE,
+                TreeSitterChunker,
+            )
 
-            # If available, wrap in a protocol-compatible adapter
-            logger.info("Using tree-sitter chunker")
-            # For now, fall back to TextChunker until we build the adapter
-            # TODO(Phase 5): Implement TreeSitterChunker adapter
-            logger.warning(
-                "tree-sitter chunker adapter not yet complete; falling back to TextChunker"
-            )
-            return TextChunker(
-                chunk_size=chunk_size,
-                overlap=overlap,
+            if not TSL_AVAILABLE:
+                logger.info(
+                    "tree-sitter-languages not installed; falling back to TextChunker. "
+                    "Install with: pip install semantiscan[tree-sitter]"
+                )
+                return TextChunker(
+                    chunk_size=chunk_size,
+                    overlap=overlap,
+                    min_chunk_size=min_chunk_size,
+                )
+
+            # Build a thin adapter that satisfies ChunkerProtocol
+            # by delegating to TreeSitterChunker.chunk_content() and
+            # converting Chunk → ProcessedChunk.
+            from ..models.chunks import ChunkMetadata, ProcessedChunk
+
+            ts_chunker = TreeSitterChunker(
+                max_chunk_size=chunk_size,
                 min_chunk_size=min_chunk_size,
+                chunk_overlap=overlap,
             )
+
+            class _TreeSitterAdapter:
+                """Adapter bridging TreeSitterChunker to ChunkerProtocol."""
+
+                def __init__(self, inner: TreeSitterChunker) -> None:
+                    self._inner = inner
+
+                def chunk(
+                    self,
+                    content: str,
+                    language: str,
+                    file_path: str,
+                ) -> list[ProcessedChunk]:
+                    """Delegate to TreeSitterChunker and convert results."""
+                    raw_chunks = self._inner.chunk_content(
+                        content,
+                        file_path,
+                        language=language,
+                    )
+                    processed: list[ProcessedChunk] = []
+                    total = len(raw_chunks)
+                    for idx, c in enumerate(raw_chunks):
+                        meta = ChunkMetadata(
+                            file_path=file_path,
+                            language=language,
+                            chunk_index=idx,
+                            total_chunks=total,
+                            chunk_type=c.metadata.get("chunk_type", "code"),
+                            name=c.metadata.get("name"),
+                            start_line=c.metadata.get("start_line", 0),
+                            end_line=c.metadata.get("end_line", 0),
+                            parent_class=c.metadata.get("parent_class"),
+                            docstring=c.metadata.get("docstring"),
+                            signature=c.metadata.get("signature"),
+                        )
+                        processed.append(ProcessedChunk(id=c.id, content=c.content, metadata=meta))
+                    return processed
+
+            logger.info("Using tree-sitter chunker (adapter)")
+            return _TreeSitterAdapter(ts_chunker)  # type: ignore[return-value]
+
         except ImportError:
             logger.info(
                 "tree-sitter not available; falling back to TextChunker. "

@@ -397,13 +397,24 @@ class LLMCoreVectorStoreAdapter:
                     for doc in docs
                 ]
             else:
-                # Fallback: query each ID individually
-                results = []
-                for doc_id in ids:
-                    # Use a placeholder embedding for ID-based lookup
-                    logger.debug("get() not natively supported, falling back to per-ID lookup")
-                return results
+                # The underlying vector storage does not expose a
+                # get_documents() method.  There is no reliable
+                # general-purpose fallback through similarity_search
+                # (ID ≠ metadata, zero-vector hacks are backend-
+                # specific), so we raise explicitly rather than
+                # silently returning an empty list — which would
+                # cause callers to incorrectly believe the documents
+                # do not exist.
+                raise NotImplementedError(
+                    "The current vector storage backend does not support "
+                    "get_documents().  ID-based document retrieval requires a "
+                    "backend that exposes this method (e.g. ChromaDB ≥ 0.4, "
+                    "pgvector_enhanced).  Requested IDs: "
+                    f"{ids[:5]}{'...' if len(ids) > 5 else ''}"
+                )
 
+        except NotImplementedError:
+            raise  # Capability gap — propagate without wrapping.
         except Exception as e:
             raise StorageError(
                 f"Get documents failed: {e}",

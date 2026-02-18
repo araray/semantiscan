@@ -79,13 +79,23 @@ def ingest_command(
         _show_dry_run(source_path, ctx.config, console, languages, extra_exclude)
         return
 
-    # Modes that require git integration (stubs for now — Phase 5)
+    # Historical/historical_delta modes require a Git repository.
+    # The core git ingestor handles these modes; validate upfront.
     if mode in ("historical", "historical_delta"):
-        console.print(
-            f"[yellow]Mode '{mode}' requires git integration "
-            f"(Phase 5). Falling back to 'snapshot'.[/yellow]"
+        import subprocess
+
+        git_check = subprocess.run(
+            ["git", "-C", str(source_path), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
         )
-        mode = "snapshot"
+        if git_check.returncode != 0:
+            console.print(
+                f"[red]Error:[/red] Mode '{mode}' requires a Git repository, "
+                f"but '{source_path}' is not inside one.  "
+                f"Use '--mode snapshot' for non-Git directories."
+            )
+            raise click.Abort()
 
     asyncio.run(
         _run_ingest(

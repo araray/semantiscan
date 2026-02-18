@@ -128,6 +128,7 @@ if CLI_AVAILABLE:
             from .commands.ask import ask_command
             from .commands.config import config_group
             from .commands.deps import deps_command
+            from .commands.eval import eval_group
             from .commands.index import index_group
             from .commands.ingest import ingest_command
             from .commands.prompt import prompt_group
@@ -154,6 +155,7 @@ if CLI_AVAILABLE:
         cli.add_command(stats_command, "stats")
         cli.add_command(structure_command, "structure")
         cli.add_command(deps_command, "deps")
+        cli.add_command(eval_group, "eval")
 
     _register_commands()
 

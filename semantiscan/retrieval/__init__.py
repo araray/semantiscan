@@ -1,6 +1,6 @@
 # semantiscan/retrieval/__init__.py
 """
-Retrieval strategy package.
+Retrieval strategy package (Phase 1–2 implementation).
 
 Provides:
     - ``get_retriever()`` — factory for creating retrievers by strategy name
@@ -8,6 +8,22 @@ Provides:
     - ``reciprocal_rank_fusion()`` — standalone RRF utility
     - ``route_query()`` — heuristic strategy selection
     - ``LLMReranker`` — LLM-based reranking
+
+.. admonition:: Dual Retrieval Stacks (IP-AUDIT-0010)
+
+   Two parallel retrieval implementations currently coexist:
+
+   1. **This package** (``semantiscan.retrieval``) — Used by the
+      async API (``api.retrieve()``).  Classes: ``VectorRetriever``,
+      ``HybridRetriever``, ``HyDERetriever``, ``MultiQueryRetriever``.
+
+   2. ``semantiscan.core.retrieval.strategies`` — Used by
+      ``QueryPipeline``.  Classes: ``DenseRetriever``,
+      ``SparseRetriever``, ``HybridRetriever`` (different interface).
+
+   **Plan:** Unify around the ``core.retrieval.strategies`` module
+   (more feature-complete) in a future release.  Until then, any bug
+   fixes should be applied to **both** stacks.
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Section 17 (Retrieval Architecture)

@@ -8,6 +8,8 @@ This module contains the core processing functions for:
 3. Sub-chunking oversized chunks to fit embedding model limits
 """
 
+from __future__ import annotations
+
 import logging
 import queue
 from collections.abc import Callable
@@ -337,35 +339,66 @@ def process_files_for_commit(
 
 
 def analyze_commit_message(
-    commit_hash: str, commit_message: str, llm_prompt_template: str | None
+    commit_hash: str,
+    commit_message: str,
+    llm_prompt_template: str | None,
+    llm_chat_fn: Callable[[str], str | None] | None = None,
 ) -> str | None:
     """
-    Analyzes a commit message using an LLM (currently disabled in Phase 2.1).
+    Analyzes a commit message using an LLM.
 
     Args:
         commit_hash: Hash of the commit.
         commit_message: The commit message text.
         llm_prompt_template: Optional prompt template for analysis.
+            Should contain ``{commit_message}`` placeholder.
+        llm_chat_fn: Optional callable ``(prompt) -> response_text``.
+            When provided, the function sends the formatted prompt to
+            the LLM and returns the response.  When ``None`` (default),
+            analysis is skipped and ``None`` is returned.
 
     Returns:
-        LLM analysis result, or None if disabled or failed.
-
-    Notes:
-        Phase 2.2 TODO: This will be updated to use llmcore.chat() once integration
-        is complete. For now, commit analysis is disabled.
+        LLM analysis result, or None if disabled, no LLM is available,
+        or the analysis fails.
     """
-    # TODO [Phase 2, Step 2.2]: Replace with llmcore.chat() call
-    # For now, commit LLM analysis is disabled until llmcore integration
-    logger.warning(
-        f"Commit LLM analysis requested for {commit_hash} but LLM integration pending (Phase 2.2)."
+    if llm_chat_fn is None:
+        logger.debug(
+            "Commit LLM analysis skipped for %s — no llm_chat_fn provided.",
+            commit_hash[:8],
+        )
+        return None
+
+    template = llm_prompt_template or (
+        "Analyze the following Git commit message and provide a brief "
+        "summary of:\n"
+        "1. The main changes made\n"
+        "2. The purpose or goal of the commit\n"
+        "3. Any notable technical details\n\n"
+        "Commit Message:\n{commit_message}\n\nAnalysis:"
     )
-    return None
+
+    try:
+        prompt = template.format(commit_message=commit_message)
+        result = llm_chat_fn(prompt)
+        if result:
+            logger.debug("Commit analysis completed for %s", commit_hash[:8])
+            return result.strip()
+        return None
+    except Exception as e:
+        logger.error(
+            "Commit message analysis failed for %s: %s",
+            commit_hash[:8],
+            e,
+            exc_info=True,
+        )
+        return None
 
 
 def extract_commit_metadata(
     commit_data: dict[str, Any],
     enable_llm_analysis: bool = False,
     llm_prompt_template: str | None = None,
+    llm_chat_fn: Callable[[str], str | None] | None = None,
 ) -> dict[str, Any]:
     """
     Extracts and enriches commit metadata.
@@ -374,6 +407,7 @@ def extract_commit_metadata(
         commit_data: Raw commit data from Git.
         enable_llm_analysis: Whether to perform LLM analysis.
         llm_prompt_template: Optional prompt template for LLM analysis.
+        llm_chat_fn: Optional callable ``(prompt) -> response_text``.
 
     Returns:
         Dictionary of processed commit metadata.
@@ -392,6 +426,7 @@ def extract_commit_metadata(
             commit_hash=commit_info["hash"],
             commit_message=commit_info["message"],
             llm_prompt_template=llm_prompt_template,
+            llm_chat_fn=llm_chat_fn,
         )
         commit_info["llm_analysis"] = analysis
 
