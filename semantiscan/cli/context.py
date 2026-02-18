@@ -186,19 +186,49 @@ class GlobalContext:
     def _init_llmcore(self) -> Any:
         """Initialize an llmcore ``LLMCore`` instance.
 
+        LLMCore uses an async factory (``LLMCore.create()``).  When called
+        from within a running event loop (the normal case — CLI commands
+        use ``asyncio.run``), we offload the creation to a worker thread
+        so we can ``await`` without nesting event loops.
+
         Raises:
             click.Abort: If initialization fails and no fallback.
         """
         if not self.quiet:
             self.console.print("[dim]Initializing llmcore...[/dim]", highlight=False)
         try:
+            import asyncio
+            import concurrent.futures
+
             from llmcore import LLMCore
 
-            instance = LLMCore(config_path=self.config_path)
+            # Build config_overrides for any CLI-level provider/model overrides
+            config_overrides: dict[str, str] = {}
             if self.provider_override:
-                instance.set_provider(self.provider_override)
+                config_overrides["llmcore.default_provider"] = self.provider_override
             if self.model_override:
-                instance.set_model(self.model_override)
+                # Per-provider default_model is the canonical path; set the
+                # override as a top-level hint that LLMCore can pick up.
+                config_overrides["llmcore.default_model"] = self.model_override
+
+            async def _create() -> Any:
+                return await LLMCore.create(
+                    config_file_path=self.config_path,
+                    config_overrides=config_overrides or None,
+                )
+
+            # Determine whether we are already inside an event loop
+            try:
+                asyncio.get_running_loop()
+                # Inside a running loop — run creation in a separate thread
+                # with its own event loop to avoid "cannot nest asyncio.run".
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    future = pool.submit(asyncio.run, _create())
+                    instance = future.result(timeout=60)
+            except RuntimeError:
+                # No running loop — safe to use asyncio.run() directly
+                instance = asyncio.run(_create())
+
             return instance
         except ImportError:
             self.console.print(

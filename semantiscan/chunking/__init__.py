@@ -157,7 +157,7 @@ def get_chunker(
     Raises:
         ValueError: If strategy is unknown.
     """
-    if strategy == "text":
+    if strategy in ("text", "recursive"):
         return TextChunker(
             chunk_size=chunk_size,
             overlap=overlap,
@@ -265,5 +265,5 @@ def get_chunker(
 
     raise ValueError(
         f"Unknown chunking strategy: '{strategy}'. "
-        f"Valid strategies: text, tree_sitter, markdown, hybrid"
+        f"Valid strategies: text, recursive, tree_sitter, markdown, hybrid"
     )
