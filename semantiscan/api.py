@@ -107,6 +107,7 @@ async def delete_collection(
     name: str,
     *,
     storage: VectorStoreProtocol,
+    force: bool = False,
 ) -> None:
     """Delete a collection and all its vectors.
 
@@ -115,11 +116,21 @@ async def delete_collection(
     Args:
         name: Collection name to delete.
         storage: Vector store backend.
+        force: If True, delete even if collection contains documents.
 
     Raises:
         StorageError: If the deletion fails.
     """
-    await storage.delete_collection(name)
+    if hasattr(storage, "delete_collection"):
+        import inspect
+
+        sig = inspect.signature(storage.delete_collection)
+        if "force" in sig.parameters:
+            await storage.delete_collection(name, force=force)
+        else:
+            await storage.delete_collection(name)
+    else:
+        await storage.delete_collection(name)
     logger.info(f"Deleted collection: {name}")
 
 

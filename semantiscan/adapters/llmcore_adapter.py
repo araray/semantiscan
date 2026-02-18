@@ -499,8 +499,13 @@ class LLMCoreVectorStoreAdapter:
                 details={"collection": name},
             ) from e
 
-    async def delete_collection(self, name: str) -> None:
+    async def delete_collection(self, name: str, *, force: bool = False) -> None:
         """Delete an entire collection (idempotent).
+
+        Args:
+            name: Collection name.
+            force: If True, delete even if collection contains documents.
+                   Required by pgvector backend for non-empty collections.
 
         Raises:
             StorageError: If deletion fails.
@@ -508,7 +513,14 @@ class LLMCoreVectorStoreAdapter:
         try:
             vs = self._vector_storage
             if hasattr(vs, "delete_collection"):
-                await vs.delete_collection(name)
+                # Pass force if the backend accepts it (pgvector does)
+                import inspect
+
+                sig = inspect.signature(vs.delete_collection)
+                if "force" in sig.parameters:
+                    await vs.delete_collection(name, force=force)
+                else:
+                    await vs.delete_collection(name)
             else:
                 logger.warning(
                     f"Backend has no delete_collection; collection '{name}' cannot be deleted."

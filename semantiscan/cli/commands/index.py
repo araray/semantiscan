@@ -151,7 +151,8 @@ async def _run_delete(ctx, collection_name):
     console = ctx.console
 
     try:
-        await delete_collection(collection_name, storage=ctx.storage)
+        # force=True: the CLI already handled user confirmation above
+        await delete_collection(collection_name, storage=ctx.storage, force=True)
 
         if ctx.json_output:
             click.echo(json.dumps({"deleted": collection_name}))
