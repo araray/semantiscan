@@ -100,6 +100,7 @@ async def collection_info(
         count=info.get("count", 0),
         embedding_dimension=info.get("embedding_dimension"),
         metadata=info.get("metadata", {}),
+        backend=info.get("backend", "unknown"),
     )
 
 

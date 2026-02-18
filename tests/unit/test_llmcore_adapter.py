@@ -251,7 +251,7 @@ class TestLLMCoreLLMAdapter:
         await adapter.chat("question", system="You are a code expert.")
 
         call_kwargs = mock.chat.call_args.kwargs
-        assert call_kwargs["system_prompt"] == "You are a code expert."
+        assert call_kwargs["system_message"] == "You are a code expert."
 
     @pytest.mark.asyncio
     async def test_chat_uses_default_provider(self):

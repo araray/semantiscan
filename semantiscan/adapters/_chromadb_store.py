@@ -318,6 +318,7 @@ class ChromaDBVectorStore:
                 "name": name,
                 "count": coll.count(),
                 "metadata": coll.metadata or {},
+                "backend": "chromadb",
             }
 
         try:

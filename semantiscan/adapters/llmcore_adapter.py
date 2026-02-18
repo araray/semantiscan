@@ -537,7 +537,7 @@ class LLMCoreVectorStoreAdapter:
         """Get collection metadata and statistics.
 
         Returns:
-            Dict with name, count, and metadata fields.
+            Dict with name, count, metadata, and backend fields.
 
         Raises:
             CollectionNotFoundError: If collection doesn't exist.
@@ -548,6 +548,9 @@ class LLMCoreVectorStoreAdapter:
                 info = await self._llmcore.get_rag_collection_info(name)
                 if info is None:
                     raise CollectionNotFoundError(name)
+                # Inject backend type if not already present
+                if "backend" not in info:
+                    info["backend"] = self._detect_backend()
                 return info
 
             # Fallback: check if collection exists in list
@@ -555,7 +558,12 @@ class LLMCoreVectorStoreAdapter:
             if name not in collections:
                 raise CollectionNotFoundError(name)
 
-            return {"name": name, "count": 0, "metadata": {}}
+            return {
+                "name": name,
+                "count": 0,
+                "metadata": {},
+                "backend": self._detect_backend(),
+            }
 
         except CollectionNotFoundError:
             raise
@@ -565,6 +573,25 @@ class LLMCoreVectorStoreAdapter:
                 cause=e,
                 details={"collection": name},
             ) from e
+
+    def _detect_backend(self) -> str:
+        """Detect the vector storage backend type from llmcore's storage manager.
+
+        Returns:
+            Backend identifier string (e.g. 'pgvector', 'chromadb') or 'unknown'.
+        """
+        try:
+            vs = self._storage_manager.vector_storage
+            if vs is None:
+                return "unknown"
+            class_name = type(vs).__name__.lower()
+            if "pgvector" in class_name or "postgres" in class_name:
+                return "pgvector"
+            if "chroma" in class_name:
+                return "chromadb"
+            return "unknown"
+        except Exception:
+            return "unknown"
 
 
 # =============================================================================
@@ -632,7 +659,7 @@ class LLMCoreLLMAdapter:
             }
 
             if system is not None:
-                kwargs["system_prompt"] = system
+                kwargs["system_message"] = system
             if session_id is not None:
                 kwargs["session_id"] = session_id
 

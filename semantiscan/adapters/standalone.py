@@ -215,6 +215,7 @@ class InMemoryVectorStore:
             "name": name,
             "count": len(coll["vectors"]),
             "metadata": coll["metadata"],
+            "backend": "memory",
         }
 
     # -- Helpers --
