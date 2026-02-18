@@ -76,6 +76,26 @@ class TestRetrievalResult:
         assert result.language == "unknown"
         assert result.symbol_name is None
 
+    def test_source_file_from_file_path_key(self):
+        """source_file reads from 'file_path' metadata (chunking strategies use this key)."""
+        result = RetrievalResult(
+            chunk_id="c1",
+            content="code",
+            score=0.5,
+            metadata={"file_path": "src/main.py", "start_line": 1, "end_line": 10},
+        )
+        assert result.source_file == "src/main.py"
+
+    def test_source_file_prefers_file_path_over_source_file(self):
+        """When both keys exist, file_path takes priority."""
+        result = RetrievalResult(
+            chunk_id="c1",
+            content="code",
+            score=0.5,
+            metadata={"file_path": "new.py", "source_file": "legacy.py"},
+        )
+        assert result.source_file == "new.py"
+
 
 class TestRetrievalBatch:
     """Tests for RetrievalBatch container."""

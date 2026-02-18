@@ -62,8 +62,12 @@ class RetrievalResult:
 
     @property
     def source_file(self) -> str:
-        """Shortcut to metadata['source_file'] or 'unknown'."""
-        return self.metadata.get("source_file", "unknown")
+        """Shortcut to metadata['file_path'] (or 'source_file' fallback) or 'unknown'.
+
+        All chunking strategies store the file path under the ``file_path``
+        metadata key.  Legacy data may use ``source_file``, so both are tried.
+        """
+        return self.metadata.get("file_path", self.metadata.get("source_file", "unknown"))
 
     @property
     def start_line(self) -> int:

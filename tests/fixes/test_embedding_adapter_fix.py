@@ -1,3 +1,4 @@
+# tests/fixes/test_embedding_adapter_fix.py
 # test_embedding_adapter_fix.py
 """
 Tests verifying that LLMCoreEmbedderAdapter.embed() correctly forwards

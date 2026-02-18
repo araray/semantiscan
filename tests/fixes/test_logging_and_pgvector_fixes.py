@@ -1,3 +1,4 @@
+# tests/fixes/test_logging_and_pgvector_fixes.py
 # test_logging_and_pgvector_fix.py
 """
 Tests for:
