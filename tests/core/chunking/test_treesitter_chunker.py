@@ -361,11 +361,6 @@ class TestIntegrationWithTreeSitter:
         self.TreeSitterChunker = self.module.TreeSitterChunker
         self.TSL_AVAILABLE = self.module.TSL_AVAILABLE
 
-    @pytest.mark.skipif(
-        "treesitter_chunker" not in sys.modules
-        or not sys.modules.get("treesitter_chunker", Mock()).TSL_AVAILABLE,
-        reason="tree-sitter-languages not available",
-    )
     def test_python_function_chunking(self):
         """Test chunking Python functions with tree-sitter."""
         if not self.TSL_AVAILABLE:

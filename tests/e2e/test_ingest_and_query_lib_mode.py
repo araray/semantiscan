@@ -163,14 +163,14 @@ def minimal_config(temp_db_dir) -> dict[str, Any]:
             },
         },
         "chunking": {
-            "default_strategy": "RecursiveSplitter",
+            "default_strategy": "LineSplitter",
             "strategies": {
-                ".py": "RecursiveSplitter",  # Use simple strategy for speed
-                ".yaml": "FormatStrategy",
-                ".md": "RecursiveSplitter",
+                ".py": "LineSplitter",
+                ".yaml": "PyYAML",
+                ".md": "LineSplitter",
             },
             "parameters": {
-                "RecursiveSplitter": {"chunk_size": 500, "chunk_overlap": 50},
+                "LineSplitter": {"lines_per_chunk": 30},
                 "SubChunker": {"chunk_size": 400, "chunk_overlap": 40},
             },
         },
