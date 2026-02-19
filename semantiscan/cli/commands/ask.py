@@ -13,14 +13,20 @@ The ``--session`` flag enables conversational follow-ups.
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Section 35
+    - SEMANTISCAN_SPECIFICATION.md Appendix A (CLI Reference)
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
+from pathlib import Path
+from typing import Any
 
 import click
+
+logger = logging.getLogger(__name__)
 
 
 @click.command("ask")
@@ -78,6 +84,25 @@ import click
         "Implies --rerank."
     ),
 )
+# --- Spec Appendix A: Missing options ---
+@click.option(
+    "--set",
+    "set_values",
+    multiple=True,
+    help="Template variable as key=value (repeatable). Example: --set lang=python --set scope=auth",
+)
+@click.option(
+    "--values-file",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="TOML or JSON file with template variables.",
+)
+@click.option(
+    "--rewrite-query/--no-rewrite-query",
+    "rewrite_query",
+    default=None,
+    help="Enable/disable LLM-based query rewriting for improved retrieval.",
+)
 @click.pass_obj
 def ask_command(
     ctx,
@@ -92,6 +117,9 @@ def ask_command(
     collections,
     rerank,
     rerank_model,
+    set_values,
+    values_file,
+    rewrite_query,
 ):
     """Ask a question about your codebase using RAG-powered Q&A.
 
@@ -102,6 +130,9 @@ def ask_command(
         semantiscan ask "What functions handle JWT tokens?" -k 20
         semantiscan ask "Explain the database schema" --strategy hyde
         semantiscan ask --session research "Where is rate limiting?"
+        semantiscan ask "Explain {component}" --set component=AuthManager
+        semantiscan ask "Summarize" --values-file vars.toml
+        semantiscan ask "How does caching work?" --rewrite-query
     """
     if not question:
         question = click.prompt("Your question")
@@ -124,8 +155,61 @@ def ask_command(
             collections,
             rerank,
             rerank_model,
+            set_values,
+            values_file,
+            rewrite_query,
         )
     )
+
+
+def _load_values_file(path: str) -> dict[str, str]:
+    """Load template variables from a TOML or JSON file.
+
+    Supports nested structures -- nested dicts are flattened to
+    dot-notation keys (e.g. ``{"retrieval": {"strategy": "hyde"}}``
+    becomes ``{"retrieval.strategy": "hyde"}``).
+
+    Args:
+        path: Path to TOML or JSON file.
+
+    Returns:
+        Flat dict of string key-value pairs.
+
+    Raises:
+        click.BadParameter: If the file cannot be parsed.
+    """
+    p = Path(path)
+    try:
+        if p.suffix in (".toml", ".tml"):
+            try:
+                import tomllib
+            except ImportError:
+                import tomli as tomllib  # type: ignore[no-redef]
+            with open(p, "rb") as f:
+                raw = tomllib.load(f)
+        elif p.suffix in (".json",):
+            with open(p) as f:
+                raw = json.load(f)
+        else:
+            raise click.BadParameter(
+                f"Unsupported values-file format '{p.suffix}'. Use .toml or .json."
+            )
+    except Exception as exc:
+        raise click.BadParameter(f"Cannot parse values-file '{p}': {exc}") from exc
+
+    return _flatten_dict(raw)
+
+
+def _flatten_dict(d: dict, prefix: str = "") -> dict[str, str]:
+    """Flatten nested dict to dot-notation keys with string values."""
+    items: dict[str, str] = {}
+    for k, v in d.items():
+        key = f"{prefix}.{k}" if prefix else k
+        if isinstance(v, dict):
+            items.update(_flatten_dict(v, key))
+        else:
+            items[key] = str(v)
+    return items
 
 
 async def _run_ask(
@@ -141,6 +225,9 @@ async def _run_ask(
     collections,
     rerank,
     rerank_model,
+    set_values,
+    values_file,
+    rewrite_query,
 ):
     """Execute the ask pipeline."""
     from ...api import ask as api_ask
@@ -173,6 +260,24 @@ async def _run_ask(
     if rerank_model is None:
         rerank_model = ctx._cfg("retrieval", "rerank_model", default=None)
 
+    # --- Assemble template variables from --set and --values-file ---
+    template_vars: dict[str, str] | None = None
+    merged: dict[str, str] = {}
+    if values_file:
+        merged.update(_load_values_file(values_file))
+    if set_values:
+        for pair in set_values:
+            key, _, value = pair.partition("=")
+            if key.strip():
+                merged[key.strip()] = value.strip()
+    if merged:
+        template_vars = merged
+
+    # --- Resolve query rewriting: CLI flag > config > default (off) ---
+    effective_rewrite = rewrite_query
+    if effective_rewrite is None:
+        effective_rewrite = bool(ctx._cfg("llm", "enable_query_rewriting", default=False))
+
     # JSON mode: use ctx-level override or per-command format
     use_json = ctx.json_output or output_format == "json"
 
@@ -191,6 +296,8 @@ async def _run_ask(
             collections=collections_list,
             rerank=rerank,
             rerank_model=rerank_model,
+            template_vars=template_vars,
+            rewrite_query=effective_rewrite,
         )
 
     # ---- Format output ----

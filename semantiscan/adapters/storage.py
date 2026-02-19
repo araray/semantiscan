@@ -1,5 +1,12 @@
 # semantiscan/adapters/storage.py
 """
+**DEPRECATED** — Use :mod:`semantiscan.adapters.llmcore_adapter` instead.
+
+This module is retained for backward compatibility and will be removed
+in **v1.0**.  New code should use ``llmcore_adapter`` or the public
+:func:`semantiscan.api.retrieve` / :func:`semantiscan.api.index_codebase`
+entry-points.
+
 Storage adapter for llmcore integration.
 
 This module provides adapter classes that allow semantiscan to use vector
@@ -22,6 +29,16 @@ Usage:
 """
 
 from __future__ import annotations
+
+import warnings as _warnings
+
+_warnings.warn(
+    "semantiscan.adapters.storage is deprecated; "
+    "use semantiscan.adapters.llmcore_adapter instead. "
+    "This module will be removed in v1.0.",
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 import logging
 from typing import Any, Protocol, runtime_checkable

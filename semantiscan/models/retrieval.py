@@ -2,9 +2,26 @@
 """
 Retrieval result data models for Phase 5.
 
+.. deprecated:: 0.24.0
+    New code should use :mod:`semantiscan.models.queries` instead.
+    This module's classes (``RetrievalResult``, ``RetrievalBatch``) use
+    different field names (``id``/``retrieval_method``) than the canonical
+    versions in ``models.queries`` (``chunk_id``/``strategy``).  This
+    module will be removed in **v1.0**.
+
 Provides structured representations of retrieval results from
 various strategies (dense, sparse, hybrid, HyDE, multi-query).
 """
+
+import warnings as _warnings
+
+_warnings.warn(
+    "semantiscan.models.retrieval is deprecated; "
+    "new code should use semantiscan.models.queries instead. "
+    "This module will be removed in v1.0.",
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 from dataclasses import dataclass, field
 from enum import Enum

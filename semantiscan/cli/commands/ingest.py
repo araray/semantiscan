@@ -37,9 +37,26 @@ import click
     "--exclude", "extra_exclude", default=None, help="Additional exclude patterns (comma-separated)"
 )
 @click.option("--batch-size", type=int, default=None, help="Embedding batch size")
+@click.option("--repo-name", default=None, help="Override repository name in chunk metadata")
+@click.option(
+    "--contextual",
+    is_flag=True,
+    default=False,
+    help="Enable contextual chunk enrichment via LLM (§14)",
+)
 @click.pass_obj
 def ingest_command(
-    ctx, path, collection, mode, force, dry_run, languages, extra_exclude, batch_size
+    ctx,
+    path,
+    collection,
+    mode,
+    force,
+    dry_run,
+    languages,
+    extra_exclude,
+    batch_size,
+    repo_name,
+    contextual,
 ):
     """Ingest a codebase into the vector index.
 
@@ -53,6 +70,8 @@ def ingest_command(
         semantiscan ingest ./my-project --force
         semantiscan ingest ./my-project --dry-run
         semantiscan ingest ./my-project --languages python,javascript
+        semantiscan ingest ./my-project --repo-name my-lib
+        semantiscan ingest ./my-project --contextual
     """
     source_path = Path(path).resolve()
     collection_name = collection or ctx.collection or source_path.name
@@ -72,6 +91,10 @@ def ingest_command(
             plan_text += "\nForce: [red]Yes[/red]"
         if languages:
             plan_text += f"\nLanguages: [cyan]{languages}[/cyan]"
+        if repo_name:
+            plan_text += f"\nRepo name: [cyan]{repo_name}[/cyan]"
+        if contextual:
+            plan_text += "\nContextual enrichment: [green]Enabled[/green]"
 
         console.print(Panel(plan_text, title="semantiscan", border_style="blue"))
 
@@ -107,6 +130,8 @@ def ingest_command(
             languages,
             extra_exclude,
             batch_size,
+            repo_name,
+            contextual,
         )
     )
 
@@ -120,6 +145,8 @@ async def _run_ingest(
     languages,
     extra_exclude,
     batch_size,
+    repo_name,
+    contextual,
 ):
     """Execute the ingestion pipeline."""
     from ...api import index_codebase
@@ -137,6 +164,8 @@ async def _run_ingest(
         config.setdefault("indexing", {})["exclude_patterns"] = existing + patterns
     if batch_size:
         config.setdefault("indexing", {})["batch_size"] = batch_size
+    if repo_name:
+        config.setdefault("indexing", {})["repo_name"] = repo_name
 
     # Rich progress callback
     from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
@@ -169,6 +198,7 @@ async def _run_ingest(
                 force=force,
                 config=config,
                 progress_callback=progress_callback,
+                llm=ctx.llm if contextual else None,
             )
 
         # JSON output

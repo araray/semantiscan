@@ -295,6 +295,96 @@ async def retrieve(
         ) from e
 
 
+# ---------------------------------------------------------------------------
+# Internal helpers for ask()
+# ---------------------------------------------------------------------------
+
+
+async def _rewrite_query(query: str, *, llm: Any) -> str:
+    """Rewrite a user query via LLM for improved retrieval.
+
+    Extracts technical terms and reformulates the question to be
+    more search-friendly.  Falls back to the original query on error.
+
+    Args:
+        query: The original user query.
+        llm: LLM protocol instance.
+
+    Returns:
+        Rewritten query string, or *query* unchanged on failure.
+    """
+    rewrite_prompt = (
+        "Rewrite the following question to be more effective for "
+        "semantic code search.  Extract key technical terms, expand "
+        "abbreviations, and include relevant synonyms.  Reply with "
+        "ONLY the rewritten query, nothing else.\n\n"
+        f"Original: {query}"
+    )
+    try:
+        rewritten = await llm.chat(
+            rewrite_prompt,
+            system="You are a search query optimizer.  Respond only with the rewritten query.",
+            enable_rag=False,
+        )
+        return rewritten.strip() if rewritten and rewritten.strip() else query
+    except Exception:
+        logger.debug("Query rewriting failed; using original query")
+        return query
+
+
+def _build_prompt_with_vars(
+    context: str,
+    question: str,
+    template_vars: dict[str, str] | None,
+    system_prompt: str,
+) -> str:
+    """Build the prompt for LLM synthesis, optionally using template variables.
+
+    If *template_vars* contains a ``"template"`` key, attempts to load
+    the named template from the PromptManager.  Otherwise, key-value
+    pairs are appended as additional context.
+
+    Args:
+        context: Retrieved code context text.
+        question: Original user question.
+        template_vars: Optional template variable dict.
+        system_prompt: System prompt (unused directly but available
+            for future template expansion).
+
+    Returns:
+        Assembled prompt string.
+    """
+    if not template_vars:
+        return f"Context from the codebase:\n\n{context}\n\nQuestion: {question}"
+
+    # Try named template via PromptManager
+    template_name = template_vars.get("template")
+    if template_name:
+        try:
+            from semantiscan.prompts import PromptManager
+
+            pm = PromptManager()
+            rendered = pm.render(
+                template_name,
+                context=context,
+                question=question,
+                **{k: v for k, v in template_vars.items() if k != "template"},
+            )
+            return rendered
+        except Exception:
+            logger.debug(
+                f"Template '{template_name}' render failed; falling back to default prompt"
+            )
+
+    # Fallback: append variables as additional context
+    extra = "\n".join(f"{k}: {v}" for k, v in template_vars.items() if k != "template")
+    return (
+        f"Context from the codebase:\n\n{context}\n\n"
+        f"Additional context:\n{extra}\n\n"
+        f"Question: {question}"
+    )
+
+
 async def ask(
     question: str,
     *,
@@ -312,10 +402,12 @@ async def ask(
     rerank: bool = False,
     rerank_model: str | None = None,
     collections: list[str] | None = None,
+    template_vars: dict[str, str] | None = None,
+    rewrite_query: bool = False,
 ) -> QueryResult:
     """RAG-powered Q&A about your codebase.
 
-    Pipeline: query → embed → retrieve → assemble context → LLM synthesis
+    Pipeline: query → [rewrite] → embed → retrieve → assemble context → LLM synthesis
 
     Args:
         question: User question.
@@ -333,6 +425,12 @@ async def ask(
         rerank: If *True*, apply cross-encoder reranking.
         rerank_model: Optional cross-encoder model name.
         collections: List of collection names for cross-collection search.
+        template_vars: Optional dict of template variables for prompt
+            assembly. If a ``"template"`` key is present it names a
+            registered prompt template; otherwise key-value pairs are
+            injected into the default prompt.
+        rewrite_query: If *True*, use the LLM to rewrite the query for
+            improved retrieval before embedding.
 
     Returns:
         QueryResult with answer, sources, and diagnostics.
@@ -345,9 +443,14 @@ async def ask(
 
     start = time.monotonic()
 
+    # Step 0: Optional LLM-based query rewriting for improved retrieval
+    effective_question = question
+    if rewrite_query:
+        effective_question = await _rewrite_query(question, llm=llm)
+
     # Step 1: Retrieve relevant chunks
     batch = await retrieve(
-        question,
+        effective_question,
         collection=collection,
         storage=storage,
         embedder=embedder,
@@ -399,7 +502,9 @@ async def ask(
         "information, say so."
     )
 
-    prompt = f"Context from the codebase:\n\n{context_text}\n\nQuestion: {question}"
+    prompt = _build_prompt_with_vars(
+        context_text, question, template_vars, system_prompt or default_system
+    )
 
     answer = await llm.chat(
         prompt,
@@ -613,6 +718,8 @@ def ask_sync(
     rerank: bool = False,
     rerank_model: str | None = None,
     collections: list[str] | None = None,
+    template_vars: dict[str, str] | None = None,
+    rewrite_query: bool = False,
 ) -> QueryResult:
     """Synchronous wrapper for :func:`ask`.
 
@@ -638,6 +745,8 @@ def ask_sync(
             rerank=rerank,
             rerank_model=rerank_model,
             collections=collections,
+            template_vars=template_vars,
+            rewrite_query=rewrite_query,
         )
     )
 

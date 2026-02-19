@@ -1,14 +1,19 @@
 # semantiscan/models/queries.py
 """
-Query-related data models for semantiscan.
+Canonical query-related data models for semantiscan.
 
 These models represent the output of retrieval and RAG query operations:
-- RetrievalResult: A single chunk returned by a retrieval strategy
-- RetrievalBatch: A batch of results with timing metadata
-- QueryResult: Complete RAG answer with sources and diagnostics
 
-These models are designed for both library consumers and CLI output
-formatting. All models support serialization to dict/JSON.
+- :class:`RetrievalMethod`: Enum of supported retrieval strategies.
+- :class:`RetrievalResult`: A single chunk returned by a retrieval strategy.
+- :class:`RetrievalBatch`: A batch of results with timing and diagnostic metadata.
+- :class:`QueryResult`: Complete RAG answer with sources and diagnostics.
+
+This module is the single source of truth for retrieval data models.
+``models/retrieval.py`` is a deprecated shim that re-exports from here.
+
+All models support serialization to dict/JSON and are designed for both
+library consumers and CLI output formatting.
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Appendix D (Data Models Reference)
@@ -18,7 +23,34 @@ References:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
+
+# ---------------------------------------------------------------------------
+# Retrieval method enum
+# ---------------------------------------------------------------------------
+
+
+class RetrievalMethod(str, Enum):
+    """Retrieval strategy used to find a result.
+
+    Members double as the canonical string values stored in
+    :attr:`RetrievalResult.strategy`.
+    """
+
+    VECTOR = "vector"  # Pure dense / vector similarity
+    DENSE = "dense"  # Alias for VECTOR (Phase 5 naming)
+    SPARSE = "sparse"  # BM25 / keyword
+    HYBRID = "hybrid"  # Dense + Sparse fusion
+    HYDE = "hyde"  # Hypothetical Document Embeddings
+    MULTI_QUERY = "multi_query"  # Multiple query variations
+    RERANKED = "reranked"  # Post-reranking result
+    UNKNOWN = "unknown"  # Default / unspecified
+
+
+# ---------------------------------------------------------------------------
+# Single retrieval result
+# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -33,11 +65,15 @@ class RetrievalResult:
         content: The text content of the chunk.
         score: Relevance score (higher = more relevant). The scale
                depends on the strategy: cosine similarity [0,1],
-               BM25 [0, ∞), RRF rank-based, etc.
+               BM25 [0, inf), RRF rank-based, etc.
         metadata: Metadata dict from the vector store (file_path,
                   start_line, end_line, language, symbol_name, etc.)
         strategy: Name of the retrieval strategy that produced this
                   result (e.g., "vector", "hybrid", "hyde").
+        distance: Raw distance metric (for dense retrieval).
+        bm25_score: BM25 score (for sparse/hybrid).
+        rerank_score: Reranking score if reranked.
+        explanation: Optional explanation of why this matched.
     """
 
     chunk_id: str
@@ -45,20 +81,127 @@ class RetrievalResult:
     score: float
     metadata: dict[str, Any] = field(default_factory=dict)
     strategy: str = "unknown"
+    distance: float | None = None
+    bm25_score: float | None = None
+    rerank_score: float | None = None
+    explanation: str | None = None
+
+    # -- Serialization -------------------------------------------------------
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary.
 
         Returns:
-            Dict with all fields.
+            Dict with all fields.  Optional scoring fields are only
+            included when non-None.
         """
-        return {
+        d: dict[str, Any] = {
             "chunk_id": self.chunk_id,
             "content": self.content,
             "score": self.score,
             "metadata": self.metadata,
             "strategy": self.strategy,
         }
+        if self.distance is not None:
+            d["distance"] = self.distance
+        if self.bm25_score is not None:
+            d["bm25_score"] = self.bm25_score
+        if self.rerank_score is not None:
+            d["rerank_score"] = self.rerank_score
+        if self.explanation is not None:
+            d["explanation"] = self.explanation
+        return d
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> RetrievalResult:
+        """Construct from a dictionary.
+
+        Handles legacy field names (``id`` -> ``chunk_id``,
+        ``retrieval_method`` -> ``strategy``, ``document`` -> ``content``).
+
+        Args:
+            data: Dict with at least ``chunk_id``/``id`` and ``content``.
+
+        Returns:
+            New :class:`RetrievalResult` instance.
+        """
+        return cls(
+            chunk_id=data.get("chunk_id", data.get("id", "")),
+            content=data.get("content", data.get("document", "")),
+            score=data.get("score", 0.0),
+            metadata=data.get("metadata", {}),
+            strategy=data.get("strategy", data.get("retrieval_method", "unknown")),
+            distance=data.get("distance"),
+            bm25_score=data.get("bm25_score"),
+            rerank_score=data.get("rerank_score"),
+            explanation=data.get("explanation"),
+        )
+
+    @classmethod
+    def from_raw_result(
+        cls,
+        raw: dict[str, Any],
+        method: str = "dense",
+    ) -> RetrievalResult:
+        """Create from a raw vector-storage result.
+
+        Handles various result formats from different backends
+        (ChromaDB, pgvector, etc.) and normalises distance -> score.
+
+        Args:
+            raw: Raw dict from a backend query.
+            method: Retrieval method label.
+
+        Returns:
+            New :class:`RetrievalResult` instance.
+        """
+        content = raw.get("document", raw.get("content", raw.get("text", "")))
+        score = raw.get("score", 0.0)
+        distance = raw.get("distance")
+
+        # Convert distance to score if needed (lower distance = higher score)
+        if distance is not None and score == 0.0:
+            # Normalise: cosine distance typically 0-2, convert to 0-1 score
+            score = max(0.0, 1.0 - (distance / 2.0))
+
+        return cls(
+            chunk_id=raw.get("chunk_id", raw.get("id", "")),
+            content=content,
+            score=score,
+            metadata=raw.get("metadata", {}),
+            strategy=method,
+            distance=distance,
+        )
+
+    # -- Context formatting ---------------------------------------------------
+
+    def to_context_string(self, include_source: bool = True) -> str:
+        """Format as a context string for LLM prompts.
+
+        Args:
+            include_source: Whether to include file/line annotations.
+
+        Returns:
+            Formatted string suitable for LLM context windows.
+        """
+        parts: list[str] = []
+
+        if include_source:
+            source_info = f"[Source: {self.source_file}"
+            if self.start_line > 0:
+                if self.end_line > self.start_line:
+                    source_info += f":{self.start_line}-{self.end_line}"
+                else:
+                    source_info += f":{self.start_line}"
+            if self.score > 0:
+                source_info += f", relevance: {self.score:.2f}"
+            source_info += "]"
+            parts.append(source_info)
+
+        parts.append(self.content)
+        return "\n".join(parts)
+
+    # -- Metadata property shortcuts ------------------------------------------
 
     @property
     def source_file(self) -> str:
@@ -89,10 +232,20 @@ class RetrievalResult:
         """Shortcut to metadata['symbol_name'] or None."""
         return self.metadata.get("symbol_name")
 
+    @property
+    def chunk_type(self) -> str:
+        """Shortcut to metadata['chunk_type'] or 'unknown'."""
+        return self.metadata.get("chunk_type", "unknown")
+
+
+# ---------------------------------------------------------------------------
+# Batch of retrieval results
+# ---------------------------------------------------------------------------
+
 
 @dataclass
 class RetrievalBatch:
-    """A batch of retrieval results with timing metadata.
+    """A batch of retrieval results with timing and diagnostic metadata.
 
     This is the standard return type from retrieval strategies.
     It wraps the results list with metadata about the retrieval
@@ -107,6 +260,9 @@ class RetrievalBatch:
         duration_ms: Time taken for the retrieval operation in milliseconds.
         metadata: Additional strategy-specific metadata (e.g., BM25
                   parameters, number of expanded queries, etc.)
+        total_found: Total matches before top_k cutoff.
+        hypotheticals: HyDE hypothetical documents (if used).
+        expanded_queries: Multi-query expansions (if used).
     """
 
     results: list[RetrievalResult] = field(default_factory=list)
@@ -115,6 +271,11 @@ class RetrievalBatch:
     strategy: str = "unknown"
     duration_ms: float = 0.0
     metadata: dict[str, Any] = field(default_factory=dict)
+    total_found: int = 0
+    hypotheticals: list[str] | None = None
+    expanded_queries: list[str] | None = None
+
+    # -- Serialization -------------------------------------------------------
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary.
@@ -129,13 +290,138 @@ class RetrievalBatch:
             "strategy": self.strategy,
             "duration_ms": self.duration_ms,
             "metadata": self.metadata,
+            "total_found": self.total_found,
         }
+
+    # -- Container protocol ---------------------------------------------------
 
     def __len__(self) -> int:
         return len(self.results)
 
     def __bool__(self) -> bool:
         return len(self.results) > 0
+
+    def __iter__(self):
+        return iter(self.results)
+
+    def __getitem__(self, idx: int) -> RetrievalResult:
+        return self.results[idx]
+
+    # -- Aggregate properties -------------------------------------------------
+
+    @property
+    def top_result(self) -> RetrievalResult | None:
+        """Highest-scoring result, or ``None`` if empty."""
+        return self.results[0] if self.results else None
+
+    @property
+    def avg_score(self) -> float:
+        """Average score across results."""
+        if not self.results:
+            return 0.0
+        return sum(r.score for r in self.results) / len(self.results)
+
+    @property
+    def max_score(self) -> float:
+        """Maximum score across results."""
+        if not self.results:
+            return 0.0
+        return max(r.score for r in self.results)
+
+    @property
+    def min_score(self) -> float:
+        """Minimum score across results."""
+        if not self.results:
+            return 0.0
+        return min(r.score for r in self.results)
+
+    # -- Batch operations -----------------------------------------------------
+
+    def filter_by_score(self, min_score: float) -> RetrievalBatch:
+        """Return new batch with only results at or above *min_score*.
+
+        Args:
+            min_score: Minimum relevance score threshold.
+
+        Returns:
+            New :class:`RetrievalBatch` with filtered results.
+        """
+        filtered = [r for r in self.results if r.score >= min_score]
+        return RetrievalBatch(
+            results=filtered,
+            query=self.query,
+            effective_query=self.effective_query,
+            strategy=self.strategy,
+            duration_ms=self.duration_ms,
+            metadata=self.metadata,
+            total_found=len(filtered),
+            hypotheticals=self.hypotheticals,
+            expanded_queries=self.expanded_queries,
+        )
+
+    def deduplicate(self, by: str = "content") -> RetrievalBatch:
+        """Remove duplicate results.
+
+        Args:
+            by: Field to deduplicate by -- ``"chunk_id"``, ``"content"``,
+                or ``"hash"`` (MD5 of content).  ``"content"`` and
+                ``"hash"`` are equivalent.
+
+        Returns:
+            New :class:`RetrievalBatch` with duplicates removed.
+        """
+        import hashlib
+
+        seen: set[str] = set()
+        unique: list[RetrievalResult] = []
+
+        for result in self.results:
+            if by == "chunk_id":
+                key = result.chunk_id
+            else:  # "content" or "hash"
+                key = hashlib.md5(result.content.encode()).hexdigest()
+
+            if key not in seen:
+                seen.add(key)
+                unique.append(result)
+
+        return RetrievalBatch(
+            results=unique,
+            query=self.query,
+            effective_query=self.effective_query,
+            strategy=self.strategy,
+            duration_ms=self.duration_ms,
+            metadata=self.metadata,
+            total_found=self.total_found,
+            hypotheticals=self.hypotheticals,
+            expanded_queries=self.expanded_queries,
+        )
+
+    def to_context_string(
+        self,
+        max_results: int | None = None,
+        include_sources: bool = True,
+        separator: str = "\n\n---\n\n",
+    ) -> str:
+        """Format all results as a combined context string for LLM prompts.
+
+        Args:
+            max_results: Maximum number of results to include.
+            include_sources: Whether to include source annotations.
+            separator: Separator between individual result blocks.
+
+        Returns:
+            Combined context string.
+        """
+        results_to_use = self.results[:max_results] if max_results else self.results
+        return separator.join(
+            r.to_context_string(include_source=include_sources) for r in results_to_use
+        )
+
+
+# ---------------------------------------------------------------------------
+# RAG query result
+# ---------------------------------------------------------------------------
 
 
 @dataclass

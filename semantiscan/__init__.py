@@ -18,7 +18,7 @@ Public surface (Phase 1+):
         LLMError, IndexingError, ChunkingError, TemplateError, ...
 
     Data models:
-        RetrievalResult, RetrievalBatch, QueryResult,
+        RetrievalMethod, RetrievalResult, RetrievalBatch, QueryResult,
         CollectionInfo, IndexStats
 
     Async API:
@@ -99,15 +99,12 @@ from semantiscan.exceptions import (
 )
 from semantiscan.models.collections import CollectionInfo, IndexStats
 
-# Enhanced data models (Phase 1)
+# Canonical data models
 from semantiscan.models.queries import (
     QueryResult,
-)
-from semantiscan.models.queries import (
-    RetrievalBatch as EnhancedRetrievalBatch,
-)
-from semantiscan.models.queries import (
-    RetrievalResult as EnhancedRetrievalResult,
+    RetrievalBatch,
+    RetrievalMethod,
+    RetrievalResult,
 )
 
 # =========================================================================
@@ -129,7 +126,7 @@ try:
 
     __version__ = _pkg_version("semantiscan")
 except Exception:  # PackageNotFoundError or any lookup failure
-    __version__ = "0.23.0"
+    __version__ = "0.24.0"
 
 # Public API — Phase 1 core (always present)
 __all__: list[str] = [
@@ -156,8 +153,9 @@ __all__: list[str] = [
     "IncrementalStateError",
     "TemplateError",
     # Data models (Phase 1)
-    "EnhancedRetrievalResult",
-    "EnhancedRetrievalBatch",
+    "RetrievalMethod",
+    "RetrievalResult",
+    "RetrievalBatch",
     "QueryResult",
     "CollectionInfo",
     "IndexStats",
