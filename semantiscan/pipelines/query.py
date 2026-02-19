@@ -14,6 +14,7 @@ Phase 2, Step 2.2: Integrated with llmcore for all LLM operations.
 
 import asyncio
 import logging
+import warnings
 from typing import Any
 
 # Import Pydantic models and configuration
@@ -116,6 +117,14 @@ class QueryPipeline:
         # Validate llmcore_instance
         if llmcore_instance is None:
             raise TypeError("llmcore_instance cannot be None")
+
+        warnings.warn(
+            "QueryPipeline is deprecated and will be removed in v1.0.0. "
+            "Use semantiscan.api.ask() or semantiscan.api.retrieve() instead. "
+            "See https://github.com/your-org/semantiscan/blob/main/docs/migration.md",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
         self.llmcore_instance = llmcore_instance
 

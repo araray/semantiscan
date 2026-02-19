@@ -92,7 +92,9 @@ class TestLLMCoreEmbedderAdapter:
 
         result = await adapter.embed(["hello", "world"])
 
-        mock._embedding_manager.generate_embeddings.assert_awaited_once_with(["hello", "world"])
+        mock._embedding_manager.generate_embeddings.assert_awaited_once_with(
+            ["hello", "world"], model_identifier=None
+        )
         assert len(result) == 2
         assert result[0] == [0.1, 0.2, 0.3]
 

@@ -14,6 +14,7 @@ Phase 2, Step 2.2: Integrated with llmcore for LLM-based commit analysis.
 
 import logging
 import queue
+import warnings
 from pathlib import Path
 from typing import Any, Optional
 
@@ -138,6 +139,14 @@ class IngestionPipeline:
         # Validate llmcore_instance
         if llmcore_instance is None:
             raise TypeError("llmcore_instance cannot be None")
+
+        warnings.warn(
+            "IngestionPipeline is deprecated and will be removed in v1.0.0. "
+            "Use semantiscan.api.index_codebase() instead. "
+            "See https://github.com/your-org/semantiscan/blob/main/docs/migration.md",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
         self.llmcore_instance = llmcore_instance
 

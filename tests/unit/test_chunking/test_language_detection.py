@@ -113,6 +113,15 @@ class TestGetChunker:
 
     def test_tree_sitter_returns_adapter(self):
         # tree_sitter is now wired via _TreeSitterAdapter
+        # Skip if tree-sitter-languages is not installed (falls back to TextChunker)
+        try:
+            from semantiscan.core.chunking.strategies.treesitter import TSL_AVAILABLE
+
+            if not TSL_AVAILABLE:
+                pytest.skip("tree-sitter-languages not installed")
+        except ImportError:
+            pytest.skip("tree-sitter chunker module not available")
+
         chunker = get_chunker("tree_sitter")
         # The adapter duck-types ChunkerProtocol; it should NOT be a
         # plain TextChunker anymore.

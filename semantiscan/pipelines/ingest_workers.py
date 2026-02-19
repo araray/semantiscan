@@ -15,12 +15,14 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from semantiscan.core.embedding.manager import EmbeddingManager
 from semantiscan.core.metadata.store_client import MetadataStoreClient
-from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 from semantiscan.data_models import Chunk
+
+if TYPE_CHECKING:
+    from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 
 try:
     from rich.progress import Progress, TaskID

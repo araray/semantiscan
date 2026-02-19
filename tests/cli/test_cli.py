@@ -202,7 +202,6 @@ class TestCLIBasics:
         """All Phase 3 commands are registered."""
         expected = {
             "ask",
-            "ask",
             "query",
             "ingest",
             "index",
@@ -213,6 +212,7 @@ class TestCLIBasics:
             "deps",
             "structure",
             "eval",
+            "completion",
         }
         assert expected == set(cli.commands.keys())
 
