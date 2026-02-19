@@ -37,6 +37,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .events import EventType, emit
 from .exceptions import (
     CollectionNotFoundError,
     RetrievalError,
@@ -133,6 +134,7 @@ async def delete_collection(
     else:
         await storage.delete_collection(name)
     logger.info(f"Deleted collection: {name}")
+    emit(EventType.COLLECTION_DELETED, source="api.delete_collection", data={"name": name})
 
 
 async def create_collection(
@@ -155,6 +157,7 @@ async def create_collection(
     """
     await storage.create_collection(name, metadata=metadata)
     logger.info(f"Created collection: {name}")
+    emit(EventType.COLLECTION_CREATED, source="api.create_collection", data={"name": name})
 
 
 # =============================================================================
@@ -214,11 +217,23 @@ async def retrieve(
 
     start = time.monotonic()
 
+    emit(
+        EventType.RETRIEVAL_STARTED,
+        source="api.retrieve",
+        data={"query": query, "collection": collection, "strategy": strategy, "top_k": top_k},
+    )
+
     # Phase 4: Check query cache (§63)
     if query_cache is not None:
         cached = query_cache.get(query, collection, strategy, top_k, filters)
         if cached is not None:
             duration = (time.monotonic() - start) * 1000
+            emit(
+                EventType.CACHE_HIT,
+                source="api.retrieve",
+                data={"query": query, "collection": collection, "result_count": len(cached)},
+                duration_ms=duration,
+            )
             return RetrievalBatch(
                 results=cached,
                 query=query,
@@ -279,7 +294,20 @@ async def retrieve(
 
         # Phase 4: Populate query cache on miss (§63)
         if query_cache is not None:
+            emit(EventType.CACHE_MISS, source="api.retrieve", data={"query": query})
             query_cache.put(query, collection, strategy, top_k, filters, results)
+
+        emit(
+            EventType.RETRIEVAL_COMPLETE,
+            source="api.retrieve",
+            data={
+                "query": query,
+                "collection": collection,
+                "strategy": strategy,
+                "result_count": len(results),
+            },
+            duration_ms=duration,
+        )
 
         return batch
 
@@ -326,7 +354,14 @@ async def _rewrite_query(query: str, *, llm: Any) -> str:
             system="You are a search query optimizer.  Respond only with the rewritten query.",
             enable_rag=False,
         )
-        return rewritten.strip() if rewritten and rewritten.strip() else query
+        result = rewritten.strip() if rewritten and rewritten.strip() else query
+        if result != query:
+            emit(
+                EventType.QUERY_REWRITTEN,
+                source="api._rewrite_query",
+                data={"original": query, "rewritten": result},
+            )
+        return result
     except Exception:
         logger.debug("Query rewriting failed; using original query")
         return query
@@ -443,6 +478,11 @@ async def ask(
 
     start = time.monotonic()
 
+    emit(
+        EventType.PIPELINE_STARTED,
+        source="api.ask",
+        data={"question": question, "collection": collection, "strategy": strategy},
+    )
     # Step 0: Optional LLM-based query rewriting for improved retrieval
     effective_question = question
     if rewrite_query:
@@ -515,6 +555,19 @@ async def ask(
 
     duration = (time.monotonic() - start) * 1000
 
+    emit(
+        EventType.PIPELINE_COMPLETE,
+        source="api.ask",
+        data={
+            "question": question,
+            "collection": collection,
+            "strategy": strategy,
+            "source_count": len(sources),
+            "has_answer": bool(answer and answer.strip()),
+        },
+        duration_ms=duration,
+    )
+
     return QueryResult(
         answer=answer,
         sources=sources,
@@ -577,13 +630,40 @@ async def index_codebase(
         embedding_cache=embedding_cache,
     )
 
-    stats = await manager.index(
-        _Path(path),
-        incremental=incremental,
-        force=force,
-        progress_callback=progress_callback,
+    emit(
+        EventType.INDEX_STARTED,
+        source="api.index_codebase",
+        data={"path": path, "collection": collection, "mode": mode},
     )
-    return stats
+
+    try:
+        stats = await manager.index(
+            _Path(path),
+            incremental=incremental,
+            force=force,
+            progress_callback=progress_callback,
+        )
+
+        emit(
+            EventType.INDEX_COMPLETED,
+            source="api.index_codebase",
+            data={
+                "collection": collection,
+                "files_processed": stats.files_processed,
+                "chunks_created": stats.chunks_created,
+                "duration_seconds": stats.duration_seconds,
+            },
+            duration_ms=stats.duration_seconds * 1000,
+        )
+
+        return stats
+    except Exception as e:
+        emit(
+            EventType.INDEX_FAILED,
+            source="api.index_codebase",
+            data={"collection": collection, "error": str(e)},
+        )
+        raise
 
 
 # =============================================================================

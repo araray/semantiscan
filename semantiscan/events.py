@@ -1,0 +1,397 @@
+# semantiscan/events.py
+"""
+Event system for semantiscan (§48).
+
+Provides a lightweight, thread-safe event bus for monitoring and extending
+semantiscan's behavior at runtime.  Consumers register callbacks for
+specific event types; producers emit events at key pipeline points.
+
+Design:
+    - Module-level singleton :data:`event_bus` for convenient access.
+    - Decorator :func:`on_event` for declarative handler registration.
+    - Async callbacks supported alongside sync callbacks.
+    - No external dependencies (stdlib only).
+    - Events carry structured :class:`Event` payloads with timestamps.
+
+Usage:
+
+    from semantiscan.events import EventType, on_event
+
+    @on_event(EventType.CHUNK_CREATED)
+    def log_chunk(event):
+        print(f"Created chunk: {event.data.get('symbol_name')}")
+
+    @on_event(EventType.RETRIEVAL_COMPLETE)
+    def log_retrieval(event):
+        print(f"Retrieved {event.data.get('result_count')} in {event.data.get('duration_ms'):.0f}ms")
+
+References:
+    - SEMANTISCAN_SPECIFICATION.md Section 48 (Event System & Callbacks)
+    - SEMANTISCAN_SPECIFICATION.md Phase 7 (Advanced Features)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any, Callable, Union
+
+logger = logging.getLogger(__name__)
+
+# =============================================================================
+# EVENT TYPES
+# =============================================================================
+
+
+class EventType(str, Enum):
+    """Enumeration of all semantiscan event types.
+
+    Events are grouped by subsystem.  Consumers can register handlers
+    for any combination of these event types.
+    """
+
+    # -- Chunking events ---
+    CHUNK_CREATED = "chunk_created"
+    CHUNK_ENRICHED = "chunk_enriched"
+
+    # -- Indexing events ---
+    INDEX_STARTED = "index_started"
+    INDEX_FILE_PROCESSED = "index_file_processed"
+    INDEX_COMPLETED = "index_completed"
+    INDEX_FAILED = "index_failed"
+
+    # -- Retrieval events ---
+    RETRIEVAL_STARTED = "retrieval_started"
+    RETRIEVAL_COMPLETE = "retrieval_complete"
+    QUERY_REWRITTEN = "query_rewritten"
+    RERANKING_COMPLETE = "reranking_complete"
+
+    # -- Cache events ---
+    CACHE_HIT = "cache_hit"
+    CACHE_MISS = "cache_miss"
+
+    # -- Collection events ---
+    COLLECTION_CREATED = "collection_created"
+    COLLECTION_DELETED = "collection_deleted"
+
+    # -- LLM events ---
+    LLM_CALL_STARTED = "llm_call_started"
+    LLM_CALL_COMPLETE = "llm_call_complete"
+
+    # -- Embedding events ---
+    EMBEDDING_STARTED = "embedding_started"
+    EMBEDDING_COMPLETE = "embedding_complete"
+
+    # -- Error events ---
+    ERROR = "error"
+
+    # -- Lifecycle events ---
+    PIPELINE_STARTED = "pipeline_started"
+    PIPELINE_COMPLETE = "pipeline_complete"
+
+
+# =============================================================================
+# EVENT DATA MODEL
+# =============================================================================
+
+
+@dataclass(frozen=True)
+class Event:
+    """Immutable event payload emitted by the event bus.
+
+    Attributes:
+        event_type: Discriminator for handler dispatch.
+        timestamp: UTC datetime when the event was created.
+        data: Arbitrary structured payload (keys depend on event_type).
+        source: Optional identifier for the emitting component
+                (e.g., ``"api.retrieve"``, ``"indexing.manager"``).
+        duration_ms: Optional timing information (populated for
+                     completion events).
+    """
+
+    event_type: EventType
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    data: dict[str, Any] = field(default_factory=dict)
+    source: str = ""
+    duration_ms: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to plain dict (suitable for JSON encoding).
+
+        Returns:
+            Dict with all fields.  ``timestamp`` is ISO-formatted.
+        """
+        return {
+            "event_type": self.event_type.value,
+            "timestamp": self.timestamp.isoformat(),
+            "data": self.data,
+            "source": self.source,
+            "duration_ms": self.duration_ms,
+        }
+
+
+# =============================================================================
+# EVENT BUS
+# =============================================================================
+
+# Type for both sync and async callbacks
+EventCallback = Callable[[Event], Any]
+
+
+class EventBus:
+    """Central event dispatcher for semantiscan.
+
+    Thread-safe: handlers can be registered and events emitted from
+    any thread.  Async handlers are scheduled on the current event loop
+    if one is running; otherwise they are called via
+    ``asyncio.run()`` in a new loop.
+
+    Example::
+
+        bus = EventBus()
+
+        def on_chunk(event: Event):
+            print(event.data["chunk_id"])
+
+        bus.on(EventType.CHUNK_CREATED, on_chunk)
+        bus.emit(Event(event_type=EventType.CHUNK_CREATED, data={"chunk_id": "abc"}))
+
+    Attributes:
+        enabled: Master switch.  When ``False``, :meth:`emit` is a no-op.
+    """
+
+    def __init__(self, *, enabled: bool = True) -> None:
+        self.enabled = enabled
+        self._handlers: dict[EventType, list[EventCallback]] = {}
+        self._global_handlers: list[EventCallback] = []
+        self._lock = threading.Lock()
+
+    # -- Registration ---------------------------------------------------------
+
+    def on(
+        self,
+        event_type: EventType | str,
+        callback: EventCallback,
+    ) -> EventCallback:
+        """Register a handler for a specific event type.
+
+        Can be used as a plain method call or as a decorator.
+
+        Args:
+            event_type: The event type to listen for.
+            callback: Sync or async callable ``(Event) -> Any``.
+
+        Returns:
+            The original *callback* (for decorator chaining).
+        """
+        if isinstance(event_type, str):
+            event_type = EventType(event_type)
+
+        with self._lock:
+            self._handlers.setdefault(event_type, []).append(callback)
+        return callback
+
+    def on_all(self, callback: EventCallback) -> EventCallback:
+        """Register a handler that receives **all** events.
+
+        Args:
+            callback: Sync or async callable ``(Event) -> Any``.
+
+        Returns:
+            The original *callback*.
+        """
+        with self._lock:
+            self._global_handlers.append(callback)
+        return callback
+
+    def off(
+        self,
+        event_type: EventType | str,
+        callback: EventCallback,
+    ) -> None:
+        """Remove a previously registered handler.
+
+        Safe to call even if *callback* was never registered.
+
+        Args:
+            event_type: Event type the handler was registered for.
+            callback: The handler to remove.
+        """
+        if isinstance(event_type, str):
+            event_type = EventType(event_type)
+
+        with self._lock:
+            handlers = self._handlers.get(event_type, [])
+            try:
+                handlers.remove(callback)
+            except ValueError:
+                pass
+
+    def off_all(self, callback: EventCallback) -> None:
+        """Remove a global handler.
+
+        Args:
+            callback: The global handler to remove.
+        """
+        with self._lock:
+            try:
+                self._global_handlers.remove(callback)
+            except ValueError:
+                pass
+
+    # -- Emission -------------------------------------------------------------
+
+    def emit(self, event: Event) -> None:
+        """Dispatch an event to all matching handlers.
+
+        Handlers are invoked synchronously in registration order.
+        Async handlers are detected via ``asyncio.iscoroutinefunction``
+        and awaited if a running loop is available; otherwise they are
+        run in a fresh loop.
+
+        Exceptions raised by handlers are logged but do **not**
+        propagate — the event bus never disrupts the caller's control
+        flow.
+
+        Args:
+            event: The event to dispatch.
+        """
+        if not self.enabled:
+            return
+
+        with self._lock:
+            typed_handlers = list(self._handlers.get(event.event_type, []))
+            global_handlers = list(self._global_handlers)
+
+        for handler in typed_handlers + global_handlers:
+            self._invoke(handler, event)
+
+    def _invoke(self, handler: EventCallback, event: Event) -> None:
+        """Safely invoke a single handler.
+
+        Args:
+            handler: Sync or async callable.
+            event: Event payload.
+        """
+        try:
+            if asyncio.iscoroutinefunction(handler):
+                try:
+                    loop = asyncio.get_running_loop()
+                    loop.create_task(handler(event))  # type: ignore[arg-type]
+                except RuntimeError:
+                    # No running loop — create one
+                    asyncio.run(handler(event))  # type: ignore[arg-type]
+            else:
+                handler(event)
+        except Exception:
+            logger.debug(
+                "Event handler %s raised for %s",
+                getattr(handler, "__name__", repr(handler)),
+                event.event_type.value,
+                exc_info=True,
+            )
+
+    # -- Introspection --------------------------------------------------------
+
+    def handler_count(self, event_type: EventType | None = None) -> int:
+        """Return the number of registered handlers.
+
+        Args:
+            event_type: If given, count only handlers for this type.
+                        If ``None``, count all handlers including globals.
+
+        Returns:
+            Non-negative integer.
+        """
+        with self._lock:
+            if event_type is not None:
+                return len(self._handlers.get(event_type, []))
+            total = sum(len(h) for h in self._handlers.values())
+            total += len(self._global_handlers)
+            return total
+
+    def clear(self) -> None:
+        """Remove all registered handlers."""
+        with self._lock:
+            self._handlers.clear()
+            self._global_handlers.clear()
+
+
+# =============================================================================
+# MODULE-LEVEL SINGLETON
+# =============================================================================
+
+#: Global event bus instance.  Use :func:`on_event` or ``event_bus.on()``
+#: to register handlers, and ``event_bus.emit()`` to dispatch events.
+event_bus = EventBus()
+
+
+# =============================================================================
+# DECORATOR API
+# =============================================================================
+
+
+def on_event(
+    event_type: EventType | str,
+) -> Callable[[EventCallback], EventCallback]:
+    """Decorator to register a function as an event handler on the global bus.
+
+    Example::
+
+        @on_event(EventType.RETRIEVAL_COMPLETE)
+        def log_retrieval(event):
+            print(f"Retrieved {event.data.get('result_count')} results")
+
+    Args:
+        event_type: Event type to listen for.
+
+    Returns:
+        Decorator that registers and returns the original function.
+    """
+
+    def decorator(fn: EventCallback) -> EventCallback:
+        event_bus.on(event_type, fn)
+        return fn
+
+    return decorator
+
+
+# =============================================================================
+# HELPER: EMIT CONVENIENCE
+# =============================================================================
+
+
+def emit(
+    event_type: EventType | str,
+    *,
+    data: dict[str, Any] | None = None,
+    source: str = "",
+    duration_ms: float | None = None,
+) -> None:
+    """Emit an event on the global bus with minimal boilerplate.
+
+    This is a convenience wrapper that constructs an :class:`Event`
+    and dispatches it.
+
+    Args:
+        event_type: Event type discriminator.
+        data: Structured event payload.
+        source: Emitting component identifier.
+        duration_ms: Optional timing information.
+    """
+    if isinstance(event_type, str):
+        event_type = EventType(event_type)
+
+    event_bus.emit(
+        Event(
+            event_type=event_type,
+            data=data or {},
+            source=source,
+            duration_ms=duration_ms,
+        )
+    )

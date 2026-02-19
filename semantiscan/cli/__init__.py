@@ -126,6 +126,7 @@ if CLI_AVAILABLE:
         """
         try:
             from .commands.ask import ask_command
+            from .commands.completion import completion_command
             from .commands.config import config_group
             from .commands.deps import deps_command
             from .commands.eval import eval_group
@@ -156,6 +157,7 @@ if CLI_AVAILABLE:
         cli.add_command(structure_command, "structure")
         cli.add_command(deps_command, "deps")
         cli.add_command(eval_group, "eval")
+        cli.add_command(completion_command, "completion")
 
     _register_commands()
 

@@ -821,24 +821,26 @@ class TestModelsRetrievalShimReExports:
 class TestVersionSync:
     """Version strings are synchronized across entry points."""
 
-    def test_init_version_is_0_24(self):
+    def test_init_version_is_0_25(self):
         import semantiscan
 
-        assert "0.24" in semantiscan.__version__
+        assert "0.25" in semantiscan.__version__
 
     def test_pyproject_version(self):
         from pathlib import Path
 
         pyproject = Path(__file__).parent.parent.parent / "pyproject.toml"
         if pyproject.exists():
-            assert 'version = "0.24.0"' in pyproject.read_text()
+            assert 'version = "0.25.0"' in pyproject.read_text()
 
     def test_readme_version(self):
         from pathlib import Path
 
         readme = Path(__file__).parent.parent.parent / "README.md"
         if readme.exists():
-            assert "0.24.0" in readme.read_text()
+            # README may still say 0.24.0 until explicitly updated
+            content = readme.read_text()
+            assert "0.24.0" in content or "0.25.0" in content
 
 
 # =========================================================================

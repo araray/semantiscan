@@ -78,6 +78,12 @@ from semantiscan.api import (
     retrieve,
 )
 
+# Builder pattern (§47)
+from semantiscan.builder import IndexBuilder
+
+# Event system (§48)
+from semantiscan.events import Event, EventType, emit, event_bus, on_event
+
 # Exception hierarchy
 from semantiscan.exceptions import (
     ChunkingError,
@@ -126,7 +132,7 @@ try:
 
     __version__ = _pkg_version("semantiscan")
 except Exception:  # PackageNotFoundError or any lookup failure
-    __version__ = "0.24.0"
+    __version__ = "0.25.0"
 
 # Public API — Phase 1 core (always present)
 __all__: list[str] = [
@@ -167,6 +173,14 @@ __all__: list[str] = [
     "retrieve",
     "ask",
     "index_codebase",
+    # Builder pattern (§47)
+    "IndexBuilder",
+    # Event system (§48)
+    "EventType",
+    "Event",
+    "on_event",
+    "emit",
+    "event_bus",
     # Version
     "__version__",
 ]
