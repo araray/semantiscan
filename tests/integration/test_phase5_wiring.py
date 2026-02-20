@@ -15,7 +15,13 @@ import pytest
 
 
 def load_module(module_path: str, module_name: str):
-    """Load a module by file path without triggering package imports."""
+    """Load a module by file path without triggering package imports.
+
+    Returns the existing module from ``sys.modules`` if already loaded,
+    to prevent class identity splits across the test suite.
+    """
+    if module_name in sys.modules:
+        return sys.modules[module_name]
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module

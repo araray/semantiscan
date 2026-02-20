@@ -21,7 +21,15 @@ import pytest
 
 
 def load_module(module_path: str, module_name: str):
-    """Load a module directly without going through package init."""
+    """Load a module directly without going through package init.
+
+    If the module is already present in ``sys.modules`` (e.g. because the
+    package was imported normally earlier in the test session), return the
+    existing module to avoid creating duplicate class hierarchies that
+    break ``isinstance`` checks across the test suite.
+    """
+    if module_name in sys.modules:
+        return sys.modules[module_name]
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
