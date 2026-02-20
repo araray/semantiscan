@@ -1,23 +1,25 @@
 # tests/pipelines/test_query_reranking.py
 """
-Tests for reranker integration in the QueryPipeline.
+Tests for reranker integration in the QueryPipeline shim.
+
+After P0-1 consolidation, reranking is handled by api.retrieve() via the
+``rerank`` parameter — QueryPipeline passes it through from its config.
 
 Verifies that:
-- Reranking is invoked when config.retrieval.rerank is True
-- Reranking is skipped when config.retrieval.rerank is False (default)
-- RetrievedChunk scores are updated after reranking
-- Failures in the reranker fall back gracefully to original order
-- The _rerank_chunks_sync method converts correctly between models
+- QueryPipeline.retrieve() passes rerank=True to api.retrieve_sync when enabled
+- QueryPipeline.retrieve() passes rerank=False when disabled (default)
+- RetrievalConfig accepts and validates rerank fields
 """
 
 from __future__ import annotations
 
-import asyncio
+from dataclasses import dataclass, field
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from semantiscan.data_models import RetrievedChunk
-from semantiscan.models.retrieval import RetrievalResult
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -43,199 +45,193 @@ def _make_retrieved_chunk(
     )
 
 
-def _make_retrieval_result(
-    content: str = "def foo(): pass",
-    score: float = 0.8,
-    doc_id: str = "chunk-0",
-) -> RetrievalResult:
-    """Create a RetrievalResult for testing."""
-    return RetrievalResult(
-        id=doc_id,
-        content=content,
-        score=score,
-        metadata={"file_path": "src/test.py"},
-    )
+@dataclass
+class _FakeResult:
+    content: str = "def foo(): pass"
+    score: float = 0.8
+    chunk_id: str = "chunk-0"
+    metadata: dict = field(default_factory=lambda: {"file_path": "test.py"})
+
+
+@dataclass
+class _FakeBatch:
+    results: list = field(default_factory=list)
+    query: str = "test"
+    effective_query: str = "test"
+    strategy: str = "vector"
+    duration_ms: float = 5.0
 
 
 # ---------------------------------------------------------------------------
-# Test: _rerank_chunks_sync (unit)
+# Patched __init__ (same as in test_query_pipeline_llmcore_integration.py)
 # ---------------------------------------------------------------------------
 
 
-class TestRerankChunksSync:
-    """Tests for QueryPipeline._rerank_chunks_sync via direct invocation."""
+def _patched_init(self, config, llmcore_instance):
+    """Replacement __init__ that doesn't need real backends."""
+    import warnings
 
-    def _make_pipeline_stub(self, rerank: bool = True, rerank_model: str | None = None):
-        """Create a minimal QueryPipeline-like object with just enough state.
+    from semantiscan.config_models import AppConfig
 
-        We don't instantiate the real QueryPipeline (requires DB, embeddings,
-        etc.) — instead we create a duck-typed stub with the config fields
-        and method we're testing.
-        """
-        from semantiscan.pipelines.query import QueryPipeline
+    if llmcore_instance is None:
+        raise TypeError("llmcore_instance cannot be None")
 
-        # Build a config object with the retrieval.rerank fields
-        stub = MagicMock()
-        stub.config = MagicMock()
-        stub.config.retrieval.rerank = rerank
-        stub.config.retrieval.rerank_model = rerank_model
-
-        # Bind the real method to our stub
-        stub._rerank_chunks_sync = QueryPipeline._rerank_chunks_sync.__get__(stub)
-        return stub
-
-    @patch("semantiscan.pipelines.query.asyncio.run")
-    def test_converts_chunks_and_calls_reranker(self, mock_run):
-        """Chunks are converted to RetrievalResult and reranker is invoked."""
-
-        # Set up mock to return reranked results (reversed order)
-        async def fake_rerank(*args, **kwargs):
-            results = args[1] if len(args) > 1 else kwargs.get("results", [])
-            for r in results:
-                r.rerank_score = 1.0 - r.score
-                r.score = 1.0 - r.score
-            return list(reversed(results))
-
-        mock_run.side_effect = lambda coro: asyncio.get_event_loop().run_until_complete(coro)
-
-        pipeline = self._make_pipeline_stub(rerank=True)
-        chunks = [
-            _make_retrieved_chunk(content=f"chunk {i}", score=0.9 - i * 0.1) for i in range(3)
-        ]
-
-        with patch(
-            "semantiscan.core.retrieval.reranker.rerank_results",
-            side_effect=fake_rerank,
-        ):
-            result = pipeline._rerank_chunks_sync("test query", chunks, top_k=3)
-
-        # Reranker was invoked and returned results
-        assert len(result) == 3
-
-    def test_failure_returns_original_order(self):
-        """When reranker raises, original chunks are returned truncated to top_k."""
-        pipeline = self._make_pipeline_stub(rerank=True)
-        chunks = [
-            _make_retrieved_chunk(content=f"chunk {i}", score=0.9 - i * 0.1) for i in range(5)
-        ]
-
-        with patch(
-            "semantiscan.core.retrieval.reranker.rerank_results",
-            side_effect=RuntimeError("reranker broken"),
-        ):
-            result = pipeline._rerank_chunks_sync("query", chunks, top_k=3)
-
-        # Should fall back to first top_k chunks
-        assert len(result) == 3
-        assert result[0].content == "chunk 0"
+    warnings.warn("QueryPipeline is deprecated.", DeprecationWarning, stacklevel=2)
+    self.config = AppConfig.model_validate(config)
+    self._embedder = MagicMock()
+    self._storage = MagicMock()
+    self._llm = MagicMock()
+    self._collection = self.config.database.collection_name
+    self.llmcore_instance = llmcore_instance
 
 
-# ---------------------------------------------------------------------------
-# Test: retrieve() with reranking integration
-# ---------------------------------------------------------------------------
-
-
-class TestRetrieveWithReranking:
-    """Integration tests for retrieve() with reranking enabled/disabled."""
-
-    def _build_minimal_config(self, rerank: bool = False) -> dict[str, Any]:
-        """Build a minimal config dict for QueryPipeline instantiation tests.
-
-        Note: Full QueryPipeline instantiation requires a vector DB, embedding
-        manager, etc. These tests mock the retriever and focus on the reranking
-        integration path.
-        """
-        return {
-            "retrieval": {
-                "top_k": 5,
-                "strategy": "dense",
-                "rerank": rerank,
-                "rerank_model": None,
+def _minimal_config(rerank: bool = False, rerank_model: str | None = None) -> dict:
+    """Minimal AppConfig dict with rerank settings."""
+    return {
+        "database": {"type": "chromadb", "path": ":memory:", "collection_name": "test"},
+        "metadata_store": {
+            "enable": False,
+            "type": "sqlite",
+            "path": ":memory:",
+            "table_name": "t",
+            "ingestion_log_table_name": "l",
+            "file_history_table_name": "h",
+        },
+        "embeddings": {
+            "default_model": "m",
+            "models": {
+                "m": {
+                    "provider": "sentence-transformers",
+                    "model_name": "all-MiniLM-L6-v2",
+                    "device": "cpu",
+                    "max_request_tokens": 8000,
+                    "tokenizer_name": "",
+                    "uses_doc_query_prefixes": False,
+                }
             },
-        }
+        },
+        "chunking": {
+            "default_strategy": "RecursiveSplitter",
+            "strategies": {},
+            "parameters": {"RecursiveSplitter": {"chunk_size": 500, "chunk_overlap": 50}},
+        },
+        "retrieval": {
+            "top_k": 5,
+            "strategy": "dense",
+            "rerank": rerank,
+            "rerank_model": rerank_model,
+        },
+        "llm": {
+            "default_provider": "test",
+            "providers": {
+                "test": {
+                    "provider": "ollama",
+                    "model_name": "test-model",
+                    "base_url": "http://localhost:11434",
+                    "parameters": {},
+                },
+            },
+        },
+        "logging": {
+            "log_level_console": "ERROR",
+            "log_file_enabled": False,
+            "log_directory": "/tmp",
+            "log_filename_template": "t.log",
+            "log_level_file": "ERROR",
+            "log_format": "%(message)s",
+        },
+        "discovery": {"use_gitignore": False, "excluded_dirs": [], "excluded_files": []},
+        "ingestion": {
+            "embedding_workers": 1,
+            "batch_size": 10,
+            "git": {"enabled": False, "default_ref": "HEAD", "ingestion_mode": "snapshot"},
+        },
+    }
 
-    @patch("semantiscan.pipelines.query.QueryPipeline.__init__", return_value=None)
-    def test_reranking_skipped_when_disabled(self, _mock_init):
-        """When rerank=False, _rerank_chunks_sync is never called."""
+
+# ---------------------------------------------------------------------------
+# Test: retrieve() passes rerank to api.retrieve_sync
+# ---------------------------------------------------------------------------
+
+
+class TestRetrieveReranking:
+    """Verify the shim correctly passes rerank/rerank_model through to api."""
+
+    @patch("semantiscan.pipelines.query.QueryPipeline.__init__", _patched_init)
+    @patch("semantiscan.api.retrieve_sync")
+    def test_rerank_true_passed_to_api(self, mock_retrieve):
+        """When config.retrieval.rerank=True, retrieve_sync gets rerank=True."""
         from semantiscan.pipelines.query import QueryPipeline
 
-        pipeline = QueryPipeline.__new__(QueryPipeline)
-        # Manually set config to simulate initialized state
-        pipeline.config = MagicMock()
-        pipeline.config.retrieval.rerank = False
-        pipeline.config.retrieval.top_k = 5
-        pipeline.config.retrieval.strategy = "dense"
-        pipeline.config.llm = None
+        mock_retrieve.return_value = _FakeBatch(results=[_FakeResult(content="chunk 1", score=0.9)])
 
-        # Mock retriever to return some results
-        pipeline.retriever = MagicMock()
-        pipeline.retriever.retrieve.return_value = [
-            {
-                "content": f"chunk {i}",
-                "metadata": {"file_path": "test.py", "line_start": 1, "line_end": 5},
-                "score": 0.9 - i * 0.1,
-            }
-            for i in range(3)
-        ]
+        pipeline = QueryPipeline(
+            config=_minimal_config(rerank=True, rerank_model="my-model"),
+            llmcore_instance=MagicMock(),
+        )
+        pipeline.retrieve("test query")
 
-        with patch.object(pipeline, "_rerank_chunks_sync") as mock_rerank:
-            result = pipeline.retrieve("test query")
+        call_kw = mock_retrieve.call_args[1]
+        assert call_kw["rerank"] is True
+        assert call_kw["rerank_model"] == "my-model"
 
-        mock_rerank.assert_not_called()
-        assert len(result) == 3
-
-    @patch("semantiscan.pipelines.query.QueryPipeline.__init__", return_value=None)
-    def test_reranking_called_when_enabled(self, _mock_init):
-        """When rerank=True, _rerank_chunks_sync IS called."""
+    @patch("semantiscan.pipelines.query.QueryPipeline.__init__", _patched_init)
+    @patch("semantiscan.api.retrieve_sync")
+    def test_rerank_false_passed_to_api(self, mock_retrieve):
+        """When config.retrieval.rerank=False (default), rerank=False is passed."""
         from semantiscan.pipelines.query import QueryPipeline
 
-        pipeline = QueryPipeline.__new__(QueryPipeline)
-        pipeline.config = MagicMock()
-        pipeline.config.retrieval.rerank = True
-        pipeline.config.retrieval.top_k = 5
-        pipeline.config.retrieval.strategy = "dense"
-        pipeline.config.llm = None
+        mock_retrieve.return_value = _FakeBatch(results=[])
 
-        pipeline.retriever = MagicMock()
-        pipeline.retriever.retrieve.return_value = [
-            {
-                "content": f"chunk {i}",
-                "metadata": {"file_path": "test.py", "line_start": 1, "line_end": 5},
-                "score": 0.9 - i * 0.1,
-            }
-            for i in range(3)
-        ]
+        pipeline = QueryPipeline(
+            config=_minimal_config(rerank=False),
+            llmcore_instance=MagicMock(),
+        )
+        pipeline.retrieve("test query")
 
-        with patch.object(
-            pipeline,
-            "_rerank_chunks_sync",
-            side_effect=lambda query, chunks, top_k: list(reversed(chunks)),
-        ) as mock_rerank:
-            result = pipeline.retrieve("test query")
+        call_kw = mock_retrieve.call_args[1]
+        assert call_kw["rerank"] is False
 
-        mock_rerank.assert_called_once()
-        # Reranking reverses order, so last chunk (lowest score) comes first
-        assert result[0].content == "chunk 2"
-
-    @patch("semantiscan.pipelines.query.QueryPipeline.__init__", return_value=None)
-    def test_reranking_empty_results_skipped(self, _mock_init):
-        """Reranking is not invoked on empty retrieval results."""
+    @patch("semantiscan.pipelines.query.QueryPipeline.__init__", _patched_init)
+    @patch("semantiscan.api.retrieve_sync")
+    def test_retrieve_converts_results_to_chunks(self, mock_retrieve):
+        """Results from api.retrieve_sync are converted to RetrievedChunk."""
         from semantiscan.pipelines.query import QueryPipeline
 
-        pipeline = QueryPipeline.__new__(QueryPipeline)
-        pipeline.config = MagicMock()
-        pipeline.config.retrieval.rerank = True
-        pipeline.config.retrieval.top_k = 5
-        pipeline.config.retrieval.strategy = "dense"
-        pipeline.config.llm = None
+        mock_retrieve.return_value = _FakeBatch(
+            results=[
+                _FakeResult(content="chunk A", score=0.95),
+                _FakeResult(content="chunk B", score=0.85),
+            ]
+        )
 
-        pipeline.retriever = MagicMock()
-        pipeline.retriever.retrieve.return_value = []
+        pipeline = QueryPipeline(
+            config=_minimal_config(rerank=True),
+            llmcore_instance=MagicMock(),
+        )
+        chunks = pipeline.retrieve("test query")
 
-        with patch.object(pipeline, "_rerank_chunks_sync") as mock_rerank:
-            result = pipeline.retrieve("test query")
+        assert len(chunks) == 2
+        assert all(isinstance(c, RetrievedChunk) for c in chunks), (
+            f"Expected RetrievedChunk, got types: {[type(c).__qualname__ for c in chunks]}"
+        )
+        assert chunks[0].content == "chunk A"
+        assert chunks[0].score == 0.95
 
-        mock_rerank.assert_not_called()
+    @patch("semantiscan.pipelines.query.QueryPipeline.__init__", _patched_init)
+    @patch("semantiscan.api.retrieve_sync")
+    def test_retrieve_empty_when_api_fails(self, mock_retrieve):
+        """retrieve() returns [] on error, not crash."""
+        from semantiscan.pipelines.query import QueryPipeline
+
+        mock_retrieve.side_effect = RuntimeError("backend down")
+
+        pipeline = QueryPipeline(
+            config=_minimal_config(rerank=True),
+            llmcore_instance=MagicMock(),
+        )
+        result = pipeline.retrieve("query")
+
         assert result == []
 
 

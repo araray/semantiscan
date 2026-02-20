@@ -121,11 +121,11 @@ class TestQueryPipelineMethods:
         assert "strategy" in signature
 
     def test_retrieve_with_strategy_helper_exists(self):
-        """QueryPipeline._retrieve_with_strategy should exist."""
-        with open("semantiscan/pipelines/query.py") as f:
+        """Strategy dispatch should exist in retrieval factory."""
+        with open("semantiscan/retrieval/__init__.py") as f:
             content = f.read()
 
-        assert "_retrieve_with_strategy" in content
+        assert "get_retriever" in content
 
 
 class TestIngestionPipelineIncremental:
@@ -150,11 +150,11 @@ class TestIngestionPipelineIncremental:
 
 
 class TestRetrievalStrategyReferences:
-    """Test that QueryPipeline references Phase 5 retrieval strategies."""
+    """Test that retrieval module references Phase 5 retrieval strategies."""
 
     def test_references_dense_retriever(self):
-        """QueryPipeline should reference DenseRetriever."""
-        with open("semantiscan/pipelines/query.py") as f:
+        """Retrieval module should reference DenseRetriever."""
+        with open("semantiscan/retrieval/__init__.py") as f:
             content = f.read()
 
         # Should import when strategy is "dense" or other
@@ -162,22 +162,22 @@ class TestRetrievalStrategyReferences:
         assert "strategy" in content
 
     def test_references_hybrid_retriever(self):
-        """QueryPipeline should reference HybridRetriever."""
-        with open("semantiscan/pipelines/query.py") as f:
+        """Retrieval module should reference HybridRetriever."""
+        with open("semantiscan/retrieval/__init__.py") as f:
             content = f.read()
 
         assert "HybridRetriever" in content
 
     def test_references_hyde_retriever(self):
-        """QueryPipeline should reference HyDERetriever."""
-        with open("semantiscan/pipelines/query.py") as f:
+        """Retrieval module should reference HyDERetriever."""
+        with open("semantiscan/retrieval/__init__.py") as f:
             content = f.read()
 
         assert "HyDERetriever" in content
 
     def test_references_multiquery_retriever(self):
-        """QueryPipeline should reference MultiQueryRetriever."""
-        with open("semantiscan/pipelines/query.py") as f:
+        """Retrieval module should reference MultiQueryRetriever."""
+        with open("semantiscan/retrieval/__init__.py") as f:
             content = f.read()
 
         assert "MultiQueryRetriever" in content
