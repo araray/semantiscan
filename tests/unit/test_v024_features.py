@@ -14,16 +14,26 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import sys
 import tempfile
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    # Requires: pip install tomli
+    import tomli as tomllib
 
 from semantiscan.api import _build_prompt_with_vars, _rewrite_query
 
 # =========================================================================
 # _build_prompt_with_vars
 # =========================================================================
+
+version_to_test = "0.26.0"
 
 
 class TestBuildPromptWithVars:
@@ -824,14 +834,37 @@ class TestVersionSync:
     def test_init_version_is_0_26(self):
         import semantiscan
 
-        assert "0.26" in semantiscan.__version__
+        assert version_to_test in semantiscan.__version__
 
     def test_pyproject_version(self):
-        from pathlib import Path
+        """Validates that the project version in pyproject.toml matches the expected application version.
 
-        pyproject = Path(__file__).parent.parent.parent / "pyproject.toml"
-        if pyproject.exists():
-            assert 'version = "0.26.0"' in pyproject.read_text()
+        This test parses the TOML file structurally to avoid brittle substring matching and
+        ensures the version is checked strictly within the correct project section (PEP 621).
+
+        Raises:
+            AssertionError: If pyproject.toml does not exist, lacks the version key, or
+                            if the defined version does not match `version_to_test`.
+        """
+
+        project_root = Path(__file__).resolve().parents[2]
+        pyproject_path = project_root / "pyproject.toml"
+
+        assert pyproject_path.exists(), f"Critical configuration file missing: {pyproject_path}"
+
+        with open(pyproject_path, "rb") as f:
+            pyproject_data = tomllib.load(f)
+
+        parsed_version = pyproject_data.get("project", {}).get("version")
+
+        assert parsed_version is not None, (
+            "The 'version' key is completely missing from pyproject.toml."
+        )
+        assert parsed_version == version_to_test, (
+            f"Version mismatch detected.\n"
+            f"Expected: {version_to_test}\n"
+            f"Found in TOML: {parsed_version}"
+        )
 
     def test_readme_version(self):
         from pathlib import Path
@@ -840,7 +873,7 @@ class TestVersionSync:
         if readme.exists():
             # README may still say 0.24.0 until explicitly updated
             content = readme.read_text()
-            assert "0.24.0" in content or "0.25.0" in content or "0.26.0" in content
+            assert version_to_test in content
 
 
 # =========================================================================
