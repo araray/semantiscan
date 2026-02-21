@@ -538,6 +538,11 @@ class LLMCoreVectorStoreAdapter:
 
         Returns:
             Dict with name, count, metadata, and backend fields.
+            When the storage backend does not record the embedding model
+            (e.g. collections created before model tracking was added),
+            the current embedding configuration from llmcore is used as
+            a fallback so that ``index status`` can always display the
+            model name.
 
         Raises:
             CollectionNotFoundError: If collection doesn't exist.
@@ -551,6 +556,17 @@ class LLMCoreVectorStoreAdapter:
                 # Inject backend type if not already present
                 if "backend" not in info:
                     info["backend"] = self._detect_backend()
+                # Supplement missing embedding model info from config.
+                # Use direct assignment (not setdefault) because
+                # get_rag_collection_info returns the key with value None
+                # for old collections, and setdefault only acts when the
+                # key is absent — not when the value is None.
+                if not info.get("embedding_model"):
+                    model, provider = self._resolve_embedding_model_from_config()
+                    if model:
+                        info["embedding_model"] = model
+                    if provider:
+                        info["embedding_model_provider"] = provider
                 return info
 
             # Fallback: check if collection exists in list
@@ -558,11 +574,14 @@ class LLMCoreVectorStoreAdapter:
             if name not in collections:
                 raise CollectionNotFoundError(name)
 
+            model, provider = self._resolve_embedding_model_from_config()
             return {
                 "name": name,
                 "count": 0,
                 "metadata": {},
                 "backend": self._detect_backend(),
+                "embedding_model": model,
+                "embedding_model_provider": provider,
             }
 
         except CollectionNotFoundError:
@@ -573,6 +592,25 @@ class LLMCoreVectorStoreAdapter:
                 cause=e,
                 details={"collection": name},
             ) from e
+
+    def _resolve_embedding_model_from_config(self) -> tuple[str | None, str | None]:
+        """Extract the current embedding model name and provider from llmcore config.
+
+        Returns:
+            ``(model_name, provider)`` tuple; either may be ``None``.
+        """
+        try:
+            cfg = self._llmcore.config
+            model_id: str | None = cfg.get("llmcore.default_embedding_model")
+            if not model_id:
+                return (None, None)
+            if ":" in model_id:
+                parts = model_id.split(":", 1)
+                return (parts[1], parts[0])
+            # No prefix → sentence-transformers
+            return (model_id, "sentence-transformers")
+        except Exception:
+            return (None, None)
 
     def _detect_backend(self) -> str:
         """Detect the vector storage backend type from llmcore's storage manager.

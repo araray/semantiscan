@@ -30,7 +30,34 @@ __all__ = [
     "get_chunker",
     "detect_language",
     "configure_language_map",
+    # Late chunking (§59)
+    "LateChunkingConfig",
+    "LateChunkingResult",
+    "TokenLevelEmbedderProtocol",
+    "SentenceTransformerTokenEmbedder",
+    "late_chunk_document",
+    "embed_chunks_with_late_chunking",
+    "create_token_embedder",
 ]
+
+
+def __getattr__(name: str):
+    """Lazy-import late chunking symbols to avoid import-time deps."""
+    _late_symbols = {
+        "LateChunkingConfig",
+        "LateChunkingResult",
+        "TokenLevelEmbedderProtocol",
+        "SentenceTransformerTokenEmbedder",
+        "late_chunk_document",
+        "embed_chunks_with_late_chunking",
+        "create_token_embedder",
+    }
+    if name in _late_symbols:
+        from . import late
+
+        return getattr(late, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # -----------------------------------------------------------------------
 # Language map — populated from config or built-in defaults
