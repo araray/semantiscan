@@ -186,7 +186,7 @@ class TestToolExecution:
 
     @pytest.mark.asyncio
     async def test_rag_status(self, mock_storage):
-        """rag_status returns collection info."""
+        """rag_status returns collection info including embedding model fields."""
         await mock_storage.create_collection("my-proj")
         result = await execute_tool(
             "rag_status",
@@ -197,6 +197,9 @@ class TestToolExecution:
         data = json.loads(result.output)
         assert data["name"] == "my-proj"
         assert data["count"] == 0
+        # Embedding model fields present (None when storage doesn't provide them)
+        assert "embedding_model" in data
+        assert "embedding_model_provider" in data
 
     @pytest.mark.asyncio
     async def test_rag_search_requires_embedder(self, mock_storage):
@@ -272,3 +275,24 @@ class TestToolParameter:
         p = ToolParameter(name="x", type="string", description="test")
         with pytest.raises(AttributeError):
             p.name = "y"  # type: ignore[misc]
+
+
+class TestToolsPackageImports:
+    """Verify tools/__init__.py exports work."""
+
+    def test_import_from_package(self):
+        """All public symbols importable from semantiscan.tools."""
+        from semantiscan.tools import (
+            AGENT_RAG_TOOLS,
+            ToolDefinition,
+            ToolExecutionResult,
+            ToolParameter,
+            execute_tool,
+            get_anthropic_tools,
+            get_openai_tools,
+        )
+
+        assert len(AGENT_RAG_TOOLS) == 5
+        assert callable(execute_tool)
+        assert callable(get_openai_tools)
+        assert callable(get_anthropic_tools)

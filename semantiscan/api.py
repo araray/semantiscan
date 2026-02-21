@@ -35,6 +35,7 @@ References:
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
 from .events import EventType, emit
@@ -96,12 +97,32 @@ async def collection_info(
         StorageError: If the backend call fails.
     """
     info = await storage.collection_info(name)
+
+    # Parse datetime strings from pgvector backend.
+    created_at = info.get("created_at")
+    if isinstance(created_at, str):
+        try:
+            created_at = datetime.fromisoformat(created_at)
+        except ValueError:
+            created_at = None
+
+    updated_at = info.get("updated_at")
+    if isinstance(updated_at, str):
+        try:
+            updated_at = datetime.fromisoformat(updated_at)
+        except ValueError:
+            updated_at = None
+
     return CollectionInfo(
         name=info.get("name", name),
         count=info.get("count", 0),
         embedding_dimension=info.get("embedding_dimension"),
+        embedding_model=info.get("embedding_model") or info.get("embedding_model_name"),
+        embedding_model_provider=info.get("embedding_model_provider"),
         metadata=info.get("metadata", {}),
         backend=info.get("backend", "unknown"),
+        created_at=created_at if isinstance(created_at, datetime) else None,
+        updated_at=updated_at if isinstance(updated_at, datetime) else None,
     )
 
 

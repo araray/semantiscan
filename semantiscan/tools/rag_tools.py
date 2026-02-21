@@ -456,6 +456,8 @@ async def execute_tool(
                     "name": info.name,
                     "count": info.count,
                     "embedding_dimension": info.embedding_dimension,
+                    "embedding_model": info.embedding_model,
+                    "embedding_model_provider": info.embedding_model_provider,
                     "metadata": info.metadata,
                     "backend": info.backend,
                 },

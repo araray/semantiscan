@@ -193,11 +193,11 @@ async def _eval_chunks_async(
             json.dumps(
                 [
                     {
-                        "overall_score": a.overall_score,
+                        "overall_score": a.overall,
                         "info_density": a.information_density,
                         "boundary": a.boundary_quality,
                         "coherence": a.coherence,
-                        "size": a.size_appropriateness,
+                        "size": a.size_score,
                     }
                     for a in assessments
                 ],
@@ -208,11 +208,11 @@ async def _eval_chunks_async(
 
     # Summary statistics
     if assessments:
-        avg_overall = sum(a.overall_score for a in assessments) / len(assessments)
+        avg_overall = sum(a.overall for a in assessments) / len(assessments)
         avg_density = sum(a.information_density for a in assessments) / len(assessments)
         avg_boundary = sum(a.boundary_quality for a in assessments) / len(assessments)
         avg_coherence = sum(a.coherence for a in assessments) / len(assessments)
-        avg_size = sum(a.size_appropriateness for a in assessments) / len(assessments)
+        avg_size = sum(a.size_score for a in assessments) / len(assessments)
 
         from rich.panel import Panel
 

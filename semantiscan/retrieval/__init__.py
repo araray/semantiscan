@@ -8,6 +8,7 @@ Provides:
     - ``reciprocal_rank_fusion()`` — standalone RRF utility
     - ``route_query()`` — heuristic strategy selection
     - ``LLMReranker`` — LLM-based reranking
+    - ``enrich_chunks_with_context()`` — Anthropic-style contextual enrichment (§58)
 
 All retrieval consumers (``api.py``, ``QueryPipeline``) use
 ``get_retriever()`` as the single dispatch point (IP-AUDIT-0010).
@@ -30,6 +31,7 @@ from typing import Any, Dict, Optional
 from ..protocols import EmbedderProtocol, LLMProtocol, VectorStoreProtocol
 from .base import RetrieverProtocol
 from .bm25 import BM25Index
+from .contextual import enrich_chunks_with_context
 from .cross_collection import cross_collection_retrieve
 from .fusion import reciprocal_rank_fusion
 from .hybrid import HybridRetriever
@@ -62,6 +64,7 @@ __all__ = [
     "get_retriever",
     "get_retriever_from_adapters",
     "cross_collection_retrieve",
+    "enrich_chunks_with_context",
 ]
 
 

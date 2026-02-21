@@ -119,3 +119,40 @@ class TestIndexStats:
         assert d["mode"] == "incremental"
         assert d["errors"] == ["err1"]
         assert d["warnings"] == ["warn1"]
+
+
+class TestCollectionInfoEmbeddingFields:
+    """Tests for embedding_model and embedding_model_provider fields."""
+
+    def test_embedding_model_defaults_none(self):
+        """New fields default to None for backward compatibility."""
+        info = CollectionInfo(name="test")
+        assert info.embedding_model is None
+        assert info.embedding_model_provider is None
+
+    def test_embedding_model_only(self):
+        """Can set embedding_model without provider."""
+        info = CollectionInfo(
+            name="proj",
+            embedding_model="text-embedding-3-small",
+        )
+        assert info.embedding_model == "text-embedding-3-small"
+        assert info.embedding_model_provider is None
+
+    def test_embedding_model_in_to_dict(self):
+        """to_dict includes embedding_model fields."""
+        info = CollectionInfo(
+            name="proj",
+            embedding_model="text-embedding-3-small",
+            embedding_model_provider="openai",
+        )
+        d = info.to_dict()
+        assert d["embedding_model"] == "text-embedding-3-small"
+        assert d["embedding_model_provider"] == "openai"
+
+    def test_embedding_model_none_in_to_dict(self):
+        """to_dict includes None for absent embedding fields."""
+        info = CollectionInfo(name="proj")
+        d = info.to_dict()
+        assert d["embedding_model"] is None
+        assert d["embedding_model_provider"] is None

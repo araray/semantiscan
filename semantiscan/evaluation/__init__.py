@@ -31,6 +31,16 @@ References:
 
 from __future__ import annotations
 
+# ── Benchmarks ──────────────────────────────────────────────────────
+from .benchmarks import (
+    BenchmarkCase,
+    BenchmarkReport,
+    BenchmarkRunner,
+    BenchmarkSuite,
+    CaseResult,
+    QualityThresholds,
+)
+
 # ── Chunk Quality ──────────────────────────────────────────────────
 from .chunk_quality import (
     ChunkQualityResult,
@@ -56,6 +66,13 @@ from .metrics import (
 from .ragas import RAGASEvaluator, RAGASResult
 
 __all__ = [
+    # Benchmarks
+    "BenchmarkCase",
+    "BenchmarkSuite",
+    "BenchmarkRunner",
+    "BenchmarkReport",
+    "CaseResult",
+    "QualityThresholds",
     # IR metrics
     "precision_at_k",
     "recall_at_k",

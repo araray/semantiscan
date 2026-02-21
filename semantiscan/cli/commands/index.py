@@ -109,6 +109,11 @@ async def _run_status(ctx, collection_name):
         table.add_row("Chunks", f"{info.count:,}")
         if info.embedding_dimension:
             table.add_row("Embedding dimension", str(info.embedding_dimension))
+        if info.embedding_model:
+            model_display = info.embedding_model
+            if info.embedding_model_provider:
+                model_display += f" ({info.embedding_model_provider})"
+            table.add_row("Embedding model", model_display)
         table.add_row("Backend", info.backend)
         if info.created_at:
             table.add_row("Created", info.created_at.isoformat())

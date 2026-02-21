@@ -31,6 +31,8 @@ class CollectionInfo:
         name: Collection name (unique identifier).
         count: Number of vectors/chunks in the collection.
         embedding_dimension: Dimension of stored embeddings.
+        embedding_model: Name of the embedding model used (if available).
+        embedding_model_provider: Provider of the embedding model (if available).
         metadata: Collection-level metadata (creation date,
                   description, source path, etc.)
         backend: Storage backend type ("chromadb" or "pgvector").
@@ -41,6 +43,8 @@ class CollectionInfo:
     name: str = ""
     count: int = 0
     embedding_dimension: int | None = None
+    embedding_model: str | None = None
+    embedding_model_provider: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     backend: str = "unknown"
     created_at: datetime | None = None
@@ -56,6 +60,8 @@ class CollectionInfo:
             "name": self.name,
             "count": self.count,
             "embedding_dimension": self.embedding_dimension,
+            "embedding_model": self.embedding_model,
+            "embedding_model_provider": self.embedding_model_provider,
             "metadata": self.metadata,
             "backend": self.backend,
             "created_at": self.created_at.isoformat() if self.created_at else None,
