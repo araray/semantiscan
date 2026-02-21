@@ -281,6 +281,18 @@ def get_chunker(
             separators=["\n## ", "\n### ", "\n#### ", "\n\n", "\n", ". ", " ", ""],
         )
 
+    if strategy == "markdown_header":
+        # Header-level markdown chunker: keeps content within the same
+        # heading section together, sub-chunks only when a section exceeds
+        # the chunk budget.  This is the preferred strategy for markdown.
+        from .markdown_header import MarkdownHeaderChunker
+
+        return MarkdownHeaderChunker(
+            chunk_size=chunk_size,
+            overlap=overlap,
+            min_chunk_size=min_chunk_size,
+        )
+
     if strategy == "hybrid":
         # Hybrid dispatches per file type; for now delegate to TextChunker
         logger.debug("Hybrid chunker delegates to TextChunker for Phase 2")
@@ -375,5 +387,6 @@ def get_chunker(
 
     raise ValueError(
         f"Unknown chunking strategy: '{strategy}'. "
-        f"Valid strategies: text, recursive, tree_sitter, markdown, hybrid, hierarchical"
+        f"Valid strategies: text, recursive, tree_sitter, markdown, "
+        f"markdown_header, hybrid, hierarchical"
     )

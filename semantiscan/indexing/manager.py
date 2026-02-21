@@ -19,31 +19,101 @@ from pathlib import Path
 from typing import Any
 
 from ..chunking import ChunkerProtocol, detect_language, get_chunker
-from ..models.chunks import ProcessedChunk
+from ..models.chunks import ChunkMetadata, ProcessedChunk
 from ..models.collections import IndexStats
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
 
 logger = logging.getLogger(__name__)
 
-# Default patterns to exclude from discovery
-_DEFAULT_EXCLUDE = {
-    "__pycache__",
-    "node_modules",
-    ".git",
-    ".hg",
-    ".svn",
-    "build",
-    "dist",
-    ".venv",
-    "venv",
-    ".tox",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "*.pyc",
-    "*.pyo",
-    "*.egg-info",
-}
+
+# ======================================================================
+# Token budget helpers
+# ======================================================================
+
+
+def _estimate_tokens(text: str) -> int:
+    """Estimate token count.  ~4 chars per token for mixed code/text."""
+    return len(text) // 4
+
+
+def _get_embedding_max_tokens(config: dict[str, Any]) -> int:
+    """Get the embedding model's ``max_request_tokens`` from config.
+
+    Lookup order:
+        1. config["embeddings"]["models"][<default_model>]["max_request_tokens"]
+        2. Fallback: 8000 (safe default for most embedding models)
+
+    The value returned is the *token* limit for a single embedding request.
+    Files whose estimated token count fits within this limit can be embedded
+    whole — no chunking needed.
+    """
+    emb_cfg = config.get("embeddings", {})
+    default_model_key = emb_cfg.get("default_model", "")
+    models = emb_cfg.get("models", {})
+    model_cfg = models.get(default_model_key, {})
+
+    # Support both dict and Pydantic model access
+    if isinstance(model_cfg, dict):
+        return model_cfg.get("max_request_tokens", 8000)
+    return getattr(model_cfg, "max_request_tokens", 8000)
+
+
+def _resolve_file_strategy(
+    extension: str,
+    config: dict[str, Any],
+) -> str | None:
+    """Resolve the configured chunking strategy for a file extension.
+
+    Returns the strategy name if the user has explicitly configured a
+    strategy for this extension, or ``None`` if no explicit config exists
+    (meaning the file should be embedded whole when under the token limit).
+
+    Lookup order:
+        1. Exact match in ``config["chunking"]["strategies"]`` (either
+           new-style rich objects with ``extensions`` lists, or simple
+           ``{ext: method}`` dicts).
+        2. ``None`` — no explicit config → whole-file preferred.
+    """
+    strategies = config.get("chunking", {}).get("strategies", {})
+
+    for _name, strategy_cfg in strategies.items():
+        # Rich strategy object (ANTLR, format, agnostic with extensions list)
+        if hasattr(strategy_cfg, "extensions"):
+            if extension in strategy_cfg.extensions:
+                return _classify_strategy_obj(strategy_cfg)
+        elif isinstance(strategy_cfg, dict) and "extensions" in strategy_cfg:
+            if extension in strategy_cfg["extensions"]:
+                return _classify_strategy_dict(strategy_cfg)
+
+    return None
+
+
+def _classify_strategy_obj(cfg: Any) -> str:
+    """Classify a Pydantic strategy config into a get_chunker() strategy name."""
+    if getattr(cfg, "grammar", "") and getattr(cfg, "entry_points", []):
+        return "tree_sitter"
+    if getattr(cfg, "parser", ""):
+        return "text"  # format parsers not yet wired to get_chunker; use text
+    method = getattr(cfg, "method", "")
+    if method == "RecursiveSplitter":
+        return "text"
+    if method == "LineSplitter":
+        return "text"
+    return "text"
+
+
+def _classify_strategy_dict(cfg: dict) -> str:
+    """Classify a dict strategy config into a get_chunker() strategy name."""
+    if cfg.get("grammar") and cfg.get("entry_points"):
+        return "tree_sitter"
+    if cfg.get("parser"):
+        return "text"
+    method = cfg.get("method", "")
+    if method == "RecursiveSplitter":
+        return "text"
+    if method == "LineSplitter":
+        return "text"
+    return "text"
 
 
 class IndexManager:
@@ -145,32 +215,98 @@ class IndexManager:
             stats.duration_seconds = time.monotonic() - start_time
             return stats
 
-        # 3. Create chunker if not provided
-        if chunker is None:
-            cfg = self.config.get("chunking", {})
-            strategy = cfg.get("strategy", "text")
+        # 3. Compute embedding token budget
+        #    Files smaller than this are embedded whole — no chunking.
+        embedding_max_tokens = _get_embedding_max_tokens(self.config)
+        logger.debug("Embedding token budget: %d tokens", embedding_max_tokens)
 
-            # §13: hierarchical_enabled overrides strategy to "hierarchical"
-            if cfg.get("hierarchical_enabled", False) and strategy not in ("hierarchical",):
-                strategy = "hierarchical"
+        # Chunking parameters from config (fixes F3: read chunk_size not max_chunk_size)
+        chunk_cfg = self.config.get("chunking", {})
+        cfg_chunk_size = chunk_cfg.get("chunk_size", chunk_cfg.get("max_chunk_size", 1500))
+        cfg_min_chunk_size = chunk_cfg.get("min_chunk_size", 50)
+        cfg_overlap = chunk_cfg.get("chunk_overlap", 50)
 
-            chunker = get_chunker(
-                strategy=strategy,
-                chunk_size=cfg.get("max_chunk_size", 1500),
-                min_chunk_size=cfg.get("min_chunk_size", 50),
-                overlap=cfg.get("chunk_overlap", 50),
-            )
+        # §13: hierarchical_enabled overrides strategy to "hierarchical"
+        force_hierarchical = chunk_cfg.get("hierarchical_enabled", False)
 
-        # 4. Chunk all files
+        # 4. Process each file: whole-file-first, chunking only when needed
         all_chunks: list[ProcessedChunk] = []
         for i, file_path in enumerate(files):
             try:
                 content = file_path.read_text(encoding="utf-8", errors="replace")
                 language = detect_language(file_path) or "text"
                 relative_path = str(file_path.relative_to(path))
+                ext = file_path.suffix.lower()
 
-                chunks = chunker.chunk(content, language, relative_path)
-                all_chunks.extend(chunks)
+                # Skip empty / tiny files (fixes F9)
+                if not content or not content.strip():
+                    logger.debug("Skipping empty file: %s", relative_path)
+                    stats.files_processed += 1
+                    continue
+
+                estimated_tokens = _estimate_tokens(content)
+
+                # --- Decision: chunk or embed whole? ---
+                #
+                # P1: If a chunker was explicitly provided → always use it
+                # P2: If file has an explicit per-format strategy in config → always chunk
+                # P3: If file fits within embedding model context → embed whole
+                # P4: Otherwise → chunk with best available strategy
+                #
+                file_strategy = None if chunker else _resolve_file_strategy(ext, self.config)
+                must_chunk = (
+                    chunker is not None
+                    or file_strategy is not None
+                    or estimated_tokens > embedding_max_tokens
+                )
+
+                if not must_chunk:
+                    # --- Whole-file embedding (no chunking) ---
+                    chunk_id = f"{relative_path}:whole"
+                    metadata = ChunkMetadata(
+                        file_path=relative_path,
+                        language=language,
+                        chunk_index=0,
+                        total_chunks=1,
+                        chunk_type="whole_file",
+                        start_line=1,
+                        end_line=content.count("\n") + 1,
+                    )
+                    whole_chunk = ProcessedChunk(id=chunk_id, content=content, metadata=metadata)
+                    all_chunks.append(whole_chunk)
+                    logger.debug(
+                        "Whole-file embed: %s (%d tokens ≤ %d limit)",
+                        relative_path,
+                        estimated_tokens,
+                        embedding_max_tokens,
+                    )
+                else:
+                    # --- Must chunk: resolve strategy per-file ---
+                    if chunker is not None:
+                        # Caller provided a chunker — honour it
+                        file_chunker = chunker
+                    else:
+                        strategy = self._resolve_chunker_strategy(
+                            ext, language, file_strategy, force_hierarchical
+                        )
+                        file_chunker = get_chunker(
+                            strategy=strategy,
+                            chunk_size=cfg_chunk_size,
+                            min_chunk_size=cfg_min_chunk_size,
+                            overlap=cfg_overlap,
+                        )
+
+                    chunks = file_chunker.chunk(content, language, relative_path)
+                    all_chunks.extend(chunks)
+                    logger.debug(
+                        "Chunked: %s → %d chunks (strategy=%s, %d tokens > %d limit)",
+                        relative_path,
+                        len(chunks),
+                        getattr(file_chunker, "__class__", type(file_chunker)).__name__,
+                        estimated_tokens,
+                        embedding_max_tokens,
+                    )
+
                 stats.files_processed += 1
 
                 # Update content hash state
@@ -178,7 +314,7 @@ class IndexManager:
                 self._state[relative_path] = content_hash
 
             except Exception as e:
-                logger.error("Failed to chunk %s: %s", file_path, e)
+                logger.error("Failed to process %s: %s", file_path, e)
                 stats.errors.append(str(e))
 
             if progress_callback:
@@ -239,7 +375,7 @@ class IndexManager:
         return stats
 
     # ------------------------------------------------------------------
-    # File discovery
+    # File discovery (git-aware, config-driven)
     # ------------------------------------------------------------------
 
     def _discover_files(
@@ -248,22 +384,33 @@ class IndexManager:
         exclude_patterns: list[str] | None,
         languages: list[str] | None,
     ) -> list[Path]:
-        """Discover files to index, respecting exclusions.
+        """Discover files to index, respecting .gitignore and config.
+
+        Uses :class:`~semantiscan.indexing.gitignore.GitIgnoreFilter` for
+        proper gitignore support when the target is a Git repository.
+
+        Fixes audit findings:
+            - **F5**: Reads user config ``[semantiscan.discovery]`` section.
+            - **F6**: Default excludes include ``antlr_parsers``, ``*.egg-info``.
+            - **F7**: Uses ``fnmatch`` for glob pattern matching.
 
         Args:
             path: Root directory.
-            exclude_patterns: Additional patterns to exclude.
+            exclude_patterns: Additional patterns to exclude (from CLI).
             languages: Limit to these languages.
 
         Returns:
             List of absolute file paths to index.
         """
-        exclude = set(_DEFAULT_EXCLUDE)
-        if exclude_patterns:
-            exclude.update(exclude_patterns)
+        from .gitignore import GitIgnoreFilter
 
-        # Build allowed extensions set from languages
-        allowed_extensions: set | None = None
+        # Build discovery config from [semantiscan.discovery] section
+        discovery_cfg = self.config.get("discovery", {})
+
+        git_filter = GitIgnoreFilter(path, discovery_cfg)
+
+        # Build allowed extensions set from language filter
+        allowed_extensions: set[str] | None = None
         if languages:
             from ..chunking import _get_language_map
 
@@ -272,34 +419,94 @@ class IndexManager:
             for ext, lang in lang_map.items():
                 if lang in languages:
                     allowed_extensions.add(ext)
+        else:
+            # Accept any file with a known extension
+            from ..chunking import _get_language_map
 
-        files: list[Path] = []
-        for item in path.rglob("*"):
-            if not item.is_file():
-                continue
+            allowed_extensions = set(_get_language_map().keys())
 
-            # Check exclusions
-            parts = item.relative_to(path).parts
-            if any(p in exclude for p in parts):
-                continue
+        files = git_filter.discover_files(
+            allowed_extensions=allowed_extensions,
+            extra_exclude_patterns=exclude_patterns,
+        )
 
-            # Check extension is known
-            ext = item.suffix.lower()
-            if allowed_extensions is not None:
-                if ext not in allowed_extensions:
-                    continue
-            else:
-                # Accept any file with a known extension
-                from ..chunking import _get_language_map
-
-                if ext not in _get_language_map():
-                    continue
-
-            files.append(item)
-
-        files.sort()
-        logger.debug("Discovered %d files in %s", len(files), path)
+        logger.debug(
+            "Discovered %d files in %s (git_repo=%s)",
+            len(files),
+            path,
+            git_filter.is_git_repo,
+        )
         return files
+
+    # ------------------------------------------------------------------
+    # Per-file strategy resolution (fixes F2, F4)
+    # ------------------------------------------------------------------
+
+    def _resolve_chunker_strategy(
+        self,
+        extension: str,
+        language: str,
+        explicit_strategy: str | None,
+        force_hierarchical: bool,
+    ) -> str:
+        """Determine the best chunking strategy for a single file.
+
+        Priority:
+            1. ``force_hierarchical`` (§13 config flag) → ``"hierarchical"``
+            2. ``explicit_strategy`` (from per-format config) → as-is
+            3. Language-based heuristic:
+               - ``.md`` / ``.markdown`` → ``"markdown_header"``
+               - Known code language → ``"tree_sitter"``
+            4. Fallback: ``config["chunking"]["default_strategy"]`` or ``"text"``
+
+        Args:
+            extension: File extension including dot (e.g. ``".py"``).
+            language: Detected language name (e.g. ``"python"``).
+            explicit_strategy: Strategy from per-format config, or None.
+            force_hierarchical: Whether §13 hierarchical mode is forced.
+
+        Returns:
+            Strategy name suitable for :func:`get_chunker`.
+        """
+        if force_hierarchical:
+            return "hierarchical"
+
+        if explicit_strategy:
+            return explicit_strategy
+
+        # Language-based heuristic
+        if language == "markdown" or extension in (".md", ".markdown"):
+            return "markdown_header"
+
+        # Code languages → tree-sitter (with automatic fallback in get_chunker)
+        _CODE_LANGUAGES = {
+            "python",
+            "javascript",
+            "typescript",
+            "rust",
+            "go",
+            "java",
+            "kotlin",
+            "cpp",
+            "c",
+            "csharp",
+            "ruby",
+            "php",
+            "swift",
+            "scala",
+            "lua",
+            "r",
+            "julia",
+        }
+        if language in _CODE_LANGUAGES:
+            return "tree_sitter"
+
+        # Config default
+        default = self.config.get("chunking", {}).get("default_strategy", "text")
+        # Normalize RecursiveSplitter → text for get_chunker compatibility
+        if default == "RecursiveSplitter":
+            return "text"
+        return default
 
     # ------------------------------------------------------------------
     # Incremental filtering

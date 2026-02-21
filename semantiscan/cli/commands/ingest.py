@@ -200,6 +200,12 @@ async def _run_ingest(
     if hierarchical:
         config.setdefault("chunking", {})["hierarchical_enabled"] = True
 
+    # Contextual enrichment (§14): CLI flag overrides config
+    # Fix for audit finding F1: this was missing, causing --contextual to be
+    # non-functional even though the LLM instance was passed correctly.
+    if contextual:
+        config.setdefault("chunking", {})["contextual_enabled"] = True
+
     # Rich progress callback
     from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
