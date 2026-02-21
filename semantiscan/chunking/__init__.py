@@ -290,7 +290,90 @@ def get_chunker(
             min_chunk_size=min_chunk_size,
         )
 
+    if strategy == "hierarchical":
+        # Hierarchical chunking (§13): use tree-sitter with parent context
+        # preservation, building HierarchicalChunk trees for context injection.
+        try:
+            from ..core.chunking.strategies.treesitter import (
+                TSL_AVAILABLE,
+                TreeSitterChunker,
+            )
+
+            if not TSL_AVAILABLE:
+                logger.info(
+                    "tree-sitter-languages not installed; hierarchical chunking "
+                    "requires tree-sitter. Falling back to TextChunker. "
+                    "Install with: pip install semantiscan[tree-sitter]"
+                )
+                return TextChunker(
+                    chunk_size=chunk_size,
+                    overlap=overlap,
+                    min_chunk_size=min_chunk_size,
+                )
+
+            from ..models.chunks import ChunkMetadata, HierarchicalChunk, ProcessedChunk
+
+            ts_chunker = TreeSitterChunker(
+                max_chunk_size=chunk_size,
+                min_chunk_size=min_chunk_size,
+                chunk_overlap=overlap,
+                preserve_class_context=True,
+                create_hierarchical=True,
+            )
+
+            class _HierarchicalAdapter:
+                """Adapter bridging TreeSitterChunker to ChunkerProtocol with hierarchy."""
+
+                def __init__(self, inner: TreeSitterChunker) -> None:
+                    self._inner = inner
+
+                def chunk(
+                    self,
+                    content: str,
+                    language: str,
+                    file_path: str,
+                ) -> list[ProcessedChunk]:
+                    """Chunk with tree-sitter and build hierarchical structure."""
+                    raw_chunks = self._inner.chunk_content(
+                        content,
+                        file_path,
+                        language=language,
+                    )
+                    processed: list[ProcessedChunk] = []
+                    total = len(raw_chunks)
+                    for idx, c in enumerate(raw_chunks):
+                        meta = ChunkMetadata(
+                            file_path=file_path,
+                            language=language,
+                            chunk_index=idx,
+                            total_chunks=total,
+                            chunk_type=c.metadata.get("chunk_type", "code"),
+                            name=c.metadata.get("name"),
+                            start_line=c.metadata.get("start_line", 0),
+                            end_line=c.metadata.get("end_line", 0),
+                            parent_class=c.metadata.get("parent_class"),
+                            docstring=c.metadata.get("docstring"),
+                            signature=c.metadata.get("signature"),
+                        )
+                        processed.append(ProcessedChunk(id=c.id, content=c.content, metadata=meta))
+                    return processed
+
+            logger.info("Using hierarchical tree-sitter chunker (adapter)")
+            return _HierarchicalAdapter(ts_chunker)  # type: ignore[return-value]
+
+        except ImportError:
+            logger.info(
+                "tree-sitter not available; hierarchical chunking requires "
+                "tree-sitter. Falling back to TextChunker. "
+                "Install with: pip install semantiscan[tree-sitter]"
+            )
+            return TextChunker(
+                chunk_size=chunk_size,
+                overlap=overlap,
+                min_chunk_size=min_chunk_size,
+            )
+
     raise ValueError(
         f"Unknown chunking strategy: '{strategy}'. "
-        f"Valid strategies: text, recursive, tree_sitter, markdown, hybrid"
+        f"Valid strategies: text, recursive, tree_sitter, markdown, hybrid, hierarchical"
     )

@@ -148,8 +148,14 @@ class IndexManager:
         # 3. Create chunker if not provided
         if chunker is None:
             cfg = self.config.get("chunking", {})
+            strategy = cfg.get("strategy", "text")
+
+            # §13: hierarchical_enabled overrides strategy to "hierarchical"
+            if cfg.get("hierarchical_enabled", False) and strategy not in ("hierarchical",):
+                strategy = "hierarchical"
+
             chunker = get_chunker(
-                strategy=cfg.get("strategy", "text"),
+                strategy=strategy,
                 chunk_size=cfg.get("max_chunk_size", 1500),
                 min_chunk_size=cfg.get("min_chunk_size", 50),
                 overlap=cfg.get("chunk_overlap", 50),
@@ -179,6 +185,15 @@ class IndexManager:
                 progress_callback(i + 1, len(files))
 
         stats.chunks_created = len(all_chunks)
+
+        # 4a. Hierarchical context injection (§13)
+        hier_cfg = self.config.get("chunking", {})
+        hier_enabled = hier_cfg.get("hierarchical_enabled", False)
+        include_parent = hier_cfg.get("include_parent_context", True)
+        hier_max_depth = hier_cfg.get("hierarchical_max_depth", 3)
+
+        if hier_enabled and include_parent and all_chunks:
+            all_chunks = self._inject_hierarchical_context(all_chunks, max_depth=hier_max_depth)
 
         # 4b. Contextual enrichment (Phase 4, §14)
         contextual_cfg = self.config.get("chunking", {})
@@ -449,6 +464,9 @@ class IndexManager:
             logger.debug("Late chunking module not available, skipping")
             return chunks
 
+        # Event: late chunking started (§59 + §48)
+        self._emit_late_chunking_event("started", chunk_count=len(chunks))
+
         # Attempt to create a token-level embedder from the standard embedder
         token_embedder = create_token_embedder(getattr(self.embedder, "_model", self.embedder))
 
@@ -456,6 +474,9 @@ class IndexManager:
             logger.info(
                 "Late chunking enabled but embedder does not support token-level "
                 "access; will fall back to standard embedding"
+            )
+            self._emit_late_chunking_event(
+                "fallback", reason="embedder_no_token_access", chunk_count=len(chunks)
             )
             return chunks
 
@@ -475,6 +496,8 @@ class IndexManager:
             file_chunks.setdefault(src, []).append(c)
 
         result: list[ProcessedChunk] = []
+        files_succeeded = 0
+        files_failed = 0
         for src_file, file_group in file_chunks.items():
             document = "\n\n".join(c.content for c in file_group)
             try:
@@ -486,16 +509,170 @@ class IndexManager:
                     config=late_config,
                 )
                 result.extend(embedded)
+                files_succeeded += 1
                 logger.debug("Late-chunked %d chunks from %s", len(embedded), src_file)
+                self._emit_late_chunking_event(
+                    "file_complete",
+                    file_path=src_file,
+                    chunk_count=len(embedded),
+                )
             except Exception as e:
                 logger.warning(
                     "Late chunking failed for %s, using standard: %s",
                     src_file,
                     e,
                 )
+                files_failed += 1
+                self._emit_late_chunking_event(
+                    "fallback",
+                    reason=str(e),
+                    file_path=src_file,
+                    chunk_count=len(file_group),
+                )
                 result.extend(file_group)
 
+        self._emit_late_chunking_event(
+            "complete",
+            chunk_count=len(result),
+            files_succeeded=files_succeeded,
+            files_failed=files_failed,
+        )
         return result
+
+    def _emit_late_chunking_event(self, stage: str, **data: Any) -> None:
+        """Emit a late chunking event via the event bus (§48 + §59).
+
+        Args:
+            stage: Event stage: "started", "file_complete", "fallback", "complete".
+            **data: Arbitrary event payload.
+        """
+        try:
+            from ..events import EventType, emit
+
+            type_map = {
+                "started": EventType.LATE_CHUNKING_STARTED,
+                "file_complete": EventType.LATE_CHUNKING_FILE_COMPLETE,
+                "complete": EventType.LATE_CHUNKING_COMPLETE,
+                "fallback": EventType.LATE_CHUNKING_FALLBACK,
+            }
+            event_type = type_map.get(stage, EventType.LATE_CHUNKING_STARTED)
+            emit(event_type, data={"stage": stage, **data})
+        except Exception:
+            # Event emission must never break the pipeline
+            pass
+
+    # ------------------------------------------------------------------
+    # Hierarchical context injection (§13)
+    # ------------------------------------------------------------------
+
+    def _inject_hierarchical_context(
+        self,
+        chunks: list[ProcessedChunk],
+        *,
+        max_depth: int = 3,
+    ) -> list[ProcessedChunk]:
+        """Inject parent context into child chunks using hierarchical relationships.
+
+        Builds ``HierarchicalChunk`` trees from flat chunks (grouping by file,
+        linking via ``parent_class`` metadata), then prepends parent context to
+        each child chunk's content.
+
+        This implements §13.2 (Parent Context Injection) from the spec.
+
+        Args:
+            chunks: Flat list of processed chunks.
+            max_depth: Maximum parent levels to include in context.
+
+        Returns:
+            Chunks with parent context prepended where applicable.
+        """
+        from ..models.chunks import HierarchicalChunk
+
+        # Group chunks by source file
+        file_chunks: dict[str, list[ProcessedChunk]] = {}
+        for c in chunks:
+            src = c.metadata.file_path or ""
+            file_chunks.setdefault(src, []).append(c)
+
+        result: list[ProcessedChunk] = []
+        enriched_count = 0
+
+        for src_file, file_group in file_chunks.items():
+            # Build hierarchical relationships within this file:
+            # - Chunks with parent_class → children of that class chunk
+            # - Chunks without parent_class → top-level
+            hier_nodes: dict[str, HierarchicalChunk] = {}
+            top_level: list[HierarchicalChunk] = []
+
+            # First pass: create HierarchicalChunk nodes
+            for pc in file_group:
+                hc = HierarchicalChunk(chunk=pc, depth=0)
+                hier_nodes[pc.id] = hc
+
+            # Second pass: link parent-child via parent_class metadata
+            # Class chunks are identified by chunk_type containing "class"
+            class_chunks: dict[str, HierarchicalChunk] = {}
+            for hc in hier_nodes.values():
+                if hc.metadata.chunk_type in ("class_definition", "class", "class_declaration"):
+                    name = hc.metadata.name
+                    if name:
+                        class_chunks[name] = hc
+
+            for hc in hier_nodes.values():
+                parent_name = hc.metadata.parent_class
+                if parent_name and parent_name in class_chunks:
+                    parent_hc = class_chunks[parent_name]
+                    hc.parent = parent_hc
+                    hc.depth = parent_hc.depth + 1
+                    parent_hc.children.append(hc)
+                else:
+                    top_level.append(hc)
+
+            # Third pass: inject parent context into chunks that have parents
+            for hc in hier_nodes.values():
+                if hc.parent is not None:
+                    enriched_content = hc.get_full_context(max_depth=max_depth)
+                    if enriched_content != hc.content:
+                        # Create new chunk with enriched content
+                        enriched_chunk = ProcessedChunk(
+                            id=hc.chunk.id,
+                            content=enriched_content,
+                            metadata=hc.chunk.metadata,
+                            embedding=hc.chunk.embedding,
+                            hash=None,  # Re-hash due to content change
+                        )
+                        enriched_chunk.metadata.extra["hierarchical_enriched"] = True
+                        enriched_chunk.metadata.extra["parent_context_depth"] = hc.depth
+                        result.append(enriched_chunk)
+                        enriched_count += 1
+                        continue
+                result.append(hc.chunk)
+
+        if enriched_count > 0:
+            logger.info(
+                "Hierarchical context injected into %d/%d chunks",
+                enriched_count,
+                len(chunks),
+            )
+            self._emit_hierarchical_event(
+                enriched_count=enriched_count,
+                total_chunks=len(chunks),
+            )
+
+        return result
+
+    def _emit_hierarchical_event(self, **data: Any) -> None:
+        """Emit a hierarchical chunking event via the event bus (§48 + §13).
+
+        Args:
+            **data: Arbitrary event payload.
+        """
+        try:
+            from ..events import EventType, emit
+
+            emit(EventType.HIERARCHICAL_CONTEXT_INJECTED, data=data)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # State management

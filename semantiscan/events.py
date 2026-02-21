@@ -87,6 +87,15 @@ class EventType(str, Enum):
     EMBEDDING_STARTED = "embedding_started"
     EMBEDDING_COMPLETE = "embedding_complete"
 
+    # -- Late chunking events (§59) ---
+    LATE_CHUNKING_STARTED = "late_chunking_started"
+    LATE_CHUNKING_FILE_COMPLETE = "late_chunking_file_complete"
+    LATE_CHUNKING_COMPLETE = "late_chunking_complete"
+    LATE_CHUNKING_FALLBACK = "late_chunking_fallback"
+
+    # -- Hierarchical chunking events (§13) ---
+    HIERARCHICAL_CONTEXT_INJECTED = "hierarchical_context_injected"
+
     # -- Error events ---
     ERROR = "error"
 

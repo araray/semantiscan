@@ -44,6 +44,19 @@ import click
     default=False,
     help="Enable contextual chunk enrichment via LLM (§14)",
 )
+@click.option(
+    "--late-chunking",
+    "late_chunking",
+    is_flag=True,
+    default=False,
+    help="Enable late chunking for document-context-aware embeddings (§59)",
+)
+@click.option(
+    "--hierarchical",
+    is_flag=True,
+    default=False,
+    help="Enable hierarchical chunking with parent context injection (§13)",
+)
 @click.pass_obj
 def ingest_command(
     ctx,
@@ -57,6 +70,8 @@ def ingest_command(
     batch_size,
     repo_name,
     contextual,
+    late_chunking,
+    hierarchical,
 ):
     """Ingest a codebase into the vector index.
 
@@ -72,6 +87,8 @@ def ingest_command(
         semantiscan ingest ./my-project --languages python,javascript
         semantiscan ingest ./my-project --repo-name my-lib
         semantiscan ingest ./my-project --contextual
+        semantiscan ingest ./my-project --late-chunking
+        semantiscan ingest ./my-project --hierarchical
     """
     source_path = Path(path).resolve()
     collection_name = collection or ctx.collection or source_path.name
@@ -95,6 +112,10 @@ def ingest_command(
             plan_text += f"\nRepo name: [cyan]{repo_name}[/cyan]"
         if contextual:
             plan_text += "\nContextual enrichment: [green]Enabled[/green]"
+        if late_chunking:
+            plan_text += "\nLate chunking: [green]Enabled[/green]"
+        if hierarchical:
+            plan_text += "\nHierarchical chunking: [green]Enabled[/green]"
 
         console.print(Panel(plan_text, title="semantiscan", border_style="blue"))
 
@@ -132,6 +153,8 @@ def ingest_command(
             batch_size,
             repo_name,
             contextual,
+            late_chunking,
+            hierarchical,
         )
     )
 
@@ -147,6 +170,8 @@ async def _run_ingest(
     batch_size,
     repo_name,
     contextual,
+    late_chunking,
+    hierarchical,
 ):
     """Execute the ingestion pipeline."""
     from ...api import index_codebase
@@ -166,6 +191,14 @@ async def _run_ingest(
         config.setdefault("indexing", {})["batch_size"] = batch_size
     if repo_name:
         config.setdefault("indexing", {})["repo_name"] = repo_name
+
+    # Late chunking (§59): CLI flag overrides config
+    if late_chunking:
+        config.setdefault("chunking", {})["late_chunking_enabled"] = True
+
+    # Hierarchical chunking (§13): CLI flag overrides config
+    if hierarchical:
+        config.setdefault("chunking", {})["hierarchical_enabled"] = True
 
     # Rich progress callback
     from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
