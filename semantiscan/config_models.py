@@ -280,6 +280,39 @@ class ChunkingConfig(BaseModel):
         5, ge=1, le=50, description="Chunks to enrich concurrently in contextual mode"
     )
 
+    # Hierarchical chunking (§13)
+    hierarchical_enabled: bool = Field(
+        False, description="Enable hierarchical chunking with parent context injection"
+    )
+    hierarchical_max_depth: int = Field(
+        3, ge=1, le=10, description="Maximum depth for parent context (module → class → method)"
+    )
+    include_parent_context: bool = Field(
+        True, description="Include parent context prefix in child chunks"
+    )
+
+    # Late chunking (§59)
+    late_chunking_enabled: bool = Field(
+        False,
+        description=(
+            "Enable late chunking: embed full document first, then "
+            "per-chunk token pooling for contextual embeddings"
+        ),
+    )
+    late_chunking_max_tokens_per_segment: int = Field(
+        512, ge=64, description="Maximum tokens per encoding segment for late chunking"
+    )
+    late_chunking_segment_overlap: int = Field(
+        64, ge=0, description="Overlap tokens between consecutive segments"
+    )
+    late_chunking_min_chunk_tokens: int = Field(
+        2, ge=1, description="Minimum tokens in a chunk span for valid pooled embedding"
+    )
+    late_chunking_fallback_to_standard: bool = Field(
+        True,
+        description="Fall back to standard per-chunk embedding when token-level access unavailable",
+    )
+
 
 # --- LLM Provider Config ---
 class LLMProviderConfig(BaseModel):

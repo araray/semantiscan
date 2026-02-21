@@ -331,10 +331,22 @@ class IndexManager:
     ) -> None:
         """Embed and store chunks in batches.
 
+        When late chunking is enabled (§59) and a token-level embedder is
+        available, chunks are grouped by source file and embedded using the
+        late chunking algorithm for document-level contextual embeddings.
+        Otherwise, falls back to standard per-chunk embedding.
+
         Args:
             chunks: Processed chunks to embed and store.
             batch_size: Number of chunks per batch.
         """
+        # Phase 7 — Late chunking (§59): attempt document-level embedding
+        late_cfg = self.config.get("chunking", {})
+        late_enabled = late_cfg.get("late_chunking_enabled", False)
+
+        if late_enabled:
+            chunks = await self._try_late_chunking(chunks)
+
         total = len(chunks)
         for start in range(0, total, batch_size):
             batch = chunks[start : start + batch_size]
@@ -343,12 +355,20 @@ class IndexManager:
             metadatas = [c.metadata.to_dict() for c in batch]
 
             try:
-                # Phase 4: Check embedding cache (§63)
-                if self.embedding_cache is not None:
+                # Skip embedding for chunks already embedded by late chunking
+                pre_embedded = all(c.embedding is not None for c in batch)
+                if pre_embedded:
+                    embeddings = [c.embedding for c in batch]
+                elif self.embedding_cache is not None:
+                    # Phase 4: Check embedding cache (§63)
                     embeddings = []
                     texts_to_embed = []
                     text_indices = []
                     for idx, text in enumerate(texts):
+                        # If late chunking partially embedded this chunk, use it
+                        if batch[idx].embedding is not None:
+                            embeddings.append(batch[idx].embedding)
+                            continue
                         cached = self.embedding_cache.get(text)
                         if cached is not None:
                             embeddings.append(cached)
@@ -368,7 +388,16 @@ class IndexManager:
                         "Embedding cache: %d hits, %d misses", cache_hits, len(texts_to_embed)
                     )
                 else:
-                    embeddings = await self.embedder.embed(texts)
+                    # Standard embedding — skip chunks already embedded by late chunking
+                    needs_embedding = [(i, c) for i, c in enumerate(batch) if c.embedding is None]
+                    if needs_embedding:
+                        texts_to_embed = [c.content for _, c in needs_embedding]
+                        new_embs = await self.embedder.embed(texts_to_embed)
+                        embeddings = [c.embedding for c in batch]
+                        for (idx, _), emb in zip(needs_embedding, new_embs):
+                            embeddings[idx] = emb
+                    else:
+                        embeddings = [c.embedding for c in batch]
 
                 # Store
                 await self.storage.add(
@@ -391,6 +420,82 @@ class IndexManager:
                     start + len(batch),
                     e,
                 )
+
+    async def _try_late_chunking(
+        self,
+        chunks: list[ProcessedChunk],
+    ) -> list[ProcessedChunk]:
+        """Attempt late chunking embedding grouped by source file.
+
+        Groups chunks by their ``file_path`` metadata, rebuilds the
+        original document text, and applies
+        :func:`~semantiscan.chunking.late.embed_chunks_with_late_chunking`.
+
+        Falls back gracefully to returning unmodified chunks on error.
+
+        Args:
+            chunks: All chunks to embed.
+
+        Returns:
+            Chunks, potentially with embeddings already assigned.
+        """
+        try:
+            from ..chunking.late import (
+                LateChunkingConfig,
+                create_token_embedder,
+                embed_chunks_with_late_chunking,
+            )
+        except ImportError:
+            logger.debug("Late chunking module not available, skipping")
+            return chunks
+
+        # Attempt to create a token-level embedder from the standard embedder
+        token_embedder = create_token_embedder(getattr(self.embedder, "_model", self.embedder))
+
+        if token_embedder is None:
+            logger.info(
+                "Late chunking enabled but embedder does not support token-level "
+                "access; will fall back to standard embedding"
+            )
+            return chunks
+
+        late_cfg_dict = self.config.get("chunking", {})
+        late_config = LateChunkingConfig(
+            enabled=True,
+            max_tokens_per_segment=late_cfg_dict.get("late_chunking_max_tokens_per_segment", 512),
+            segment_overlap_tokens=late_cfg_dict.get("late_chunking_segment_overlap", 64),
+            min_chunk_tokens=late_cfg_dict.get("late_chunking_min_chunk_tokens", 2),
+            fallback_to_standard=late_cfg_dict.get("late_chunking_fallback_to_standard", True),
+        )
+
+        # Group chunks by source file for document-level encoding
+        file_chunks: dict[str, list[ProcessedChunk]] = {}
+        for c in chunks:
+            src = c.metadata.file_path or ""
+            file_chunks.setdefault(src, []).append(c)
+
+        result: list[ProcessedChunk] = []
+        for src_file, file_group in file_chunks.items():
+            document = "\n\n".join(c.content for c in file_group)
+            try:
+                embedded = await embed_chunks_with_late_chunking(
+                    document,
+                    file_group,
+                    token_embedder,
+                    standard_embedder=self.embedder,
+                    config=late_config,
+                )
+                result.extend(embedded)
+                logger.debug("Late-chunked %d chunks from %s", len(embedded), src_file)
+            except Exception as e:
+                logger.warning(
+                    "Late chunking failed for %s, using standard: %s",
+                    src_file,
+                    e,
+                )
+                result.extend(file_group)
+
+        return result
 
     # ------------------------------------------------------------------
     # State management
