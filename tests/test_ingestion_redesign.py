@@ -575,6 +575,9 @@ class TestIndexManagerWholeFileFirst:
                 "default_model": "test",
                 "models": {"test": {"max_request_tokens": 100}},  # Very small limit
             },
+            "chunking": {
+                "chunk_size": 200,  # Small chunk_size so chunker splits the content
+            },
         }
         manager = IndexManager(
             embedder=mock_embedder,
@@ -588,7 +591,9 @@ class TestIndexManagerWholeFileFirst:
             incremental=False,
         )
 
-        # large.py has 1200 chars = ~300 tokens > 100 limit → must be chunked
+        # large.py has 6000 chars; tree-sitter fallback estimates ~1000 tokens
+        # (line-by-line, newlines excluded).  With chunk_size=200 the chunker
+        # splits at ~200 tokens per chunk → must produce >1 chunk.
         stored_calls = mock_storage.add.call_args_list
         all_ids = []
         for call in stored_calls:

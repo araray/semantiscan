@@ -699,55 +699,11 @@ class TestLLMAdapterEdgeCases:
 class TestConfigLoaderEdgeCases:
     """Edge case tests for config loader."""
 
-    def test_merge_configs_deep_nesting(self):
-        """Test merge_configs handles deep nesting."""
-        from config.loader import merge_configs
-
-        base = {
-            "a": {
-                "b": {
-                    "c": {"value": 1},
-                    "d": {"other": 2},
-                }
-            }
-        }
-        override = {"a": {"b": {"c": {"value": 99, "new": 100}}}}
-
-        result = merge_configs(base, override)
-
-        assert result["a"]["b"]["c"]["value"] == 99
-        assert result["a"]["b"]["c"]["new"] == 100
-        assert result["a"]["b"]["d"]["other"] == 2  # Preserved
-
-    def test_expand_path_with_env_var(self):
-        """Test expand_path handles environment variables."""
-        import os
-
-        from config.loader import expand_path
-
-        os.environ["TEST_VAR"] = "/test/path"
-        result = expand_path("$TEST_VAR/subdir")
-
-        assert "/test/path/subdir" in result
-
-    def test_expand_path_with_none(self):
-        """Test expand_path handles None input."""
-        from config.loader import expand_path
-
-        result = expand_path(None)
-
-        assert result is None
-
-    def test_expand_path_with_tilde(self):
-        """Test expand_path expands ~."""
-        import os
-
-        from config.loader import expand_path
-
-        result = expand_path("~/test")
-
-        assert "~" not in result
-        assert os.path.expanduser("~") in result
+    # NOTE: test_merge_configs_deep_nesting, test_expand_path_with_env_var,
+    # test_expand_path_with_none, test_expand_path_with_tilde removed —
+    # Phase 5 config migration removed merge_configs() and expand_path()
+    # from semantiscan.config.loader.  Removal is verified by
+    # tests/config/test_phase5_config_migration.py::TestRemovedFunctions.
 
     def test_validate_config_multiple_errors(self):
         """Test validate_config returns all errors."""
