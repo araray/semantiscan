@@ -1,6 +1,6 @@
 # Semantiscan Configuration Guide
 
-**Version**: 0.23.7  
+**Version**: 0.30.0  
 **Last updated**: February 2026
 
 This guide covers every configuration parameter for Semantiscan, the loading mechanisms, and how settings interact with [llmcore](https://github.com/araray/llmcore) and [confy](https://github.com/araray/confy).
@@ -58,12 +58,29 @@ The consumer application (e.g. llmchat, wairu, or custom scripts) creates an `LL
 
 ### Standalone Mode (without llmcore)
 
-When running without llmcore, semantiscan loads configuration from its own `config/loader.py` which merges:
+When running without llmcore, semantiscan delegates configuration loading to [confy](https://github.com/araray/confy) (v0.4.0+) using its `app_defaults` and `app_prefixes` features. The `config/loader.py` module provides:
 
-1. Built-in defaults (hardcoded in `semantiscan/config/loader.py`)
-2. TOML files (`config.toml` / `semantiscan.toml` in CWD, then `~/.config/semantiscan/config.toml`)
-3. Environment variables (`SEMANTISCAN_*` prefix)
-4. Runtime overrides (passed as dicts)
+1. `DEFAULT_CONFIG` — Built-in defaults for all semantiscan settings
+2. `get_app_defaults()` — Returns a deep copy of defaults for confy registration
+3. `validate_config()` — Validates semantiscan-specific config values
+4. `load_config()` — **Deprecated shim** that delegates to confy internally
+
+The recommended standalone loading pattern is:
+
+```python
+from confy.loader import Config
+from semantiscan.config.loader import get_app_defaults
+
+cfg = Config(
+    app_defaults={"semantiscan": get_app_defaults()},
+    file_paths=[("my_config.toml", "semantiscan")],   # Optional
+    app_prefixes={"semantiscan": "SEMANTISCAN"},       # SEMANTISCAN_* env vars
+    load_dotenv_file=True,
+)
+ss_config = cfg.app("semantiscan").as_dict()
+```
+
+If confy is not installed, `load_config()` falls back to returning a deep copy of `DEFAULT_CONFIG`.
 
 Settings are validated through Pydantic models defined in `semantiscan/config_models.py` (`AppConfig` root model) regardless of loading mode.
 
@@ -683,36 +700,65 @@ Strategies are created via `semantiscan.retrieval.get_retriever(strategy, ...)` 
 
 ## 10. Logging
 
-Logging in unified mode is handled by llmcore's `[logging]` section. The `semantiscan` component log level is controlled by:
+Logging is handled by llmcore's unified logging system (`llmcore.logging_config`), which provides consistent behavior across all ecosystem components.
 
-```toml
-[logging.components]
-semantiscan = "INFO"    # DEBUG | INFO | WARNING | ERROR | CRITICAL
-```
-
-In standalone mode, semantiscan has its own logging configuration:
+### Unified Logging Configuration
 
 ```toml
 [logging]
-log_level_console = "INFO"
-log_file_enabled = true
-log_directory = "./semantiscan_logs"
-log_filename_template = "semantiscan_run_{timestamp:%Y%m%d_%H%M%S}.log"
-log_level_file = "DEBUG"
-log_format = "%(asctime)s [%(levelname)-8s] %(name)-25s - %(message)s (%(filename)s:%(lineno)d)"
+console_enabled = false                    # Console handler created but silent by default
+console_level = "WARNING"                  # Level when console is enabled
+console_format = "%(levelname)s - %(message)s"
+file_enabled = true                        # Write to log files
+file_level = "DEBUG"                       # Capture everything in file
+file_directory = "~/.local/share/llmcore/logs"
+file_mode = "per_run"                      # "per_run" or "single" (with rotation)
+file_name_pattern = "{app}_{timestamp:%Y%m%d_%H%M%S}.log"
+file_single_name = "{app}.log"             # Used when file_mode = "single"
+file_format = "%(asctime)s [%(levelname)-8s] %(name)-30s - %(message)s (%(filename)s:%(lineno)d)"
+rotation_max_bytes = 10485760              # 10 MB (file_mode="single" only)
+rotation_backup_count = 5                  # Keep 5 rotated backups
+display_min_level = "INFO"                 # Minimum level for display=True messages
+
+[logging.components]
+semantiscan = "INFO"    # DEBUG | INFO | WARNING | ERROR | CRITICAL
+llmcore = "INFO"
+confy = "WARNING"
+urllib3 = "WARNING"
 ```
 
-**`log_level_console`** — Default console verbosity. Overridden by `--verbose`/`--quiet` CLI flags.
+### Display Filter
 
-**`log_file_enabled`** — Whether to write log files. CLI flag: `--no-log-file`
+When `console_enabled = false` (the default), the console handler still exists but only passes through log records that carry `extra={"display": True}`. This lets operational messages reach the user in "silent" mode while normal debug/info chatter stays file-only.
 
-**`log_directory`** — Where log files are written. CLI flag: `--log-dir <PATH>`
+Use `log_display()` to emit display-tagged messages:
 
-**`log_filename_template`** — Python format string with a `{timestamp}` variable (datetime object). Supports strftime codes.
+```python
+from llmcore.logging_config import log_display
+import logging
 
-**`log_level_file`** — File logging verbosity. Typically set to `DEBUG` for full diagnostics.
+logger = logging.getLogger("semantiscan.indexing")
+log_display(logger, logging.INFO, "Indexing %d files in %s", count, path)
+```
 
-**`log_format`** — Python `logging.Formatter` format string for file entries.
+The `display_min_level` setting controls the minimum level for display=True messages — a DEBUG record with display=True won't show on console if `display_min_level` is INFO.
+
+### File Modes
+
+**`per_run`** (default): Creates a new timestamped log file each invocation. Good for development and debugging individual runs.
+
+**`single`**: Uses a persistent log file with automatic rotation via `RotatingFileHandler`. When the file exceeds `rotation_max_bytes`, it's renamed (`.1`, `.2`, etc.) and a fresh file is started. Good for long-running services and production deployments.
+
+### Per-Component Log Levels
+
+The `[logging.components]` section allows fine-grained control over individual logger levels without affecting other components:
+
+```toml
+[logging.components]
+semantiscan = "DEBUG"    # Verbose semantiscan logging
+llmcore = "WARNING"      # Quiet llmcore
+httpx = "ERROR"          # Suppress HTTP client noise
+```
 
 ---
 
@@ -770,19 +816,20 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 export GOOGLE_API_KEY="..."
 ```
 
-### Standalone Mode
+### Standalone Mode (confy app_prefixes)
 
-Environment variables use the `SEMANTISCAN_` prefix with single underscores:
+When using confy with `app_prefixes={"semantiscan": "SEMANTISCAN"}`, environment variables use the `SEMANTISCAN_` prefix with double underscores (`__`) for nested keys:
 
 ```bash
-export SEMANTISCAN_DATABASE_PATH="/data/chroma"
-export SEMANTISCAN_DB_COLLECTION_NAME="my_project"
-export SEMANTISCAN_EMBEDDING_MODEL="openai_large"
-export SEMANTISCAN_RETRIEVAL_TOP_K="15"
-export SEMANTISCAN_LLM_PROVIDER="openai_gpt4o"
-export SEMANTISCAN_USE_GITIGNORE="true"
-export SEMANTISCAN_EXCLUDED_DIRS="__pycache__,node_modules,target"
+export SEMANTISCAN_DATABASE__PATH="/data/chroma"
+export SEMANTISCAN_DATABASE__COLLECTION_NAME="my_project"
+export SEMANTISCAN_EMBEDDINGS__DEFAULT_MODEL="openai_large"
+export SEMANTISCAN_RETRIEVAL__TOP_K="15"
+export SEMANTISCAN_CHUNKING__CHUNK_SIZE="2000"
+export SEMANTISCAN_INGESTION__BATCH_SIZE="200"
 ```
+
+Both `LLMCORE_SEMANTISCAN__*` (primary prefix) and `SEMANTISCAN_*` (app prefix) work simultaneously. The primary prefix takes precedence when both set the same key.
 
 ---
 
@@ -839,6 +886,46 @@ The CLI provides flags that override all other configuration sources for the cur
 2. **New commands**: `structure`, `deps`, `eval`, `stats`, `prompt` are new or restored.
 3. **No breaking changes** to `IngestionPipeline` and `QueryPipeline` APIs — they still accept `AppConfig`.
 4. **New API surface**: `semantiscan.api` module with `retrieve()`, `ask()`, `index_codebase()`, etc.
+
+### From 0.29.x to 0.30.x (Config Delegation to confy)
+
+The internal config loading pipeline has been replaced by delegation to [confy](https://github.com/araray/confy) v0.4.0. This is largely transparent to users, but affects code that directly imported internal loader functions.
+
+**What changed:**
+
+| Function | Status | Replacement |
+|---|---|---|
+| `load_config()` | **Deprecated** — emits `DeprecationWarning` | Use `confy.Config(app_defaults={"semantiscan": get_app_defaults()})` |
+| `merge_configs()` | **Removed** | Use `confy.loader.deep_merge()` |
+| `load_from_toml()` | **Removed** | Use `confy.Config(file_path=...)` |
+| `load_from_env()` | **Removed** | Use `confy.Config(app_prefixes={"semantiscan": "SEMANTISCAN"})` |
+| `expand_path()` | **Removed** | Use `os.path.expanduser()` / `Path.expanduser()` |
+| `DEFAULT_CONFIG` | **Unchanged** | Same dict, same location |
+| `validate_config()` | **Unchanged** | Same function, same behavior |
+| `get_app_defaults()` | **New** | Returns deep copy of `DEFAULT_CONFIG` for confy registration |
+| `get_default_config()` | **New** | Alias for `get_app_defaults()` |
+| `find_config_file()` | **Unchanged** | Still available for CLI diagnostics |
+
+**Migration for `load_config()` callers:**
+
+```python
+# BEFORE (deprecated):
+from semantiscan.config.loader import load_config
+config = load_config(config_file="my.toml", overrides={"chunking": {"chunk_size": 2000}})
+chunk_size = config["chunking"]["chunk_size"]
+
+# AFTER (recommended):
+from confy.loader import Config
+from semantiscan.config.loader import get_app_defaults
+cfg = Config(
+    app_defaults={"semantiscan": get_app_defaults()},
+    file_paths=[("my.toml", "semantiscan")],
+    app_prefixes={"semantiscan": "SEMANTISCAN"},
+)
+chunk_size = cfg.app("semantiscan").chunking.chunk_size
+```
+
+The deprecated `load_config()` shim will be removed in v1.0.
 
 ---
 
