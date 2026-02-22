@@ -22,6 +22,28 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+# --- log_display import with fallback for standalone usage ---
+try:
+    from llmcore.logging_config import log_display as _log_display
+except ImportError:
+
+    def _log_display(
+        _logger: logging.Logger, level: int, msg: str, *args: Any, **kwargs: Any
+    ) -> None:
+        """Fallback when llmcore is not installed."""
+        _logger.log(level, msg, *args, **kwargs)
+
+
+def _log_display_safe(
+    _logger: logging.Logger, level: int, msg: str, *args: Any, **kwargs: Any
+) -> None:
+    """Emit a display-flagged log message, safe for any environment."""
+    try:
+        _log_display(_logger, level, msg, *args, **kwargs)
+    except Exception:
+        _logger.log(level, msg, *args, **kwargs)
+
+
 @dataclass
 class GlobalContext:
     """Shared context for all CLI commands.
@@ -79,14 +101,41 @@ class GlobalContext:
     def config(self) -> dict[str, Any]:
         """Loaded configuration dict (lazy).
 
-        Uses the existing ``config/loader.py`` which handles
-        TOML loading, env var overrides, and sensible defaults.
+        Uses confy ``Config`` with ``app_defaults`` when available,
+        falling back to standalone defaults for dev/testing without confy.
         """
         if self._config is None:
-            from ..config import load_config
-
-            self._config = load_config(config_file=self.config_path)
+            self._config = self._load_config()
         return self._config
+
+    def _load_config(self) -> dict[str, Any]:
+        """Load config via confy (preferred) or standalone fallback."""
+        try:
+            from confy.loader import Config
+
+            from ..config.loader import DEFAULT_CONFIG
+
+            file_paths: list[str | tuple[str, str]] = []
+            if self.config_path:
+                file_paths.append((str(self.config_path), "semantiscan"))
+
+            cfg = Config(
+                app_defaults={"semantiscan": DEFAULT_CONFIG},
+                file_paths=file_paths or None,
+                app_prefixes={"semantiscan": "SEMANTISCAN"},
+                load_dotenv_file=True,
+            )
+            section = cfg.app("semantiscan")
+            return section.as_dict() if hasattr(section, "as_dict") else dict(section)
+
+        except ImportError:
+            # confy not available — minimal standalone fallback
+            logger.debug("confy not available, using default config")
+            from copy import deepcopy
+
+            from ..config.loader import DEFAULT_CONFIG
+
+            return deepcopy(DEFAULT_CONFIG)
 
     @property
     def collection(self) -> str:
@@ -245,6 +294,7 @@ class GlobalContext:
 
         if not self.quiet:
             self.console.print("[dim]Initializing llmcore...[/dim]", highlight=False)
+        _log_display_safe(logger, logging.INFO, "Initializing llmcore...")
         try:
             import asyncio
             import concurrent.futures

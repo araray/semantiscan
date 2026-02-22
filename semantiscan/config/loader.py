@@ -1,33 +1,39 @@
 # semantiscan/config/loader.py
-"""
-Configuration loader for semantiscan.
+"""Configuration for semantiscan — delegates to confy.
 
-This module provides configuration loading with multiple sources:
-1. Built-in defaults
-2. TOML configuration files (hierarchy: system → user → project)
-3. Environment variables (SEMANTISCAN_SECTION__KEY format)
-4. Runtime overrides (function parameters)
-5. llmcore configuration integration
+semantiscan no longer has its own config loading pipeline.
+All config loading is handled by confy (via llmcore).  This module
+provides:
 
-Configuration is merged in order, with later sources overriding earlier ones.
+1. ``DEFAULT_CONFIG`` — built-in defaults (used as ``app_defaults`` in confy)
+2. ``validate_config()`` — domain-specific validation
+3. ``get_app_defaults()`` — returns defaults for confy registration
+4. ``get_default_config()`` — returns a deep copy of ``DEFAULT_CONFIG``
+5. ``load_config()`` — **DEPRECATED** backward-compat shim
+6. ``find_config_file()`` — lightweight config file discovery (for CLI diagnostics)
 
-Usage:
-    from semantiscan.config.loader import load_config, validate_config
+Migration guide::
 
-    # Load with all defaults
-    config = load_config()
+    # BEFORE (own loader):
+    from semantiscan.config.loader import load_config
+    config = load_config(config_file="my.toml", overrides={...})
 
-    # Load from specific file with overrides
-    config = load_config(
-        config_file="./my_config.toml",
-        overrides={"chunking": {"chunk_size": 2000}}
+    # AFTER (via confy):
+    from confy.loader import Config
+    from semantiscan.config.loader import DEFAULT_CONFIG
+    cfg = Config(
+        app_defaults={"semantiscan": DEFAULT_CONFIG},
+        file_paths=[("my.toml", "semantiscan")],
+        app_prefixes={"semantiscan": "SEMANTISCAN"},
     )
+    config = cfg.app("semantiscan").as_dict()
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import warnings
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -35,7 +41,10 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-# Default configuration values
+# =============================================================================
+# DEFAULT CONFIGURATION — PRESERVED UNCHANGED
+# =============================================================================
+
 DEFAULT_CONFIG: dict[str, Any] = {
     # Chunking configuration
     "chunking": {
@@ -165,6 +174,30 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
+# =============================================================================
+# PUBLIC API — NEW
+# =============================================================================
+
+
+def get_app_defaults() -> dict[str, Any]:
+    """Return a deep copy of semantiscan's default configuration.
+
+    Used by llmcore/confy to register semantiscan's defaults under
+    the ``semantiscan`` namespace in the unified config.
+
+    Returns:
+        Deep copy of ``DEFAULT_CONFIG``.
+
+    Example::
+
+        from confy.loader import Config
+        from semantiscan.config.loader import get_app_defaults
+
+        cfg = Config(app_defaults={"semantiscan": get_app_defaults()})
+    """
+    return deepcopy(DEFAULT_CONFIG)
+
+
 def get_default_config() -> dict[str, Any]:
     """Get a deep copy of the default configuration.
 
@@ -174,275 +207,16 @@ def get_default_config() -> dict[str, Any]:
     return deepcopy(DEFAULT_CONFIG)
 
 
-def merge_configs(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    """Deep merge two configuration dictionaries.
-
-    Args:
-        base: Base configuration.
-        override: Configuration to merge on top.
-
-    Returns:
-        Merged configuration (new dict, inputs not modified).
-    """
-    result = deepcopy(base)
-
-    for key, value in override.items():
-        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = merge_configs(result[key], value)
-        else:
-            result[key] = deepcopy(value)
-
-    return result
-
-
-def expand_path(path: str | None) -> str | None:
-    """Expand path with ~ and environment variables.
-
-    Args:
-        path: Path string to expand.
-
-    Returns:
-        Expanded path or None if input was None.
-    """
-    if path is None:
-        return None
-    return os.path.expandvars(os.path.expanduser(path))
-
-
-def load_from_toml(filepath: str | Path) -> dict[str, Any]:
-    """Load configuration from a TOML file.
-
-    Args:
-        filepath: Path to TOML file.
-
-    Returns:
-        Configuration dict from file.
-
-    Raises:
-        FileNotFoundError: If file doesn't exist.
-        ValueError: If file is invalid TOML.
-    """
-    import toml
-
-    filepath = Path(filepath)
-    if not filepath.exists():
-        raise FileNotFoundError(f"Configuration file not found: {filepath}")
-
-    try:
-        with open(filepath, encoding="utf-8") as f:
-            config = toml.load(f)
-
-        # Look for semantiscan-specific section if present
-        if "semantiscan" in config:
-            return config["semantiscan"]
-        elif "tool" in config and "semantiscan" in config["tool"]:
-            return config["tool"]["semantiscan"]
-
-        return config
-
-    except Exception as e:
-        raise ValueError(f"Failed to parse TOML file {filepath}: {e}") from e
-
-
-def load_from_env() -> dict[str, Any]:
-    """Load configuration from environment variables.
-
-    Environment variables should be prefixed with SEMANTISCAN_ and use
-    double underscore for section separation:
-    - SEMANTISCAN_CHUNKING__CHUNK_SIZE=2000
-    - SEMANTISCAN_RETRIEVAL__TOP_K=20
-
-    Returns:
-        Configuration dict from environment.
-    """
-    config: dict[str, Any] = {}
-    prefix = "SEMANTISCAN_"
-
-    for key, value in os.environ.items():
-        if not key.startswith(prefix):
-            continue
-
-        # Remove prefix and split by __
-        key_path = key[len(prefix) :].lower().split("__")
-
-        # Convert value to appropriate type
-        typed_value: Any
-        if value.lower() in ("true", "yes", "1"):
-            typed_value = True
-        elif value.lower() in ("false", "no", "0"):
-            typed_value = False
-        elif value.isdigit():
-            typed_value = int(value)
-        else:
-            try:
-                typed_value = float(value)
-            except ValueError:
-                typed_value = value
-
-        # Build nested dict
-        current = config
-        for part in key_path[:-1]:
-            if part not in current:
-                current[part] = {}
-            current = current[part]
-        current[key_path[-1]] = typed_value
-
-    return config
-
-
-def find_config_file(
-    start_dir: str | Path | None = None,
-    filenames: list[str] | None = None,
-) -> Path | None:
-    """Find a configuration file by searching upward from start_dir.
-
-    Args:
-        start_dir: Directory to start search from (default: cwd).
-        filenames: List of filenames to look for.
-
-    Returns:
-        Path to found config file, or None if not found.
-    """
-    if filenames is None:
-        filenames = [
-            "semantiscan.toml",
-            ".semantiscan.toml",
-            "pyproject.toml",  # Check [tool.semantiscan] section
-        ]
-
-    start_dir = Path(start_dir or os.getcwd()).resolve()
-
-    current = start_dir
-    for _ in range(20):  # Limit search depth
-        for filename in filenames:
-            candidate = current / filename
-            if candidate.exists():
-                # For pyproject.toml, verify it has semantiscan config
-                if filename == "pyproject.toml":
-                    try:
-                        import toml
-
-                        with open(candidate) as f:
-                            data = toml.load(f)
-                        if "tool" in data and "semantiscan" in data["tool"]:
-                            return candidate
-                    except Exception:
-                        continue
-                else:
-                    return candidate
-
-        # Move up one directory
-        parent = current.parent
-        if parent == current:
-            break
-        current = parent
-
-    return None
-
-
-def load_config(
-    config_file: str | Path | None = None,
-    llmcore_config: dict[str, Any] | None = None,
-    overrides: dict[str, Any] | None = None,
-    auto_discover: bool = True,
-    include_env: bool = True,
-) -> dict[str, Any]:
-    """Load configuration from multiple sources.
-
-    Configuration is merged in order (later overrides earlier):
-    1. Default configuration
-    2. Auto-discovered config file (if auto_discover=True)
-    3. Specified config file (if provided)
-    4. llmcore configuration (if provided)
-    5. Environment variables (if include_env=True)
-    6. Runtime overrides (if provided)
-
-    Args:
-        config_file: Specific config file to load.
-        llmcore_config: Configuration from llmcore integration.
-        overrides: Runtime overrides dict.
-        auto_discover: Whether to auto-discover config files.
-        include_env: Whether to include environment variables.
-
-    Returns:
-        Merged configuration dict.
-
-    Examples:
-        # Basic usage with defaults
-        config = load_config()
-
-        # With specific file and overrides
-        config = load_config(
-            config_file="./my_config.toml",
-            overrides={"chunking": {"chunk_size": 2000}}
-        )
-
-        # With llmcore integration
-        config = load_config(llmcore_config=llmcore.get_semantiscan_config())
-    """
-    # Start with defaults
-    config = get_default_config()
-
-    # Auto-discover config file
-    if auto_discover and config_file is None:
-        discovered = find_config_file()
-        if discovered:
-            logger.debug(f"Auto-discovered config file: {discovered}")
-            try:
-                file_config = load_from_toml(discovered)
-                config = merge_configs(config, file_config)
-            except Exception as e:
-                logger.warning(f"Failed to load discovered config {discovered}: {e}")
-
-    # Load specified config file
-    if config_file is not None:
-        config_file = Path(expand_path(str(config_file)))
-        logger.debug(f"Loading config from: {config_file}")
-        file_config = load_from_toml(config_file)
-        config = merge_configs(config, file_config)
-
-    # Merge llmcore configuration
-    if llmcore_config is not None:
-        logger.debug("Merging llmcore configuration")
-        config = merge_configs(config, llmcore_config)
-
-    # Load environment variables
-    if include_env:
-        env_config = load_from_env()
-        if env_config:
-            logger.debug(f"Loaded {len(env_config)} config sections from environment")
-            config = merge_configs(config, env_config)
-
-    # Apply runtime overrides
-    if overrides is not None:
-        logger.debug("Applying runtime overrides")
-        config = merge_configs(config, overrides)
-
-    # Expand paths in config
-    _expand_paths_in_config(config)
-
-    return config
-
-
-def _expand_paths_in_config(config: dict[str, Any]) -> None:
-    """Expand paths in configuration (modifies in place).
-
-    Args:
-        config: Configuration dict to process.
-    """
-    path_keys = {
-        ("storage", "persist_directory"),
-        ("logging", "file"),
-        ("cache", "directory"),
-    }
-
-    for section, key in path_keys:
-        if section in config and key in config[section]:
-            config[section][key] = expand_path(config[section][key])
+# =============================================================================
+# VALIDATION — PRESERVED UNCHANGED
+# =============================================================================
 
 
 def validate_config(config: dict[str, Any]) -> list[str]:
     """Validate configuration values.
+
+    Performs domain-specific validation of semantiscan configuration,
+    checking value ranges, types, and cross-field constraints.
 
     Args:
         config: Configuration dict to validate.
@@ -514,13 +288,13 @@ def validate_config(config: dict[str, Any]) -> list[str]:
 
     # Validate LLM
     if "llm" in config:
-        l = config["llm"]
-        if not (0.0 <= l.get("temperature", 0.7) <= 2.0):
+        llm = config["llm"]
+        if not (0.0 <= llm.get("temperature", 0.7) <= 2.0):
             errors.append(
-                f"LLM temperature must be between 0.0 and 2.0, got {l.get('temperature')}"
+                f"LLM temperature must be between 0.0 and 2.0, got {llm.get('temperature')}"
             )
-        if l.get("max_tokens", 1) < 1:
-            errors.append(f"LLM max_tokens must be >= 1, got {l.get('max_tokens')}")
+        if llm.get("max_tokens", 1) < 1:
+            errors.append(f"LLM max_tokens must be >= 1, got {llm.get('max_tokens')}")
 
     # Validate cache
     if "cache" in config:
@@ -531,3 +305,201 @@ def validate_config(config: dict[str, Any]) -> list[str]:
             errors.append(f"cache ttl_hours must be >= 1, got {c.get('ttl_hours')}")
 
     return errors
+
+
+# =============================================================================
+# CLI UTILITY — LIGHTWEIGHT CONFIG FILE DISCOVERY
+# =============================================================================
+
+
+def find_config_file(
+    start_dir: str | Path | None = None,
+    filenames: list[str] | None = None,
+) -> Path | None:
+    """Find a configuration file by searching upward from *start_dir*.
+
+    Walks the directory tree upward from *start_dir* looking for
+    well-known semantiscan config filenames.
+
+    Args:
+        start_dir: Directory to start search from (default: cwd).
+        filenames: List of filenames to look for.
+
+    Returns:
+        Path to found config file, or ``None`` if not found.
+    """
+    if filenames is None:
+        filenames = [
+            "semantiscan.toml",
+            ".semantiscan.toml",
+            "pyproject.toml",  # Check [tool.semantiscan] section
+        ]
+
+    start_dir = Path(start_dir or os.getcwd()).resolve()
+
+    current = start_dir
+    for _ in range(20):  # Limit search depth
+        for filename in filenames:
+            candidate = current / filename
+            if candidate.exists():
+                # For pyproject.toml, verify it has semantiscan config
+                if filename == "pyproject.toml":
+                    try:
+                        try:
+                            import tomllib
+                        except ImportError:
+                            import tomli as tomllib  # type: ignore[no-redef]
+                        with open(candidate, "rb") as f:
+                            data = tomllib.load(f)
+                        if "tool" in data and "semantiscan" in data["tool"]:
+                            return candidate
+                    except Exception:
+                        continue
+                else:
+                    return candidate
+
+        # Move up one directory
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+
+    return None
+
+
+# =============================================================================
+# PATH EXPANSION UTILITY — INTERNAL
+# =============================================================================
+
+
+def _expand_paths_in_config(config: dict[str, Any]) -> None:
+    """Expand ``~`` and ``$VAR`` in known path keys (modifies in place).
+
+    Args:
+        config: Configuration dict to process.
+    """
+    path_keys = {
+        ("storage", "persist_directory"),
+        ("logging", "file"),
+        ("cache", "directory"),
+    }
+
+    for section, key in path_keys:
+        if section in config and key in config[section]:
+            val = config[section][key]
+            if val is not None:
+                config[section][key] = os.path.expandvars(os.path.expanduser(val))
+
+
+# =============================================================================
+# DEPRECATED — BACKWARD COMPATIBILITY SHIM
+# =============================================================================
+
+
+def load_config(
+    config_file: str | Path | None = None,
+    llmcore_config: dict[str, Any] | None = None,
+    overrides: dict[str, Any] | None = None,
+    auto_discover: bool = True,
+    include_env: bool = True,
+) -> dict[str, Any]:
+    """Load configuration — **DEPRECATED**, use confy ``Config`` directly.
+
+    This function is maintained for backward compatibility.  New code
+    should use::
+
+        from confy.loader import Config
+        from semantiscan.config.loader import DEFAULT_CONFIG
+
+        cfg = Config(
+            app_defaults={"semantiscan": DEFAULT_CONFIG},
+            file_paths=[("my.toml", "semantiscan")],
+            app_prefixes={"semantiscan": "SEMANTISCAN"},
+        )
+        config = cfg.app("semantiscan").as_dict()
+
+    Args:
+        config_file: Specific config file to load.
+        llmcore_config: Configuration from llmcore integration.
+        overrides: Runtime overrides dict.
+        auto_discover: Whether to auto-discover config files.
+        include_env: Whether to include environment variables.
+
+    Returns:
+        Merged configuration dict.
+
+    .. deprecated::
+        Use ``confy.Config(app_defaults={"semantiscan": DEFAULT_CONFIG})``
+        instead.
+    """
+    warnings.warn(
+        "semantiscan.config.loader.load_config() is deprecated. "
+        "Use confy.Config(app_defaults={'semantiscan': DEFAULT_CONFIG}) instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    try:
+        from confy.loader import Config, deep_merge
+
+        file_paths: list[str | tuple[str, str]] = []
+        if config_file:
+            file_paths.append((str(config_file), "semantiscan"))
+
+        cfg = Config(
+            app_defaults={"semantiscan": DEFAULT_CONFIG},
+            file_paths=file_paths or None,
+            app_prefixes=({"semantiscan": "SEMANTISCAN"} if include_env else {}),
+            load_dotenv_file=include_env,
+        )
+        result = cfg.app("semantiscan")
+        config_dict: dict[str, Any] = (
+            result.as_dict() if hasattr(result, "as_dict") else dict(result)
+        )
+
+        # Merge llmcore config if provided
+        if llmcore_config:
+            config_dict = deep_merge(config_dict, llmcore_config)
+
+        # Merge runtime overrides
+        if overrides:
+            config_dict = deep_merge(config_dict, overrides)
+
+        # Expand paths in known keys
+        _expand_paths_in_config(config_dict)
+
+        return config_dict
+
+    except ImportError:
+        # confy not available — return defaults with overrides applied manually
+        logger.debug("confy not available, using defaults-only fallback")
+        config_dict = deepcopy(DEFAULT_CONFIG)
+
+        if llmcore_config:
+            config_dict = _merge_dicts(config_dict, llmcore_config)
+        if overrides:
+            config_dict = _merge_dicts(config_dict, overrides)
+
+        _expand_paths_in_config(config_dict)
+        return config_dict
+
+
+def _merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Minimal deep merge fallback when confy is not available.
+
+    Only used inside the deprecated ``load_config()`` shim when confy
+    cannot be imported.
+
+    Args:
+        base: Base configuration.
+        override: Configuration to merge on top.
+
+    Returns:
+        Merged configuration (new dict, inputs not modified).
+    """
+    result = deepcopy(base)
+    for key, value in override.items():
+        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+            result[key] = _merge_dicts(result[key], value)
+        else:
+            result[key] = deepcopy(value)
+    return result

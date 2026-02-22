@@ -19,7 +19,7 @@ Usage:
         .git_aware(True)
         .contextual_enrichment(True)
         .batch_size(50)
-        .on_progress(lambda current, total: print(f"{current}/{total}"))
+        .on_progress(lambda current, total: logger.info("%d/%d", current, total))
         .build()
         .run()
     )

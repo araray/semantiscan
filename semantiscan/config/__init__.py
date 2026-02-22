@@ -1,45 +1,41 @@
 # semantiscan/config/__init__.py
-"""
-SemantiScan Configuration Package.
+"""SemantiScan Configuration Package.
 
-This package provides configuration loading and validation for semantiscan.
-It supports:
-- Default configuration values
-- TOML file loading with hierarchy (system → user → project)
-- Environment variable overrides (SEMANTISCAN_SECTION__KEY format)
-- Runtime overrides via function parameters
-- Integration with llmcore's configuration system
+Configuration loading is delegated to confy (via llmcore).  This package
+provides defaults, validation, and a deprecated ``load_config()`` shim.
 
-Usage:
+Recommended usage (via confy)::
+
+    from confy.loader import Config
+    from semantiscan.config import DEFAULT_CONFIG
+
+    cfg = Config(
+        app_defaults={"semantiscan": DEFAULT_CONFIG},
+        file_paths=[("my.toml", "semantiscan")],
+        app_prefixes={"semantiscan": "SEMANTISCAN"},
+    )
+    config = cfg.app("semantiscan").as_dict()
+
+Legacy usage (deprecated)::
+
     from semantiscan.config import load_config, validate_config
 
-    # Load with defaults
-    config = load_config()
-
-    # Load from specific file
-    config = load_config(config_file="./semantiscan.toml")
-
-    # Load with llmcore integration
-    config = load_config(llmcore_config=my_llmcore_config)
-
-    # Validate configuration
+    config = load_config()  # emits DeprecationWarning
     errors = validate_config(config)
-    if errors:
-        print("Config errors:", errors)
 """
 
 from .loader import (
     DEFAULT_CONFIG,
+    get_app_defaults,
     get_default_config,
     load_config,
-    merge_configs,
     validate_config,
 )
 
 __all__ = [
-    "load_config",
-    "get_default_config",
-    "validate_config",
-    "merge_configs",
     "DEFAULT_CONFIG",
+    "get_app_defaults",
+    "get_default_config",
+    "load_config",
+    "validate_config",
 ]
