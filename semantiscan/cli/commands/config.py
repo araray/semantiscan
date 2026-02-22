@@ -2,7 +2,7 @@
 """
 The ``config`` command group: Configuration management.
 
-Subcommands: show, validate, path, init.
+Subcommands: show, validate, path, tree, init.
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Section 40
@@ -104,6 +104,231 @@ def config_path(ctx):
     console.print("  2. .semantiscan.toml")
     console.print("  3. pyproject.toml [tool.semantiscan]")
     console.print("  4. ~/.config/llmcore/config.toml [semantiscan]")
+
+
+@config_group.command("tree")
+@click.option(
+    "--section",
+    "-s",
+    default=None,
+    help="Show a specific top-level section (e.g. 'llmcore', 'semantiscan', 'logging').",
+)
+@click.option("--flat", is_flag=True, help="Show as flat dot-notation key=value pairs.")
+@click.option("--sources", is_flag=True, help="Show which config files were loaded.")
+@click.pass_obj
+def config_tree(ctx, section, flat, sources):
+    """Show the full unified configuration tree (llmcore + semantiscan).
+
+    Displays the complete merged configuration as the system sees it,
+    including llmcore defaults, semantiscan defaults, user config files,
+    and environment variable overrides.
+
+    \b
+    Examples:
+        semantiscan config tree
+        semantiscan config tree --section llmcore
+        semantiscan config tree --section providers
+        semantiscan config tree --flat
+        semantiscan config tree --json
+        semantiscan config tree --sources
+    """
+    console = ctx.console
+
+    full_cfg, loaded_sources = _build_full_config(ctx.config_path)
+
+    # Optionally show source metadata first
+    if sources:
+        from rich.panel import Panel
+
+        lines = []
+        for src in loaded_sources:
+            lines.append(f"  [green]✓[/green] {src}")
+        if not lines:
+            lines.append("  [dim]Only built-in defaults (no config files found)[/dim]")
+        console.print(
+            Panel(
+                "\n".join(lines),
+                title="[bold]Configuration sources (lowest → highest precedence)[/bold]",
+                border_style="blue",
+            )
+        )
+        console.print()
+
+    # Filter to a single section if requested
+    if section:
+        if section in full_cfg:
+            data = {section: full_cfg[section]}
+        else:
+            console.print(f"[red]Unknown section: {section}[/red]")
+            console.print(f"[dim]Available: {', '.join(sorted(full_cfg.keys()))}[/dim]")
+            return
+    else:
+        data = full_cfg
+
+    # --- Output ---
+    if ctx.json_output:
+        # Use click.echo instead of Rich console to avoid line wrapping
+        # that would produce invalid JSON.
+        click.echo(json.dumps(data, indent=2, default=str))
+        return
+
+    if flat:
+        from rich.text import Text
+
+        pairs = _flatten_dict(data)
+        for key, value in sorted(pairs):
+            line = Text()
+            line.append(key, style="cyan")
+            line.append(" = ", style="dim")
+            line.append(repr(value), style="yellow")
+            console.print(line)
+        return
+
+    # Default: TOML rendering with Rich syntax highlighting
+    import toml
+    from rich.syntax import Syntax
+
+    toml_str = toml.dumps(data)
+    console.print(Syntax(toml_str, "toml", theme="monokai"))
+
+
+def _build_full_config(config_path: str | None) -> tuple[dict, list[str]]:
+    """Build the full unified configuration tree, mirroring LLMCore's loading.
+
+    Loads llmcore package defaults, semantiscan app defaults, user config
+    files, and environment variables — the same way ``LLMCore.create()``
+    does — but without actually initializing any LLM providers.
+
+    Args:
+        config_path: Optional explicit config file path from ``--config``.
+
+    Returns:
+        Tuple of (full_config_dict, list_of_sources_loaded).
+    """
+    loaded_sources: list[str] = []
+
+    # --- 1. Load llmcore package defaults ---
+    llmcore_defaults: dict = {}
+    try:
+        try:
+            import tomllib
+        except ImportError:
+            import tomli as tomllib  # type: ignore[no-redef]
+
+        # Strategy: find default_config.toml without importing the full llmcore
+        # package (which has heavy dependencies like sqlalchemy that may not be
+        # installed in lightweight / CLI-only environments).
+        loaded = False
+
+        # Attempt 1: importlib.resources (works when llmcore is pip-installed)
+        try:
+            import importlib.resources
+
+            if hasattr(importlib.resources, "files"):
+                toml_res = importlib.resources.files("llmcore.config") / "default_config.toml"
+                with toml_res.open("rb") as f:
+                    llmcore_defaults = tomllib.load(f)
+                    loaded = True
+            else:
+                with importlib.resources.open_binary("llmcore.config", "default_config.toml") as f:
+                    llmcore_defaults = tomllib.load(f)
+                    loaded = True
+        except Exception:
+            pass
+
+        # Attempt 2: scan sys.path for llmcore/config/default_config.toml
+        # (works in development / editable-install environments)
+        if not loaded:
+            import sys
+
+            for base in sys.path:
+                for subdir in ("", "src"):
+                    candidate = Path(base) / subdir / "llmcore" / "config" / "default_config.toml"
+                    if candidate.is_file():
+                        with open(candidate, "rb") as f:
+                            llmcore_defaults = tomllib.load(f)
+                            loaded = True
+                        break
+                if loaded:
+                    break
+
+        if not loaded:
+            raise FileNotFoundError("default_config.toml not found")
+
+        loaded_sources.append("llmcore package defaults (default_config.toml)")
+    except Exception:
+        # llmcore not installed or missing default_config.toml
+        llmcore_defaults = {"llmcore": {"default_provider": "ollama"}}
+        loaded_sources.append("llmcore minimal fallback defaults")
+
+    # --- 2. Gather semantiscan app defaults ---
+    from ...config.loader import DEFAULT_CONFIG as SS_DEFAULTS
+
+    app_defaults: dict[str, dict] = {"semantiscan": SS_DEFAULTS}
+    app_prefixes: dict[str, str] = {"semantiscan": "SEMANTISCAN"}
+    loaded_sources.append("semantiscan package defaults (DEFAULT_CONFIG)")
+
+    # --- 3. Build file paths (same logic as LLMCore._initialize_from_config) ---
+    effective_file_paths: list[str | tuple[str, str]] = []
+
+    user_config = Path(os.path.expanduser("~/.config/llmcore/config.toml"))
+    if user_config.exists():
+        effective_file_paths.append(str(user_config))
+        loaded_sources.append(f"user config ({user_config})")
+
+    if config_path:
+        effective_file_paths.append(config_path)
+        loaded_sources.append(f"--config ({config_path})")
+
+    loaded_sources.append("environment variables (LLMCORE_*, SEMANTISCAN_*)")
+
+    # --- 4. Build unified confy Config ---
+    try:
+        from confy.loader import Config
+
+        cfg = Config(
+            defaults=llmcore_defaults,
+            file_paths=effective_file_paths if effective_file_paths else None,
+            prefix="LLMCORE",
+            app_defaults=app_defaults,
+            app_prefixes=app_prefixes,
+            load_dotenv_file=True,
+        )
+        return cfg.as_dict(), loaded_sources
+
+    except ImportError:
+        # confy not available — return merged defaults only
+        from copy import deepcopy
+
+        merged = deepcopy(llmcore_defaults)
+        merged["semantiscan"] = deepcopy(SS_DEFAULTS)
+        loaded_sources.insert(0, "(confy unavailable — showing defaults only)")
+        return merged, loaded_sources
+
+
+def _flatten_dict(
+    d: dict,
+    parent_key: str = "",
+    sep: str = ".",
+) -> list[tuple[str, object]]:
+    """Flatten a nested dict into dot-notation key-value pairs.
+
+    Args:
+        d: Nested dict to flatten.
+        parent_key: Prefix for keys (used in recursion).
+        sep: Separator between key segments.
+
+    Returns:
+        Sorted list of (dotted_key, value) tuples.
+    """
+    items: list[tuple[str, object]] = []
+    for k, v in d.items():
+        new_key = f"{parent_key}{sep}{k}" if parent_key else k
+        if isinstance(v, dict):
+            items.extend(_flatten_dict(v, new_key, sep))
+        else:
+            items.append((new_key, v))
+    return items
 
 
 @config_group.command("init")

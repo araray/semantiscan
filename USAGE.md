@@ -1,4 +1,4 @@
-# Semantiscan v0.24.0 — Usage Guide
+# Semantiscan v0.31.0 — Usage Guide
 
 ## Quick Start
 
@@ -204,6 +204,41 @@ semantiscan config init
 semantiscan config show
 semantiscan config validate
 ```
+
+### Inspecting the Full Configuration Tree
+
+The `config tree` command displays the **complete merged configuration** as the
+system sees it — both llmcore and semantiscan defaults, user config files, and
+environment variable overrides — without initializing any LLM providers:
+
+```bash
+# Full tree (TOML-formatted, syntax-highlighted)
+semantiscan config tree
+
+# Filter to a single top-level section
+semantiscan config tree --section llmcore
+semantiscan config tree --section semantiscan
+semantiscan config tree --section providers
+semantiscan config tree --section logging
+
+# JSON output (machine-readable, pipe-friendly)
+semantiscan config tree --json
+semantiscan config tree --json --section agents
+
+# Flat dot-notation key=value pairs (grep-friendly)
+semantiscan config tree --flat
+semantiscan config tree --flat --section semantiscan
+
+# Show which sources were loaded and their precedence
+semantiscan config tree --sources
+
+# Combine: see how a custom config file changes the tree
+semantiscan config tree --config /path/to/custom.toml --sources
+```
+
+**Note:** `config show` displays only the semantiscan section (as used by the
+CLI context), while `config tree` displays the entire unified configuration
+across all namespaces.
 
 ## Common Workflows
 
