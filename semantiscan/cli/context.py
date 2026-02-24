@@ -238,6 +238,81 @@ class GlobalContext:
 
         return cfg
 
+    # ---- Cache config wiring (IP-AUDIT-0002) ----
+
+    @property
+    def embedding_cache(self) -> Any:
+        """Embedding cache instance (lazy, config-driven).
+
+        Reads ``cache.embedding_cache_enabled``, ``cache.embedding_cache_path``,
+        and ``cache.embedding_cache_max_entries`` from config.
+        Returns ``None`` when disabled or config missing.
+        """
+        if not hasattr(self, "_embedding_cache"):
+            enabled = self._cfg("cache", "embedding_cache_enabled", default=False)
+            if enabled:
+                try:
+                    from ..cache.embedding_cache import EmbeddingCache
+
+                    path = self._cfg("cache", "embedding_cache_path", default=":memory:")
+                    max_entries = self._cfg("cache", "embedding_cache_max_entries", default=None)
+                    max_entries = int(max_entries) if max_entries else None
+                    self._embedding_cache: Any = EmbeddingCache(
+                        db_path=path or ":memory:",
+                        max_entries=max_entries,
+                    )
+                    logger.debug("Embedding cache enabled (path=%s, max=%s)", path, max_entries)
+                except Exception as e:
+                    logger.warning("Failed to create embedding cache: %s", e)
+                    self._embedding_cache = None
+            else:
+                self._embedding_cache = None
+        return self._embedding_cache
+
+    @property
+    def query_cache(self) -> Any:
+        """Query result cache instance (lazy, config-driven).
+
+        Reads ``cache.query_cache_enabled``, ``cache.query_cache_ttl_seconds``,
+        and ``cache.query_cache_max_entries`` from config.
+        Returns ``None`` when disabled or config missing.
+        """
+        if not hasattr(self, "_query_cache"):
+            enabled = self._cfg("cache", "query_cache_enabled", default=False)
+            if enabled:
+                try:
+                    from ..cache.query_cache import QueryCache
+
+                    ttl = self._cfg("cache", "query_cache_ttl_seconds", default=300)
+                    max_entries = self._cfg("cache", "query_cache_max_entries", default=256)
+                    self._query_cache: Any = QueryCache(
+                        ttl_seconds=float(ttl),
+                        max_entries=int(max_entries),
+                    )
+                    logger.debug("Query cache enabled (ttl=%ss, max=%s)", ttl, max_entries)
+                except Exception as e:
+                    logger.warning("Failed to create query cache: %s", e)
+                    self._query_cache = None
+            else:
+                self._query_cache = None
+        return self._query_cache
+
+    @property
+    def metadata_db_path(self) -> str | None:
+        """Resolve the metadata store database path from config.
+
+        Reads ``metadata_store.enable`` and ``metadata_store.path`` from
+        the config.  Returns *None* when disabled or unconfigured.
+        """
+        if not hasattr(self, "_metadata_db_path"):
+            enabled = self._cfg("metadata_store", "enable", default=False)
+            if enabled:
+                path = self._cfg("metadata_store", "path", default=None)
+                self._metadata_db_path: str | None = str(path) if path else None
+            else:
+                self._metadata_db_path = None
+        return self._metadata_db_path
+
     # -------------------------------------------------------------------------
     # Resource initialization
     # -------------------------------------------------------------------------

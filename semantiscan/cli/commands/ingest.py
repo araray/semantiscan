@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 
 import click
+
+logger = logging.getLogger(__name__)
 
 
 @click.command("ingest")
@@ -277,9 +280,11 @@ async def _run_ingest(
                 config=config,
                 progress_callback=progress_callback,
                 llm=ctx.llm if contextual else None,
+                embedding_cache=ctx.embedding_cache,
                 start_ref=start_ref,
                 end_ref=end_ref,
                 enable_blame=enable_blame,
+                metadata_db_path=ctx.metadata_db_path,
             )
 
         # JSON output
@@ -352,8 +357,8 @@ def _show_dry_run(source_path: Path, config: dict, console, languages, extra_exc
         try:
             size = f.stat().st_size
             table.add_row(str(f.relative_to(source_path)), f"{size:,} bytes", f.suffix)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("Could not stat file %s: %s", f, e)
 
     if len(files) > 30:
         table.add_row("...", "...", f"(+{len(files) - 30} more)")

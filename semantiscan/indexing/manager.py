@@ -143,6 +143,7 @@ class IndexManager:
         start_ref: str | None = None,
         end_ref: str | None = None,
         enable_blame: bool = False,
+        metadata_store: Any | None = None,
     ) -> None:
         self.embedder = embedder
         self.storage = storage
@@ -155,6 +156,8 @@ class IndexManager:
         self.start_ref = start_ref
         self.end_ref = end_ref
         self.enable_blame = enable_blame
+        # Phase 2: Optional metadata persistence (MetadataStoreClient)
+        self.metadata_store = metadata_store
         # In-memory content-hash state for incremental indexing
         self._state: dict[str, str] = {}
 
@@ -393,6 +396,8 @@ class IndexManager:
         # 5. Batch embed and store
         if all_chunks:
             await self._batch_embed_and_store(all_chunks, batch_size)
+            # Phase 2: Persist metadata to external store
+            self._persist_chunk_metadata(all_chunks)
 
         stats.duration_seconds = time.monotonic() - start_time
         logger.info(
@@ -626,6 +631,31 @@ class IndexManager:
         # Batch embed and store
         if all_chunks:
             await self._batch_embed_and_store(all_chunks, batch_size)
+            # Phase 2: Persist metadata and update ingestion log
+            self._persist_chunk_metadata(all_chunks)
+            if self.metadata_store:
+                try:
+                    # Find last commit SHA for ingestion log update
+                    last_sha = next(
+                        (
+                            c.metadata.commit_sha
+                            for c in reversed(all_chunks)
+                            if c.metadata.commit_sha
+                        ),
+                        None,
+                    )
+                    if last_sha and repo_name:
+                        self.metadata_store.update_last_ingested_commit(
+                            repo_name, branch or "HEAD", last_sha
+                        )
+                        logger.debug(
+                            "Updated ingestion log: %s/%s → %s",
+                            repo_name,
+                            branch or "HEAD",
+                            last_sha,
+                        )
+                except Exception as e:
+                    logger.warning("Ingestion log update failed: %s", e)
 
         stats.duration_seconds = time.monotonic() - start_time
         logger.info(
@@ -906,6 +936,60 @@ class IndexManager:
                     e,
                 )
 
+    def _persist_chunk_metadata(self, chunks: list[ProcessedChunk]) -> None:
+        """Persist chunk metadata to the external metadata store (Phase 2).
+
+        Maps :class:`~semantiscan.models.chunks.ChunkMetadata` git fields
+        to the :class:`~semantiscan.core.metadata.store_client.MetadataStoreClient`
+        schema.  Extra fields (file_path, language, git_branch, etc.) are
+        auto-serialised into the ``custom_metadata`` JSON column.
+
+        Graceful degradation: logs failures without crashing the pipeline.
+
+        Args:
+            chunks: Processed chunks whose metadata should be persisted.
+        """
+        if not self.metadata_store:
+            return
+
+        metadata_batch: list[dict[str, Any]] = []
+        for c in chunks:
+            meta = c.metadata
+            entry: dict[str, Any] = {"chunk_id": c.id}
+
+            # Standard columns (MetadataStoreClient schema)
+            if meta.commit_sha:
+                entry["commit_hash"] = meta.commit_sha
+            if meta.commit_author:
+                entry["author_name"] = meta.commit_author
+            if meta.commit_date:
+                entry["commit_date"] = meta.commit_date
+            if meta.commit_message:
+                entry["commit_message"] = meta.commit_message
+
+            # Extra fields → custom_metadata JSON column
+            if meta.file_path:
+                entry["file_path"] = meta.file_path
+            if meta.language and meta.language != "unknown":
+                entry["language"] = meta.language
+            if meta.git_branch:
+                entry["git_branch"] = meta.git_branch
+            if meta.git_repo_name:
+                entry["git_repo_name"] = meta.git_repo_name
+            if meta.file_status:
+                entry["file_status"] = meta.file_status
+
+            metadata_batch.append(entry)
+
+        if not metadata_batch:
+            return
+
+        try:
+            self.metadata_store.add_metadata_batch(metadata_batch)
+            logger.debug("Persisted metadata for %d chunks", len(metadata_batch))
+        except Exception as e:
+            logger.warning("Metadata persistence failed for %d chunks: %s", len(metadata_batch), e)
+
     async def _try_late_chunking(
         self,
         chunks: list[ProcessedChunk],
@@ -1141,8 +1225,8 @@ class IndexManager:
             from ..events import EventType, emit
 
             emit(EventType.HIERARCHICAL_CONTEXT_INJECTED, data=data)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("Failed to emit HIERARCHICAL_CONTEXT_INJECTED event: %s", e)
 
     # ------------------------------------------------------------------
     # State management

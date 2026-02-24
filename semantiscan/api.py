@@ -201,6 +201,7 @@ async def retrieve(
     rerank: bool = False,
     rerank_model: str | None = None,
     collections: list[str] | None = None,
+    metadata_store: Any | None = None,
 ) -> RetrievalBatch:
     """Retrieve relevant chunks for a query (no LLM synthesis).
 
@@ -302,6 +303,24 @@ async def retrieve(
                 )
             except Exception as e:
                 logger.warning("Reranking failed, returning unranked results: %s", e)
+
+        # Phase 2: Enrich results with stored metadata
+        if metadata_store and results:
+            try:
+                chunk_ids = [r.chunk_id for r in results if r.chunk_id]
+                if chunk_ids:
+                    stored = metadata_store.get_metadata_batch(chunk_ids)
+                    enriched = 0
+                    for r in results:
+                        if r.chunk_id and r.chunk_id in stored:
+                            r.metadata.update(stored[r.chunk_id])
+                            enriched += 1
+                    if enriched:
+                        logger.debug(
+                            "Enriched %d/%d results with stored metadata", enriched, len(results)
+                        )
+            except Exception as e:
+                logger.warning("Metadata enrichment failed, returning unenriched results: %s", e)
 
         duration = (time.monotonic() - start) * 1000
 
@@ -475,6 +494,7 @@ async def ask(
     collections: list[str] | None = None,
     template_vars: dict[str, str] | None = None,
     rewrite_query: bool = False,
+    metadata_store: Any | None = None,
 ) -> QueryResult:
     """RAG-powered Q&A about your codebase.
 
@@ -539,6 +559,7 @@ async def ask(
         rerank=rerank,
         rerank_model=rerank_model,
         collections=collections,
+        metadata_store=metadata_store,
     )
 
     if not batch.results:
@@ -640,6 +661,7 @@ async def index_codebase(
     start_ref: str | None = None,
     end_ref: str | None = None,
     enable_blame: bool = False,
+    metadata_db_path: str | None = None,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
 
@@ -699,6 +721,31 @@ async def index_codebase(
         git_mode = None
 
     incremental = mode == "incremental" and git_mode is None
+
+    # Phase 2: Metadata store initialization
+    metadata_store = None
+    if metadata_db_path:
+        try:
+            from pathlib import Path as _MPath
+
+            from .core.metadata.store_client import MetadataStoreClient
+
+            _mpath = _MPath(metadata_db_path)
+            _mpath.parent.mkdir(parents=True, exist_ok=True)
+            # Read optional table name from config
+            _log_table = (
+                (config or {})
+                .get("metadata_store", {})
+                .get("ingestion_log_table_name", MetadataStoreClient.DEFAULT_LOG_TABLE_NAME)
+            )
+            metadata_store = MetadataStoreClient(db_path=_mpath, log_table_name=_log_table)
+            logger.info("Metadata store opened: %s", metadata_db_path)
+        except Exception as e:
+            logger.warning(
+                "Failed to open metadata store (%s), proceeding without: %s", metadata_db_path, e
+            )
+            metadata_store = None
+
     manager = IndexManager(
         embedder=embedder,
         storage=storage,
@@ -710,6 +757,7 @@ async def index_codebase(
         start_ref=start_ref,
         end_ref=end_ref,
         enable_blame=enable_blame,
+        metadata_store=metadata_store,
     )
 
     emit(
@@ -746,6 +794,13 @@ async def index_codebase(
             data={"collection": collection, "error": str(e)},
         )
         raise
+    finally:
+        # Phase 2: Clean up metadata store connection
+        if metadata_store is not None:
+            try:
+                metadata_store.close()
+            except Exception:
+                pass
 
 
 # =============================================================================
@@ -836,6 +891,7 @@ def retrieve_sync(
     rerank: bool = False,
     rerank_model: str | None = None,
     collections: list[str] | None = None,
+    metadata_store: Any | None = None,
 ) -> RetrievalBatch:
     """Synchronous wrapper for :func:`retrieve`.
 
@@ -859,6 +915,7 @@ def retrieve_sync(
             rerank=rerank,
             rerank_model=rerank_model,
             collections=collections,
+            metadata_store=metadata_store,
         )
     )
 
@@ -882,6 +939,7 @@ def ask_sync(
     collections: list[str] | None = None,
     template_vars: dict[str, str] | None = None,
     rewrite_query: bool = False,
+    metadata_store: Any | None = None,
 ) -> QueryResult:
     """Synchronous wrapper for :func:`ask`.
 
@@ -909,6 +967,7 @@ def ask_sync(
             collections=collections,
             template_vars=template_vars,
             rewrite_query=rewrite_query,
+            metadata_store=metadata_store,
         )
     )
 
@@ -928,6 +987,7 @@ def index_codebase_sync(
     start_ref: str | None = None,
     end_ref: str | None = None,
     enable_blame: bool = False,
+    metadata_db_path: str | None = None,
 ) -> IndexStats:
     """Synchronous wrapper for :func:`index_codebase`.
 
@@ -951,5 +1011,6 @@ def index_codebase_sync(
             start_ref=start_ref,
             end_ref=end_ref,
             enable_blame=enable_blame,
+            metadata_db_path=metadata_db_path,
         )
     )
