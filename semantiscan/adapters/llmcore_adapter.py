@@ -688,6 +688,13 @@ class LLMCoreLLMAdapter:
         Raises:
             LLMError: If the LLM call fails.
         """
+        # IP-AUDIT-0009: streaming is not implemented — fail explicitly
+        if stream:
+            raise NotImplementedError(
+                "Streaming is not supported by semantiscan's LLM adapter. "
+                "Pass stream=False or omit the parameter."
+            )
+
         try:
             # Build kwargs for llmcore.chat()
             kwargs: dict[str, Any] = {

@@ -63,10 +63,5 @@ try:
 except ImportError:
     pass
 
-# Legacy retrieval models (backward compat — prefer Enhanced* variants)
-try:
-    from .retrieval import RetrievalBatch, RetrievalResult
-
-    __all__.extend(["RetrievalResult", "RetrievalBatch"])
-except ImportError:
-    pass
+# Legacy retrieval models removed in v0.32 (IP-AUDIT-0007, 0013).
+# Use semantiscan.models.queries.RetrievalResult / RetrievalBatch instead.

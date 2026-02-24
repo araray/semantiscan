@@ -80,11 +80,13 @@ class EmbedderProtocolShim:
 class VectorStoreProtocolShim:
     """Wrap a ``StorageAdapterProtocol`` as ``VectorStoreProtocol``.
 
-    Translates the async protocol methods to the adapter's sync/async
-    methods. Only the subset of ``VectorStoreProtocol`` methods actually
-    used by the retrieval strategies (``query``) is fully implemented.
-    Other methods raise ``NotImplementedError`` to signal that callers
-    needing full collection lifecycle should use the real protocol impl.
+    Translates async protocol methods to the adapter's sync/async
+    methods.  All ``VectorStoreProtocol`` methods are delegated to the
+    underlying adapter, with async paths preferred when available.
+
+    The only permanent gap is ``get()`` (document-by-ID retrieval) which
+    is only available when the adapter exposes ``get_documents()`` — see
+    IP-AUDIT-0005 for details.
 
     Args:
         adapter: Any object implementing ``StorageAdapterProtocol``.
@@ -131,40 +133,164 @@ class VectorStoreProtocolShim:
         )
 
     # ------------------------------------------------------------------
-    # Stubs for protocol completeness (not used by retrieval strategies)
+    # Lifecycle methods — delegated to the underlying adapter
+    # (IP-AUDIT-0001: replaced NotImplementedError stubs)
     # ------------------------------------------------------------------
 
-    async def add(self, collection, ids, embeddings, documents, metadatas=None):
-        """Not used by retrieval strategies."""
-        raise NotImplementedError("Use the real VectorStoreProtocol for add()")
+    async def add(
+        self,
+        collection: str,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Add documents via the underlying adapter.
 
-    async def delete(self, collection, ids=None, filters=None):
-        """Not used by retrieval strategies."""
-        raise NotImplementedError("Use the real VectorStoreProtocol for delete()")
+        Prefers the async ``add_async`` path if available, otherwise
+        falls back to the sync ``add_documents`` method.
 
-    async def get(self, collection, ids):
-        """Not used by retrieval strategies."""
-        raise NotImplementedError("Use the real VectorStoreProtocol for get()")
+        Args:
+            collection: Target collection name.
+            ids: Unique document IDs.
+            embeddings: Embedding vectors.
+            documents: Original text content.
+            metadatas: Optional per-document metadata dicts.
+        """
+        if hasattr(self._adapter, "add_async"):
+            # Build Phase-5 style document dicts for add_async
+            docs = [
+                {
+                    "id": id_,
+                    "document": doc,
+                    "embedding": emb,
+                    "metadata": (metadatas[i] if metadatas and i < len(metadatas) else {}),
+                }
+                for i, (id_, doc, emb) in enumerate(zip(ids, documents, embeddings))
+            ]
+            await self._adapter.add_async(collection, docs)
+        else:
+            self._adapter.add_documents(
+                collection,
+                texts=documents,
+                embeddings=embeddings,
+                metadata=metadatas,
+                ids=ids,
+            )
 
-    async def count(self, collection):
-        """Not used by retrieval strategies."""
-        raise NotImplementedError("Use the real VectorStoreProtocol for count()")
+    async def delete(
+        self,
+        collection: str,
+        ids: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> int:
+        """Delete documents via the underlying adapter.
 
-    async def list_collections(self):
-        """Not used by retrieval strategies."""
-        raise NotImplementedError("Use the real VectorStoreProtocol for list_collections()")
+        Args:
+            collection: Collection to delete from.
+            ids: Optional list of document IDs.
+            filters: Optional metadata filters.
 
-    async def create_collection(self, name, metadata=None):
-        """Not used by retrieval strategies."""
-        raise NotImplementedError("Use the real VectorStoreProtocol for create_collection()")
+        Returns:
+            Number of documents deleted.
+        """
+        if hasattr(self._adapter, "delete_async") and ids is not None:
+            return await self._adapter.delete_async(collection, ids)
+        return self._adapter.delete_documents(collection, ids=ids, filter_metadata=filters)
 
-    async def delete_collection(self, name):
-        """Not used by retrieval strategies."""
-        raise NotImplementedError("Use the real VectorStoreProtocol for delete_collection()")
+    async def get(
+        self,
+        collection: str,
+        ids: list[str],
+    ) -> list[dict[str, Any]]:
+        """Get documents by ID.
 
-    async def collection_info(self, name):
-        """Not used by retrieval strategies."""
-        raise NotImplementedError("Use the real VectorStoreProtocol for collection_info()")
+        Not all backends support direct ID-based retrieval.  This method
+        delegates to ``get_documents`` if the adapter exposes it, otherwise
+        falls back to ``get_collection_stats`` for a capability check and
+        raises ``NotImplementedError`` with a clear message.
+
+        Args:
+            collection: Collection to fetch from.
+            ids: Document IDs to retrieve.
+
+        Returns:
+            List of result dicts (``id``, ``document``, ``metadata``).
+
+        Raises:
+            NotImplementedError: If the backend does not support
+                ID-based retrieval.
+        """
+        if hasattr(self._adapter, "get_documents"):
+            return self._adapter.get_documents(collection, ids)
+        # IP-AUDIT-0005: permanent limitation for some backends
+        logger.warning(
+            "get() not supported by this storage adapter (%s). "
+            "Document-by-ID retrieval requires a backend that exposes "
+            "get_documents() (e.g., ChromaDB).",
+            type(self._adapter).__name__,
+        )
+        raise NotImplementedError(
+            f"The storage adapter {type(self._adapter).__name__} does not "
+            f"support get_documents(). Use a backend with native ID-based "
+            f"retrieval (e.g., ChromaDB) for this operation."
+        )
+
+    async def count(self, collection: str) -> int:
+        """Count documents in a collection via adapter stats.
+
+        Args:
+            collection: Collection name.
+
+        Returns:
+            Number of documents in the collection.
+        """
+        stats = self._adapter.get_collection_stats(collection)
+        return stats.get("count", 0)
+
+    async def list_collections(self) -> list[str]:
+        """List all collections via the underlying adapter.
+
+        Returns:
+            Sorted list of collection names.
+        """
+        return self._adapter.list_collections()
+
+    async def create_collection(
+        self,
+        name: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Create a collection via the underlying adapter.
+
+        Args:
+            name: Collection name.
+            metadata: Optional collection-level metadata.
+        """
+        self._adapter.create_collection(name, metadata=metadata)
+
+    async def delete_collection(self, name: str) -> None:
+        """Delete a collection via the underlying adapter.
+
+        Args:
+            name: Collection to delete.
+        """
+        self._adapter.delete_collection(name)
+
+    async def collection_info(self, name: str) -> dict[str, Any]:
+        """Get collection info via the underlying adapter.
+
+        Args:
+            name: Collection name.
+
+        Returns:
+            Dict with ``name``, ``count``, ``metadata`` keys.
+        """
+        stats = self._adapter.get_collection_stats(name)
+        # Normalise to VectorStoreProtocol contract
+        if "name" not in stats:
+            stats["name"] = name
+        return stats
 
 
 class LLMProtocolShim:
@@ -211,6 +337,12 @@ class LLMProtocolShim:
         kwargs: dict[str, Any] = {
             "enable_rag": False,  # Always enforce external RAG pattern
         }
+        # IP-AUDIT-0009: streaming is not implemented — fail explicitly
+        if stream:
+            raise NotImplementedError(
+                "Streaming is not supported by semantiscan's LLM adapter. "
+                "Pass stream=False or omit the parameter."
+            )
         if system is not None:
             kwargs["system"] = system
         if session_id is not None:

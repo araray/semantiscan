@@ -26,10 +26,11 @@ References:
 """
 
 from .builtins import BUILTIN_TEMPLATES
-from .manager import PromptManager, TemplateError
+from .manager import PromptManager, TemplateError, get_builtin_vars
 
 __all__ = [
     "PromptManager",
     "TemplateError",
     "BUILTIN_TEMPLATES",
+    "get_builtin_vars",
 ]

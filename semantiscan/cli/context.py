@@ -206,6 +206,38 @@ class GlobalContext:
         """Whether to show sources by default."""
         return bool(self._cfg("output", "show_sources", default=True))
 
+    @property
+    def retrieval_config(self) -> dict[str, Any]:
+        """Strategy-specific retrieval config extracted from AppConfig.
+
+        Wires the following config fields to the retrieval factory
+        (IP-AUDIT-0002 resolution):
+
+        - ``retrieval.hybrid_dense_weight`` → ``semantic_weight``
+        - ``retrieval.hyde_num_hypothetical_docs`` → ``num_hypotheticals``
+        - ``retrieval.multiquery_num_queries`` → ``num_queries``
+        """
+        cfg: dict[str, Any] = {}
+
+        # Hybrid strategy weights
+        weight = self._cfg("retrieval", "hybrid_dense_weight", default=None)
+        if weight is not None:
+            weight = float(weight)
+            cfg["semantic_weight"] = weight
+            cfg["keyword_weight"] = round(1.0 - weight, 4)
+
+        # HyDE doc count
+        hyde_docs = self._cfg("retrieval", "hyde_num_hypothetical_docs", default=None)
+        if hyde_docs is not None:
+            cfg["num_hypotheticals"] = int(hyde_docs)
+
+        # Multi-query expansion count
+        mq_count = self._cfg("retrieval", "multiquery_num_queries", default=None)
+        if mq_count is not None:
+            cfg["num_queries"] = int(mq_count)
+
+        return cfg
+
     # -------------------------------------------------------------------------
     # Resource initialization
     # -------------------------------------------------------------------------
@@ -363,8 +395,15 @@ class GlobalContext:
                 system: str | None = None,
                 session_id: str | None = None,
                 enable_rag: bool = False,
+                stream: bool = False,
             ) -> str:
-                return "[Standalone mode] LLM not available. Install llmcore for real answers."
+                if stream:
+                    raise NotImplementedError("Streaming is not supported in standalone mode.")
+                raise RuntimeError(
+                    "LLM not available in standalone mode. "
+                    "Install llmcore and configure a provider to use the 'ask' command. "
+                    "The 'query' command works without an LLM."
+                )
 
         return {
             "embedder": SimpleEmbedder(dim=384),

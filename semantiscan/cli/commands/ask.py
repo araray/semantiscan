@@ -293,6 +293,7 @@ async def _run_ask(
             strategy=actual_strategy,
             session_id=session,
             filters=filters,
+            retrieval_config=ctx.retrieval_config,
             collections=collections_list,
             rerank=rerank,
             rerank_model=rerank_model,

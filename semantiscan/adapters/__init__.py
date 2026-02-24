@@ -26,7 +26,10 @@ deployments that bypass llmcore.
 
 from __future__ import annotations
 
+import logging
 from typing import List
+
+logger = logging.getLogger(__name__)
 
 # =========================================================================
 # Standalone adapters — always available (pure Python, no deps)
@@ -62,7 +65,9 @@ try:
         ]
     )
 except ImportError:
-    pass
+    logger.debug(
+        "llmcore not installed; LLMCore* adapters unavailable. Install llmcore for production use."
+    )
 
 # =========================================================================
 # Direct backend adapters — available when their deps are installed

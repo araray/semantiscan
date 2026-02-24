@@ -393,52 +393,67 @@ def _build_prompt_with_vars(
     question: str,
     template_vars: dict[str, str] | None,
     system_prompt: str,
-) -> str:
-    """Build the prompt for LLM synthesis, optionally using template variables.
+    run_metadata: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    """Build the prompt for LLM synthesis via :class:`PromptManager`.
 
-    If *template_vars* contains a ``"template"`` key, attempts to load
-    the named template from the PromptManager.  Otherwise, key-value
-    pairs are appended as additional context.
+    Always uses the :class:`PromptManager` for rendering, which injects
+    built-in runtime variables (date, user, host, git info, etc.)
+    automatically.  Falls back to a simple inline prompt only when the
+    ``PromptManager`` is unavailable or rendering fails.
 
     Args:
         context: Retrieved code context text.
         question: Original user question.
-        template_vars: Optional template variable dict.
-        system_prompt: System prompt (unused directly but available
-            for future template expansion).
+        template_vars: Optional template variable dict.  If a
+            ``"template"`` key is present it selects a named template;
+            otherwise ``"default"`` is used.
+        system_prompt: System prompt (passed through when not using a
+            template's own system prompt).
+        run_metadata: Optional runtime metadata dict (repo_name,
+            git_ref, query_original, query_rewritten) forwarded to
+            :func:`get_builtin_vars` for built-in placeholder injection.
 
     Returns:
-        Assembled prompt string.
+        ``(system_prompt, user_prompt)`` tuple.
     """
-    if not template_vars:
-        return f"Context from the codebase:\n\n{context}\n\nQuestion: {question}"
+    template_name = "default"
+    extra_vars: dict[str, str] = {}
 
-    # Try named template via PromptManager
-    template_name = template_vars.get("template")
-    if template_name:
-        try:
-            from semantiscan.prompts import PromptManager
+    if template_vars:
+        template_name = template_vars.get("template", "default")
+        extra_vars = {k: v for k, v in template_vars.items() if k != "template"}
 
-            pm = PromptManager()
-            rendered = pm.render(
-                template_name,
-                context=context,
-                question=question,
-                **{k: v for k, v in template_vars.items() if k != "template"},
-            )
-            return rendered
-        except Exception:
-            logger.debug(
-                f"Template '{template_name}' render failed; falling back to default prompt"
-            )
+    try:
+        from semantiscan.prompts import PromptManager
 
-    # Fallback: append variables as additional context
-    extra = "\n".join(f"{k}: {v}" for k, v in template_vars.items() if k != "template")
-    return (
-        f"Context from the codebase:\n\n{context}\n\n"
-        f"Additional context:\n{extra}\n\n"
-        f"Question: {question}"
-    )
+        pm = PromptManager()
+        rendered_system, rendered_user = pm.render(
+            template_name,
+            context=context,
+            question=question,
+            extra_vars=extra_vars if extra_vars else None,
+            run_metadata=run_metadata,
+        )
+        return rendered_system, rendered_user
+    except Exception:
+        logger.debug(
+            "PromptManager render for '%s' failed; using inline prompt",
+            template_name,
+        )
+
+    # Fallback: simple inline prompt (no built-in vars)
+    if extra_vars:
+        extra = "\n".join(f"{k}: {v}" for k, v in extra_vars.items())
+        user_prompt = (
+            f"Context from the codebase:\n\n{context}\n\n"
+            f"Additional context:\n{extra}\n\n"
+            f"Question: {question}"
+        )
+    else:
+        user_prompt = f"Context from the codebase:\n\n{context}\n\nQuestion: {question}"
+
+    return system_prompt, user_prompt
 
 
 async def ask(
@@ -563,13 +578,23 @@ async def ask(
         "information, say so."
     )
 
-    prompt = _build_prompt_with_vars(
-        context_text, question, template_vars, system_prompt or default_system
+    # Build run metadata for built-in prompt variables
+    run_meta: dict[str, Any] = {
+        "query_original": question,
+        "query_rewritten": effective_question if rewrite_query else question,
+    }
+
+    rendered_system, rendered_user = _build_prompt_with_vars(
+        context_text,
+        question,
+        template_vars,
+        system_prompt or default_system,
+        run_metadata=run_meta,
     )
 
     answer = await llm.chat(
-        prompt,
-        system=system_prompt or default_system,
+        rendered_user,
+        system=rendered_system,
         session_id=session_id,
         enable_rag=False,  # External RAG pattern
     )

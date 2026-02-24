@@ -158,6 +158,7 @@ async def _run_query(
                 strategy=actual_strategy,
                 filters=filters,
                 llm=llm,
+                retrieval_config=ctx.retrieval_config,
                 collections=collections_list,
                 rerank=rerank,
                 rerank_model=rerank_model,

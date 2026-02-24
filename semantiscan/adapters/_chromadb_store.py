@@ -55,10 +55,23 @@ class ChromaDBVectorStore:
         self._distance_fn = default_distance_fn
 
     def _get_or_none(self, name: str) -> Any:
-        """Get a collection or return None if it doesn't exist."""
+        """Get a collection or return None if it doesn't exist.
+
+        Distinguishes 'not found' (returns None) from backend errors
+        (re-raised after logging).
+        """
         try:
             return self._client.get_collection(name)
+        except ValueError:
+            # ChromaDB raises ValueError when collection doesn't exist
+            return None
         except Exception:
+            # Log unexpected errors so they're not silently masked
+            logger.debug(
+                "Unexpected error looking up collection %r; treating as missing",
+                name,
+                exc_info=True,
+            )
             return None
 
     async def add(

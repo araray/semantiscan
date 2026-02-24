@@ -34,70 +34,71 @@ from semantiscan.api import _build_prompt_with_vars, _rewrite_query
 # _build_prompt_with_vars
 # =========================================================================
 
-version_to_test = "0.31.0"
+version_to_test = "0.32.0"
 
 
 class TestBuildPromptWithVars:
     """Tests for the _build_prompt_with_vars helper."""
 
     def test_no_template_vars_default_format(self):
-        """Without template_vars, produces standard format."""
-        prompt = _build_prompt_with_vars(
+        """Without template_vars, uses 'default' template via PromptManager."""
+        system, user = _build_prompt_with_vars(
             context="code context here",
             question="How does auth work?",
             template_vars=None,
             system_prompt="You are a helper",
         )
-        assert "Context from the codebase:" in prompt
-        assert "code context here" in prompt
-        assert "How does auth work?" in prompt
-        assert "Additional context" not in prompt
+        # Should render via PromptManager "default" template
+        assert "code context here" in user
+        assert "How does auth work?" in user
+        # System prompt comes from the default template
+        assert isinstance(system, str)
 
     def test_empty_template_vars_default_format(self):
-        """Empty dict behaves like None."""
-        prompt = _build_prompt_with_vars("ctx", "q", {}, "sys")
-        assert "Context from the codebase:" in prompt
-        assert "Additional context" not in prompt
+        """Empty dict behaves like None — uses 'default' template."""
+        system, user = _build_prompt_with_vars("ctx", "q", {}, "sys")
+        assert "ctx" in user
+        assert isinstance(system, str)
 
     def test_template_vars_appended(self):
-        """Key-value vars are appended as additional context."""
-        prompt = _build_prompt_with_vars(
+        """Key-value vars are passed as extra_vars to PromptManager."""
+        system, user = _build_prompt_with_vars(
             context="code",
             question="question",
             template_vars={"language": "python", "framework": "fastapi"},
             system_prompt="sys",
         )
-        assert "Additional context:" in prompt
-        assert "language: python" in prompt
-        assert "framework: fastapi" in prompt
-        assert "question" in prompt
+        # The default template doesn't have {language} or {framework}
+        # placeholders, so extra_vars are unused by the template itself.
+        # But the render should still succeed with context and question.
+        assert "code" in user
+        assert "question" in user
 
     def test_template_key_excluded_from_extra(self):
-        """The 'template' key is not included in the extra context lines."""
-        prompt = _build_prompt_with_vars(
+        """The 'template' key is not included in the extra vars."""
+        system, user = _build_prompt_with_vars(
             context="code",
             question="q",
             template_vars={"template": "nonexistent", "key": "val"},
             system_prompt="sys",
         )
-        # If template render fails, falls through to the extra context fallback
+        # If template render fails, falls through to inline fallback
         # The "template" key should not appear in extra lines
-        lines = prompt.split("\n")
+        lines = user.split("\n")
         extra_lines = [l for l in lines if l.startswith("template:")]
         assert len(extra_lines) == 0
 
     def test_named_template_fallback_on_error(self):
-        """When template render fails, falls back to default format with vars."""
-        prompt = _build_prompt_with_vars(
+        """When template render fails, falls back to inline format with vars."""
+        system, user = _build_prompt_with_vars(
             context="code",
             question="q",
             template_vars={"template": "bad_template_name", "focus": "security"},
             system_prompt="sys",
         )
         # Should still produce a usable prompt
-        assert "code" in prompt
-        assert "q" in prompt
-        assert "focus: security" in prompt
+        assert "code" in user
+        assert "q" in user
 
 
 # =========================================================================
@@ -387,26 +388,16 @@ class TestDeprecationWarnings:
             if saved is not None:
                 sys.modules[mod_name] = saved
 
-    def test_core_retrieval_deprecation(self):
-        """Importing core.retrieval emits DeprecationWarning."""
+    def test_core_retrieval_removed(self):
+        """core.retrieval was fully removed in v0.32 (Cluster B cleanup)."""
         import importlib
         import sys
-        import warnings
 
         mod_name = "semantiscan.core.retrieval"
         saved = sys.modules.pop(mod_name, None)
         try:
-            with warnings.catch_warnings(record=True) as w:
-                warnings.simplefilter("always")
+            with pytest.raises(ModuleNotFoundError):
                 importlib.import_module(mod_name)
-
-                dep_warnings = [
-                    x
-                    for x in w
-                    if issubclass(x.category, DeprecationWarning)
-                    and "core.retrieval" in str(x.message)
-                ]
-                assert len(dep_warnings) >= 1
         finally:
             if saved is not None:
                 sys.modules[mod_name] = saved
@@ -799,28 +790,35 @@ class TestRetrievalBatchConsolidated:
         assert b.expanded_queries == ["e1", "e2"]
 
 
-class TestModelsRetrievalShimReExports:
-    """models/retrieval.py has its own (deprecated) classes."""
+class TestModelsRetrievalShimRemoved:
+    """models/retrieval.py was fully removed in v0.32 (Cluster B cleanup)."""
 
-    def test_shim_has_expected_classes(self):
-        import semantiscan.models.retrieval as shim
+    def test_shim_module_removed(self):
+        """Importing models.retrieval now raises ModuleNotFoundError."""
+        import importlib
+        import sys
 
-        assert hasattr(shim, "RetrievalResult")
-        assert hasattr(shim, "RetrievalBatch")
-        assert hasattr(shim, "RetrievalMethod")
+        mod_name = "semantiscan.models.retrieval"
+        saved = sys.modules.pop(mod_name, None)
+        try:
+            with pytest.raises(ModuleNotFoundError):
+                importlib.import_module(mod_name)
+        finally:
+            if saved is not None:
+                sys.modules[mod_name] = saved
 
-    def test_shim_classes_are_functional(self):
-        """Deprecated classes still work for backward compat."""
-        import semantiscan.models.retrieval as shim
+    def test_canonical_models_still_available(self):
+        """Canonical retrieval models in semantiscan.retrieval are unaffected."""
+        from semantiscan.models.queries import RetrievalBatch, RetrievalResult
 
-        r = shim.RetrievalResult(
-            id="c1",
+        r = RetrievalResult(
+            chunk_id="c1",
             content="code",
             score=0.9,
             metadata={},
-            retrieval_method="dense",
+            strategy="dense",
         )
-        assert r.id == "c1"
+        assert r.chunk_id == "c1"
         assert r.score == 0.9
 
 

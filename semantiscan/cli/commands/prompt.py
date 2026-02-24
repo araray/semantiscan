@@ -14,10 +14,13 @@ References:
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
 import click
+
+logger = logging.getLogger(__name__)
 
 # Default prompt template directory
 PROMPT_DIR = Path(os.path.expanduser("~/.config/semantiscan/prompts"))
@@ -121,8 +124,8 @@ def _list_all_templates() -> dict:
                 name = tmpl.get("name", f.stem)
                 templates[name] = tmpl
                 templates[name]["_source"] = str(f)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to load prompt template %s: %s", f, exc)
     return templates
 
 

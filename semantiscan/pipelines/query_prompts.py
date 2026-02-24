@@ -53,6 +53,10 @@ def load_prompt_template(config_template_path: str | None) -> str:
     """
     Loads the prompt template from configuration or default locations.
 
+    .. deprecated:: 0.32.0
+        Use :class:`~semantiscan.prompts.PromptManager` instead.
+        This function will be removed in v0.33.
+
     This function implements a fallback strategy for loading prompt templates:
     1. If a specific path is provided in config, load from there
     2. Search for a default template file in standard locations
@@ -68,6 +72,15 @@ def load_prompt_template(config_template_path: str | None) -> str:
         The function validates that mandatory placeholders {context} and {question}
         are present in custom templates.
     """
+    import warnings
+
+    warnings.warn(
+        "load_prompt_template() is deprecated since v0.32.0. "
+        "Use semantiscan.prompts.PromptManager instead. "
+        "Will be removed in v0.33.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     # 1. Try the explicitly configured path first
     if config_template_path:
         template_path = Path(config_template_path).resolve()
@@ -138,6 +151,10 @@ def get_builtin_placeholder_values(run_metadata: dict[str, Any]) -> dict[str, st
     """
     Generates values for built-in placeholders that are automatically provided.
 
+    .. deprecated:: 0.32.0
+        Use :func:`~semantiscan.prompts.manager.get_builtin_vars` instead.
+        This function will be removed in v0.33.
+
     Args:
         run_metadata: Dictionary containing runtime information like query details,
                      repo name, and git ref from the retrieval results.
@@ -145,6 +162,15 @@ def get_builtin_placeholder_values(run_metadata: dict[str, Any]) -> dict[str, st
     Returns:
         A dictionary mapping placeholder names to their string values.
     """
+    import warnings
+
+    warnings.warn(
+        "get_builtin_placeholder_values() is deprecated since v0.32.0. "
+        "Use semantiscan.prompts.get_builtin_vars() instead. "
+        "Will be removed in v0.33.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     now = datetime.now()
 
     # Extract runtime metadata with safe fallbacks
@@ -177,6 +203,10 @@ def render_prompt_template(
     """
     Renders the prompt template by substituting all placeholders with their values.
 
+    .. deprecated:: 0.32.0
+        Use :meth:`~semantiscan.prompts.PromptManager.render` instead.
+        This function will be removed in v0.33.
+
     This function performs safe template rendering with the following features:
     - Substitutes mandatory placeholders: {context} and {question}
     - Substitutes built-in placeholders (date, time, username, etc.)
@@ -200,6 +230,15 @@ def render_prompt_template(
     Notes:
         Placeholder syntax is Python format string style: {placeholder_name}
     """
+    import warnings
+
+    warnings.warn(
+        "render_prompt_template() is deprecated since v0.32.0. "
+        "Use semantiscan.prompts.PromptManager.render() instead. "
+        "Will be removed in v0.33.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     # Build the complete values dictionary
     render_values = {}
 

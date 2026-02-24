@@ -11,10 +11,13 @@ References:
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
 import click
+
+logger = logging.getLogger(__name__)
 
 
 @click.group("config")
@@ -233,8 +236,8 @@ def _build_full_config(config_path: str | None) -> tuple[dict, list[str]]:
                 with importlib.resources.open_binary("llmcore.config", "default_config.toml") as f:
                     llmcore_defaults = tomllib.load(f)
                     loaded = True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Failed to load llmcore defaults via importlib.resources: %s", exc)
 
         # Attempt 2: scan sys.path for llmcore/config/default_config.toml
         # (works in development / editable-install environments)

@@ -239,52 +239,8 @@ class TestProtocolCompliance:
 
 # =============================================================================
 # RETRIEVER COMPATIBILITY TESTS
+# (Removed: tested deprecated core/retrieval/ module, deleted in v0.32)
 # =============================================================================
-
-
-class TestRetrieverCompatibility:
-    """Tests for Retriever with different backends."""
-
-    def test_retriever_accepts_protocol_client(self):
-        """Test that Retriever accepts any VectorClientProtocol client."""
-        from semantiscan.core.retrieval.retriever import Retriever
-
-        # Mock embedding manager
-        mock_embedding_manager = MagicMock()
-        mock_embedding_manager.get_embedding.return_value = [0.1, 0.2, 0.3]
-
-        # Create retriever with mock client
-        mock_client = MockVectorClient()
-
-        # This should not raise
-        retriever = Retriever(
-            db_client=mock_client,
-            embedding_manager=mock_embedding_manager,
-            enable_hybrid_search=False,  # Disable to avoid BM25 issues
-        )
-
-        assert retriever.db_client is mock_client
-
-    def test_retriever_bm25_disabled_for_non_chromadb(self):
-        """Test that BM25 is gracefully disabled for non-ChromaDB backends."""
-        from semantiscan.core.retrieval.retriever import Retriever
-
-        mock_embedding_manager = MagicMock()
-        mock_embedding_manager.get_embedding.return_value = [0.1, 0.2, 0.3]
-
-        # Mock client without .collection attribute
-        mock_client = MockVectorClient()
-        assert not hasattr(mock_client, "collection")
-
-        # Create retriever with hybrid search enabled
-        retriever = Retriever(
-            db_client=mock_client,
-            embedding_manager=mock_embedding_manager,
-            enable_hybrid_search=True,  # Will be disabled due to missing collection
-        )
-
-        # Hybrid search should be disabled because client doesn't have .collection
-        assert retriever.enable_hybrid_search is False
 
 
 # =============================================================================

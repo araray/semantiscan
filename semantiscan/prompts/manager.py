@@ -24,6 +24,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+import socket
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,69 @@ _USER_PROMPT_DIR = Path(os.path.expanduser("~/.config/semantiscan/prompts"))
 
 # Regex for valid placeholder names inside ``{...}``
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
+
+
+def get_builtin_vars(run_metadata: dict[str, Any] | None = None) -> dict[str, str]:
+    """Generate values for built-in placeholders injected automatically.
+
+    Built-in variables are always available during template rendering.
+    They provide runtime context (date, user, environment) and optional
+    query/git metadata when supplied via *run_metadata*.
+
+    Built-in variables can be overridden by template defaults or
+    explicit ``extra_vars`` passed to :meth:`PromptManager.render`.
+
+    Args:
+        run_metadata: Optional dict with runtime info such as
+            ``repo_name``, ``git_ref``, ``query_original``,
+            ``query_rewritten``.
+
+    Returns:
+        Dict mapping placeholder names to their string values.
+    """
+    now = datetime.now()
+    meta = run_metadata or {}
+
+    repo_name = meta.get("repo_name")
+    git_ref = meta.get("git_ref")
+    query_original = meta.get("query_original", "")
+    query_rewritten = meta.get("query_rewritten", query_original)
+
+    return {
+        "current_date": now.strftime("%Y-%m-%d"),
+        "current_time": now.strftime("%H:%M:%S"),
+        "current_datetime_iso": now.isoformat(),
+        "username": os.getenv("USER") or os.getenv("USERNAME") or "unknown",
+        "hostname": socket.gethostname(),
+        "cwd": str(Path.cwd()),
+        "repo_name": repo_name if repo_name else "[Not Applicable]",
+        "git_ref": git_ref if git_ref else "[Not Applicable]",
+        "query_original": query_original,
+        "query_rewritten": query_rewritten,
+    }
+
+
+def _safe_substitute(template: str, variables: dict[str, str]) -> str:
+    """Substitute ``{name}`` placeholders using str.replace().
+
+    Unlike :meth:`str.format`, this is safe when variable *values*
+    contain literal ``{`` or ``}`` characters — which is common when
+    code snippets are injected as context.
+
+    Only placeholders matching ``{identifier}`` are substituted.
+    Unmatched placeholders are left as-is.
+
+    Args:
+        template: Template string with ``{name}`` placeholders.
+        variables: Mapping of placeholder names to values.
+
+    Returns:
+        Rendered string.
+    """
+    result = template
+    for key, value in variables.items():
+        result = result.replace(f"{{{key}}}", str(value))
+    return result
 
 
 class TemplateError(Exception):
@@ -72,13 +137,46 @@ class PromptManager:
         load_builtins: bool = True,
     ) -> None:
         self._templates: dict[str, dict[str, Any]] = {}
-        self._user_dir = Path(user_dir) if user_dir else _USER_PROMPT_DIR
+
+        # Env var override: SEMANTISCAN_PROMPT_DIR → user template directory
+        env_prompt_dir = os.environ.get("SEMANTISCAN_PROMPT_DIR")
+        if user_dir:
+            self._user_dir = Path(user_dir)
+        elif env_prompt_dir:
+            self._user_dir = Path(env_prompt_dir)
+            logger.debug("Using prompt dir from SEMANTISCAN_PROMPT_DIR: %s", env_prompt_dir)
+        else:
+            self._user_dir = _USER_PROMPT_DIR
+
         self._project_dir = Path(project_dir) if project_dir else None
 
         if load_builtins:
             self._load_builtins()
         self._load_user_templates()
         self._load_project_templates()
+
+        # Env var: SEMANTISCAN_PROMPT_TEMPLATE_PATH → load a specific template file
+        env_template_path = os.environ.get("SEMANTISCAN_PROMPT_TEMPLATE_PATH")
+        if env_template_path:
+            path = Path(env_template_path)
+            if path.is_file():
+                try:
+                    self.load_toml_file(path)
+                    logger.debug(
+                        "Loaded template from SEMANTISCAN_PROMPT_TEMPLATE_PATH: %s",
+                        env_template_path,
+                    )
+                except TemplateError as e:
+                    logger.warning(
+                        "Failed to load SEMANTISCAN_PROMPT_TEMPLATE_PATH=%s: %s",
+                        env_template_path,
+                        e,
+                    )
+            else:
+                logger.warning(
+                    "SEMANTISCAN_PROMPT_TEMPLATE_PATH does not exist: %s",
+                    env_template_path,
+                )
 
     # ------------------------------------------------------------------
     # Public API
@@ -117,18 +215,25 @@ class PromptManager:
         context: str,
         question: str,
         extra_vars: dict[str, str] | None = None,
+        run_metadata: dict[str, Any] | None = None,
     ) -> tuple[str, str]:
         """Render a template's system and user prompts.
 
         Mandatory placeholders ``{context}`` and ``{question}`` are
-        always provided.  Template-level ``defaults`` fill any remaining
-        placeholders unless overridden by *extra_vars*.
+        always provided.  Built-in runtime variables (date, user, host,
+        etc.) are injected automatically.  Template-level ``defaults``
+        fill any remaining placeholders unless overridden by *extra_vars*.
+
+        Variable precedence (lowest → highest):
+            built-in vars → template defaults → extra_vars → mandatory (context, question)
 
         Args:
             name: Template name.
             context: Retrieved context string.
             question: User's question.
             extra_vars: Optional additional variable values.
+            run_metadata: Optional runtime metadata for built-in
+                variable injection (repo_name, git_ref, query info).
 
         Returns:
             ``(system_prompt, user_prompt)`` tuple.
@@ -143,8 +248,10 @@ class PromptManager:
         system_prompt = prompts.get("system", "")
         user_template = prompts.get("user", "")
 
-        # Build variable map: defaults → extra_vars → mandatory
-        variables: dict[str, str] = dict(defaults)
+        # Build variable map: built-ins → defaults → extra_vars → mandatory
+        variables: dict[str, str] = {}
+        variables.update(get_builtin_vars(run_metadata))
+        variables.update(defaults)
         if extra_vars:
             variables.update(extra_vars)
         variables["context"] = context
@@ -162,8 +269,9 @@ class PromptManager:
                 f"Provide them via extra_vars."
             )
 
-        rendered_system = system_prompt.format(**variables)
-        rendered_user = user_template.format(**variables)
+        # Use safe substitution to handle { and } in code context
+        rendered_system = _safe_substitute(system_prompt, variables)
+        rendered_user = _safe_substitute(user_template, variables)
 
         return rendered_system, rendered_user
 
