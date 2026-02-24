@@ -57,6 +57,22 @@ import click
     default=False,
     help="Enable hierarchical chunking with parent context injection (§13)",
 )
+@click.option(
+    "--start-ref",
+    default=None,
+    help="Start git reference for historical modes (e.g. v1.0, abc1234)",
+)
+@click.option(
+    "--end-ref",
+    default=None,
+    help="End git reference for historical modes (default: HEAD)",
+)
+@click.option(
+    "--enable-blame",
+    is_flag=True,
+    default=False,
+    help="Collect git blame information for each file",
+)
 @click.pass_obj
 def ingest_command(
     ctx,
@@ -72,6 +88,9 @@ def ingest_command(
     contextual,
     late_chunking,
     hierarchical,
+    start_ref,
+    end_ref,
+    enable_blame,
 ):
     """Ingest a codebase into the vector index.
 
@@ -116,8 +135,22 @@ def ingest_command(
             plan_text += "\nLate chunking: [green]Enabled[/green]"
         if hierarchical:
             plan_text += "\nHierarchical chunking: [green]Enabled[/green]"
+        if start_ref:
+            plan_text += f"\nStart ref: [cyan]{start_ref}[/cyan]"
+        if end_ref:
+            plan_text += f"\nEnd ref: [cyan]{end_ref}[/cyan]"
+        if enable_blame:
+            plan_text += "\nBlame tracking: [green]Enabled[/green]"
 
         console.print(Panel(plan_text, title="semantiscan", border_style="blue"))
+
+    # Warn if --start-ref used with non-historical modes
+    if start_ref and mode not in ("historical", "historical_delta"):
+        if not ctx.json_output:
+            console.print(
+                "[yellow]Warning:[/yellow] --start-ref is most useful with "
+                "--mode historical or --mode historical_delta"
+            )
 
     if dry_run:
         _show_dry_run(source_path, ctx.config, console, languages, extra_exclude)
@@ -155,6 +188,9 @@ def ingest_command(
             contextual,
             late_chunking,
             hierarchical,
+            start_ref,
+            end_ref,
+            enable_blame,
         )
     )
 
@@ -172,6 +208,9 @@ async def _run_ingest(
     contextual,
     late_chunking,
     hierarchical,
+    start_ref,
+    end_ref,
+    enable_blame,
 ):
     """Execute the ingestion pipeline."""
     from ...api import index_codebase
@@ -238,6 +277,9 @@ async def _run_ingest(
                 config=config,
                 progress_callback=progress_callback,
                 llm=ctx.llm if contextual else None,
+                start_ref=start_ref,
+                end_ref=end_ref,
+                enable_blame=enable_blame,
             )
 
         # JSON output

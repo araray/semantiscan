@@ -54,6 +54,13 @@ class ChunkMetadata:
         imports_context: Relevant imports for this chunk
         part_number: If chunk is split, which part (1-based)
         total_parts: If chunk is split, total parts
+        commit_sha: Git commit short hash (Phase 1 git wiring)
+        commit_author: Git commit author name
+        commit_date: Git commit date (ISO format string)
+        commit_message: Git commit message (truncated to 200 chars)
+        file_status: Git file change status (A/M/D/R)
+        git_branch: Git branch name at time of ingestion
+        git_repo_name: Repository name derived from remote/directory
     """
 
     file_path: str
@@ -73,6 +80,15 @@ class ChunkMetadata:
     part_number: int | None = None
     total_parts: int | None = None
 
+    # Git metadata (Phase 1: git ingestion wiring)
+    commit_sha: str | None = None
+    commit_author: str | None = None
+    commit_date: str | None = None
+    commit_message: str | None = None
+    file_status: str | None = None  # A=Added, M=Modified, D=Deleted, R=Renamed
+    git_branch: str | None = None
+    git_repo_name: str | None = None
+
     # Additional metadata for extensibility
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -89,6 +105,31 @@ class ChunkMetadata:
         known_data = {k: v for k, v in data.items() if k in known_fields}
         extra_data = {k: v for k, v in data.items() if k not in known_fields}
         return cls(**known_data, extra=extra_data)
+
+    def apply_git_context(self, git_context: Any) -> None:
+        """Populate git metadata fields from a GitContext object.
+
+        Mutates in-place for efficiency during bulk ingestion.
+
+        Args:
+            git_context: A ``GitContext`` dataclass instance (from
+                ``semantiscan.core.git.context``).  If *None*, no-op.
+        """
+        if git_context is None:
+            return
+        self.commit_sha = getattr(git_context, "commit_sha", None)
+        self.commit_author = getattr(git_context, "author", None)
+        author_date = getattr(git_context, "author_date", None)
+        if author_date is not None:
+            self.commit_date = (
+                author_date.isoformat() if hasattr(author_date, "isoformat") else str(author_date)
+            )
+        msg = getattr(git_context, "message", None)
+        if msg is not None:
+            self.commit_message = msg[:200] if len(msg) > 200 else msg
+        self.file_status = getattr(git_context, "file_status", None)
+        self.git_branch = getattr(git_context, "branch", None)
+        self.git_repo_name = getattr(git_context, "repo_name", None)
 
 
 @dataclass

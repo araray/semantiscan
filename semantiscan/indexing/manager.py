@@ -139,6 +139,10 @@ class IndexManager:
         config: dict[str, Any] | None = None,
         llm: Any | None = None,
         embedding_cache: Any | None = None,
+        git_mode: str | None = None,
+        start_ref: str | None = None,
+        end_ref: str | None = None,
+        enable_blame: bool = False,
     ) -> None:
         self.embedder = embedder
         self.storage = storage
@@ -146,6 +150,11 @@ class IndexManager:
         self.config = config or {}
         self.llm = llm
         self.embedding_cache = embedding_cache
+        # Git ingestion parameters (Phase 1)
+        self.git_mode = git_mode
+        self.start_ref = start_ref
+        self.end_ref = end_ref
+        self.enable_blame = enable_blame
         # In-memory content-hash state for incremental indexing
         self._state: dict[str, str] = {}
 
@@ -182,9 +191,29 @@ class IndexManager:
             ``IndexStats`` with processing metrics.
         """
         start_time = time.monotonic()
-        stats = IndexStats(
-            collection=self.collection, mode="incremental" if incremental else "snapshot"
+        mode_label = (
+            self.git_mode if self.git_mode else ("incremental" if incremental else "snapshot")
         )
+        stats = IndexStats(collection=self.collection, mode=mode_label)
+
+        # ---- Git-aware dispatch (Phase 1) ----
+        # When git_mode is set, delegate to _index_via_git() which uses
+        # GitIngestor for file discovery + git metadata propagation.
+        if self.git_mode is not None:
+            try:
+                return await self._index_via_git(
+                    path,
+                    stats=stats,
+                    start_time=start_time,
+                    batch_size=batch_size,
+                    progress_callback=progress_callback,
+                    chunker=chunker,
+                )
+            except Exception as e:
+                logger.error("Git ingestion failed, returning partial stats: %s", e)
+                stats.errors.append(f"Git ingestion failed: {e}")
+                stats.duration_seconds = time.monotonic() - start_time
+                return stats
 
         if force:
             incremental = False
@@ -371,6 +400,240 @@ class IndexManager:
             stats.files_processed,
             stats.chunks_created,
             stats.duration_seconds,
+        )
+        return stats
+
+    # ------------------------------------------------------------------
+    # Git-aware ingestion path (Phase 1)
+    # ------------------------------------------------------------------
+
+    async def _index_via_git(
+        self,
+        path: Path,
+        *,
+        stats: IndexStats,
+        start_time: float,
+        batch_size: int = 100,
+        progress_callback: Callable[[int, int], None] | None = None,
+        chunker: ChunkerProtocol | None = None,
+    ) -> IndexStats:
+        """Ingest files using GitIngestor for git-aware discovery + metadata.
+
+        This path replaces ``_discover_files()`` with ``GitIngestor.ingest()``,
+        propagating ``GitContext`` into each chunk's metadata.
+
+        Args:
+            path: Root directory (must be a git repository).
+            stats: Pre-initialized IndexStats to populate.
+            start_time: ``time.monotonic()`` at pipeline start.
+            batch_size: Batch size for embed+store.
+            progress_callback: Optional ``callback(current, total)``.
+            chunker: Optional pre-configured chunker.
+
+        Returns:
+            Populated IndexStats.
+        """
+        from ..core.git.ingestor import GitIngestor
+        from ..core.git.modes import IngestionMode
+
+        path = Path(path).resolve()
+
+        # Map string mode to IngestionMode enum
+        mode_map = {
+            "snapshot": IngestionMode.SNAPSHOT,
+            "incremental": IngestionMode.INCREMENTAL,
+            "historical": IngestionMode.HISTORICAL,
+            "historical_delta": IngestionMode.HISTORICAL_DELTA,
+        }
+        ingestion_mode = mode_map.get(self.git_mode, IngestionMode.SNAPSHOT)
+
+        # Read git config from config dict
+        git_cfg = self.config.get("ingestion", {})
+        if isinstance(git_cfg, dict):
+            git_subcfg = git_cfg.get("git", {})
+        else:
+            git_subcfg = getattr(git_cfg, "git", {})
+
+        # State dir for incremental mode
+        state_dir = None
+        inc_cfg = git_cfg.get("incremental", {}) if isinstance(git_cfg, dict) else {}
+        if isinstance(inc_cfg, dict):
+            state_dir = inc_cfg.get("state_dir")
+
+        # Exclude patterns
+        disc_cfg = self.config.get("discovery", {})
+        exclude_patterns = (
+            disc_cfg.get("exclude_patterns", []) if isinstance(disc_cfg, dict) else []
+        )
+
+        # Create GitIngestor
+        ingestor = GitIngestor(
+            repo_path=path,
+            mode=ingestion_mode,
+            start_ref=self.start_ref,
+            end_ref=self.end_ref,
+            enable_blame=self.enable_blame,
+            exclude_patterns=exclude_patterns or None,
+            state_dir=state_dir,
+            collection_name=self.collection,
+        )
+
+        repo_name = ingestor.get_repo_name()
+        branch = ingestor.get_current_branch()
+
+        # Ensure collection exists
+        try:
+            await self.storage.create_collection(self.collection)
+        except Exception as e:
+            logger.debug("Collection creation (idempotent): %s", e)
+
+        # Chunking config
+        embedding_max_tokens = _get_embedding_max_tokens(self.config)
+        chunk_cfg = self.config.get("chunking", {})
+        cfg_chunk_size = chunk_cfg.get("chunk_size", chunk_cfg.get("max_chunk_size", 1500))
+        cfg_min_chunk_size = chunk_cfg.get("min_chunk_size", 50)
+        cfg_overlap = chunk_cfg.get("chunk_overlap", 50)
+        force_hierarchical = chunk_cfg.get("hierarchical_enabled", False)
+
+        all_chunks: list[ProcessedChunk] = []
+        files_processed = 0
+
+        async for file_info in ingestor.ingest():
+            stats.files_found += 1
+
+            # Skip deleted files — they signal removal, not indexing
+            if file_info.is_deleted:
+                logger.debug("Skipping deleted file: %s", file_info.relative_path)
+                stats.files_skipped += 1
+                continue
+
+            # Read content: prefer pre-loaded content, fall back to disk
+            content = file_info.content
+            if content is None:
+                try:
+                    content = Path(file_info.path).read_text(encoding="utf-8", errors="replace")
+                except Exception as e:
+                    logger.warning("Cannot read %s: %s", file_info.path, e)
+                    stats.errors.append(f"Cannot read {file_info.relative_path}: {e}")
+                    continue
+
+            if not content or not content.strip():
+                logger.debug("Skipping empty file: %s", file_info.relative_path)
+                stats.files_skipped += 1
+                continue
+
+            relative_path = file_info.relative_path
+            language = detect_language(relative_path) or "text"
+            ext = Path(relative_path).suffix.lower()
+            estimated_tokens = _estimate_tokens(content)
+
+            # Same whole-file-first / chunk decision as standard path
+            file_strategy = None if chunker else _resolve_file_strategy(ext, self.config)
+            must_chunk = (
+                chunker is not None
+                or file_strategy is not None
+                or estimated_tokens > embedding_max_tokens
+            )
+
+            if not must_chunk:
+                chunk_id = f"{relative_path}:whole"
+                metadata = ChunkMetadata(
+                    file_path=relative_path,
+                    language=language,
+                    chunk_index=0,
+                    total_chunks=1,
+                    chunk_type="whole_file",
+                    start_line=1,
+                    end_line=content.count("\n") + 1,
+                )
+                # Propagate git context
+                if file_info.git_context:
+                    metadata.apply_git_context(file_info.git_context)
+                elif repo_name or branch:
+                    metadata.git_repo_name = repo_name
+                    metadata.git_branch = branch
+
+                all_chunks.append(ProcessedChunk(id=chunk_id, content=content, metadata=metadata))
+            else:
+                if chunker is not None:
+                    file_chunker = chunker
+                else:
+                    strategy = self._resolve_chunker_strategy(
+                        ext, language, file_strategy, force_hierarchical
+                    )
+                    file_chunker = get_chunker(
+                        strategy=strategy,
+                        chunk_size=cfg_chunk_size,
+                        min_chunk_size=cfg_min_chunk_size,
+                        overlap=cfg_overlap,
+                    )
+
+                chunks = file_chunker.chunk(content, language, relative_path)
+                # Propagate git context to every chunk from this file
+                for c in chunks:
+                    if file_info.git_context:
+                        c.metadata.apply_git_context(file_info.git_context)
+                    elif repo_name or branch:
+                        c.metadata.git_repo_name = repo_name
+                        c.metadata.git_branch = branch
+                all_chunks.extend(chunks)
+
+            files_processed += 1
+            stats.files_processed = files_processed
+
+            if progress_callback:
+                progress_callback(files_processed, files_processed)
+
+        stats.files_to_process = files_processed + stats.files_skipped
+        stats.chunks_created = len(all_chunks)
+
+        # Hierarchical context injection (same as standard path)
+        hier_enabled = chunk_cfg.get("hierarchical_enabled", False)
+        include_parent = chunk_cfg.get("include_parent_context", True)
+        hier_max_depth = chunk_cfg.get("hierarchical_max_depth", 3)
+
+        if hier_enabled and include_parent and all_chunks:
+            all_chunks = self._inject_hierarchical_context(all_chunks, max_depth=hier_max_depth)
+
+        # Contextual enrichment (same as standard path)
+        contextual_enabled = chunk_cfg.get("contextual_enabled", False)
+        contextual_batch_size = chunk_cfg.get("contextual_batch_size", 5)
+
+        if contextual_enabled and self.llm is not None and all_chunks:
+            try:
+                from ..chunking.contextual import enrich_chunks_with_context
+
+                file_chunks: dict[str, list[ProcessedChunk]] = {}
+                for c in all_chunks:
+                    src = c.metadata.file_path or ""
+                    file_chunks.setdefault(src, []).append(c)
+
+                enriched_all: list[ProcessedChunk] = []
+                for src_file, chunks_in_file in file_chunks.items():
+                    doc_text = "\n\n".join(c.content for c in chunks_in_file)
+                    enriched = await enrich_chunks_with_context(
+                        chunks_in_file,
+                        doc_text,
+                        self.llm,
+                        batch_size=contextual_batch_size,
+                    )
+                    enriched_all.extend(enriched)
+                all_chunks = enriched_all
+                logger.info("Contextual enrichment applied to %d chunks", len(all_chunks))
+            except Exception as e:
+                logger.warning("Contextual enrichment failed, using original chunks: %s", e)
+
+        # Batch embed and store
+        if all_chunks:
+            await self._batch_embed_and_store(all_chunks, batch_size)
+
+        stats.duration_seconds = time.monotonic() - start_time
+        logger.info(
+            "Git-indexed %d files, %d chunks in %.1fs (mode=%s)",
+            stats.files_processed,
+            stats.chunks_created,
+            stats.duration_seconds,
+            self.git_mode,
         )
         return stats
 

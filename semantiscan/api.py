@@ -637,6 +637,9 @@ async def index_codebase(
     progress_callback: Any | None = None,
     llm: Any | None = None,
     embedding_cache: Any | None = None,
+    start_ref: str | None = None,
+    end_ref: str | None = None,
+    enable_blame: bool = False,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
 
@@ -644,17 +647,32 @@ async def index_codebase(
     full pipeline: discover files → incremental check → chunk →
     batch embed → store.
 
+    Supports four ingestion modes via the Git-aware path:
+
+    - ``snapshot``: Index all tracked files at HEAD (default).
+    - ``incremental``: Index only files changed since last run.
+    - ``historical``: Index all files at each commit in a range.
+    - ``historical_delta``: Index only changed files per commit.
+
+    When *mode* is ``historical`` or ``historical_delta``, or when
+    *start_ref*/*end_ref*/*enable_blame* are provided, the Git-aware
+    path is activated automatically.
+
     Args:
         path: Path to the directory to index.
         collection: Target collection name.
         storage: Vector store backend.
         embedder: Embedding generator.
-        mode: Ingestion mode (``"snapshot"`` or ``"incremental"``).
+        mode: Ingestion mode (``"snapshot"``, ``"incremental"``,
+            ``"historical"``, or ``"historical_delta"``).
         force: Force re-index even if unchanged.
         config: Optional config dict with chunking/indexing settings.
         progress_callback: ``callback(current, total)`` for progress updates.
         llm: Optional LLM for contextual enrichment (Phase 4 §14).
         embedding_cache: Optional :class:`~semantiscan.cache.EmbeddingCache` (Phase 4 §63).
+        start_ref: Start git reference for historical modes.
+        end_ref: End git reference for historical modes.
+        enable_blame: Collect git blame information.
 
     Returns:
         IndexStats with processing metrics.
@@ -666,7 +684,21 @@ async def index_codebase(
 
     from .indexing.manager import IndexManager
 
-    incremental = mode == "incremental"
+    # ---- Mode routing (Phase 1 git wiring) ----
+    # historical/historical_delta → always git-aware
+    # incremental → git-aware for proper delta tracking
+    # snapshot + git flags → git-aware
+    # snapshot without flags → standard path (backward compat)
+    if mode in ("historical", "historical_delta"):
+        git_mode = mode
+    elif mode == "incremental":
+        git_mode = "incremental"
+    elif start_ref or end_ref or enable_blame:
+        git_mode = "snapshot"
+    else:
+        git_mode = None
+
+    incremental = mode == "incremental" and git_mode is None
     manager = IndexManager(
         embedder=embedder,
         storage=storage,
@@ -674,6 +706,10 @@ async def index_codebase(
         config=config or {},
         llm=llm,
         embedding_cache=embedding_cache,
+        git_mode=git_mode,
+        start_ref=start_ref,
+        end_ref=end_ref,
+        enable_blame=enable_blame,
     )
 
     emit(
@@ -889,6 +925,9 @@ def index_codebase_sync(
     progress_callback: Any | None = None,
     llm: Any | None = None,
     embedding_cache: Any | None = None,
+    start_ref: str | None = None,
+    end_ref: str | None = None,
+    enable_blame: bool = False,
 ) -> IndexStats:
     """Synchronous wrapper for :func:`index_codebase`.
 
@@ -909,5 +948,8 @@ def index_codebase_sync(
             progress_callback=progress_callback,
             llm=llm,
             embedding_cache=embedding_cache,
+            start_ref=start_ref,
+            end_ref=end_ref,
+            enable_blame=enable_blame,
         )
     )
