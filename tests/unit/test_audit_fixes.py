@@ -501,11 +501,12 @@ class TestErrorSwallowingFixed:
     """Test that previously-silent exceptions now log."""
 
     def test_chromadb_get_or_none_logs_unexpected_errors(self, caplog):
-        """ChromaDB _get_or_none should log unexpected exceptions."""
+        """ChromaDB _get_or_none should log unexpected exceptions at DEBUG."""
         from semantiscan.adapters._chromadb_store import ChromaDBVectorStore
 
         mock_client = MagicMock()
-        mock_client.get_collection.side_effect = ConnectionError("backend down")
+        # Use a non-connection error (e.g., RuntimeError) to hit the generic path
+        mock_client.get_collection.side_effect = RuntimeError("weird crash")
 
         store = ChromaDBVectorStore.__new__(ChromaDBVectorStore)
         store._client = mock_client
@@ -516,6 +517,23 @@ class TestErrorSwallowingFixed:
 
         assert result is None
         assert "Unexpected error" in caplog.text
+
+    def test_chromadb_get_or_none_logs_connection_errors_at_warning(self, caplog):
+        """ChromaDB _get_or_none should log connection errors at WARNING (IP-AUDIT-0011)."""
+        from semantiscan.adapters._chromadb_store import ChromaDBVectorStore
+
+        mock_client = MagicMock()
+        mock_client.get_collection.side_effect = ConnectionError("backend down")
+
+        store = ChromaDBVectorStore.__new__(ChromaDBVectorStore)
+        store._client = mock_client
+        store._distance_fn = "cosine"
+
+        with caplog.at_level(logging.WARNING, logger="semantiscan.adapters._chromadb_store"):
+            result = store._get_or_none("test_coll")
+
+        assert result is None
+        assert "Backend error" in caplog.text
 
     def test_chromadb_get_or_none_returns_none_for_value_error(self):
         """ChromaDB _get_or_none should return None for ValueError (not found)."""

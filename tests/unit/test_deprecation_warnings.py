@@ -62,7 +62,7 @@ class TestPipelineDeprecationWarnings:
             )
             msg = str(deprecation_warnings[0].message)
             assert "api.index_codebase()" in msg
-            assert "v1.0.0" in msg
+            assert "v0.36.0" in msg
 
     def test_query_pipeline_none_llmcore_still_raises(self):
         """None llmcore raises TypeError *before* deprecation."""
@@ -88,10 +88,15 @@ class TestLazyChromaDBImport:
 
     def test_pipelines_package_importable(self):
         """Top-level pipelines import succeeds regardless of chromadb."""
-        # This import triggers pipelines/__init__.py → ingest.py →
-        # ingest_workers.py.  Before the fix, this would fail with
-        # ModuleNotFoundError: No module named 'chromadb'.
-        from semantiscan.pipelines import IngestionPipeline, QueryPipeline
+        # IngestionPipeline is deprecated since v0.34.0 and no longer
+        # re-exported from pipelines/__init__.py.  Import directly.
+        import warnings
+
+        from semantiscan.pipelines import QueryPipeline
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            from semantiscan.pipelines.ingest import IngestionPipeline
 
         assert IngestionPipeline is not None
         assert QueryPipeline is not None

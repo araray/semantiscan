@@ -159,6 +159,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_tokens": 2048,  # Max tokens per response
         "timeout": 60,  # Request timeout in seconds
         "enable_query_rewriting": False,  # Enable LLM-based query rewriting
+        "context_buffer": 200,  # Safety buffer (tokens) reserved for LLM response
+        "max_context_tokens": 0,  # Max tokens for assembled context (0 = no limit)
     },
     # Logging configuration
     "logging": {

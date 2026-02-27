@@ -159,3 +159,213 @@ class TestDeepCopySafety:
         b = get_default_config()
         a["chunking"]["chunk_size"] = 999
         assert b["chunking"]["chunk_size"] != 999
+
+
+class TestFieldLevelReconciliation:
+    """Field-level reconciliation between DEFAULT_CONFIG and AppConfig.
+
+    Documents the semantic mapping between the two schemas and catches
+    unintentional drift at the field level.
+
+    DEFAULT_CONFIG is user-facing (TOML/confy); AppConfig is runtime
+    (Pydantic).  They have intentionally different structures:
+
+    - DEFAULT_CONFIG is flat/simple for user-facing config files
+    - AppConfig is rich/nested for pipeline validation
+    - Naming differences: storage↔database, embedding↔embeddings, etc.
+
+    This test class ensures:
+    1. All runtime-accessed AppConfig fields that depend on config have
+       a corresponding DEFAULT_CONFIG key.
+    2. No dead AppConfig fields exist (IP-AUDIT-0002 wiring).
+    3. New fields added to either schema are flagged for mapping.
+    """
+
+    def test_retrieval_field_mapping(self):
+        """Retrieval section field-level correspondence."""
+        from semantiscan.config.loader import DEFAULT_CONFIG
+        from semantiscan.config_models import RetrievalConfig
+
+        dc = DEFAULT_CONFIG["retrieval"]
+        ac_fields = set(RetrievalConfig.model_fields.keys())
+
+        # Documented mappings (DEFAULT_CONFIG key → AppConfig field)
+        mappings = {
+            "top_k": "top_k",
+            "rerank": "rerank",
+            "rerank_model": "rerank_model",
+            "enrich_with_external_metadata": "enrich_with_external_metadata",
+            # Renamed: hybrid_search → enable_hybrid_search
+            "hybrid_search": "enable_hybrid_search",
+            # Renamed: similarity_threshold → min_score
+            "similarity_threshold": "min_score",
+        }
+
+        for dc_key, ac_key in mappings.items():
+            assert dc_key in dc, f"DEFAULT_CONFIG.retrieval missing: {dc_key}"
+            assert ac_key in ac_fields, f"AppConfig.RetrievalConfig missing: {ac_key}"
+
+    def test_llm_field_mapping(self):
+        """LLM section field-level correspondence."""
+        from semantiscan.config.loader import DEFAULT_CONFIG
+        from semantiscan.config_models import LLMConfig
+
+        dc = DEFAULT_CONFIG["llm"]
+        ac_fields = set(LLMConfig.model_fields.keys())
+
+        assert "enable_query_rewriting" in dc
+        assert "enable_query_rewriting" in ac_fields
+
+    def test_llm_context_buffer_in_default_config(self):
+        """context_buffer is present in DEFAULT_CONFIG.llm (IP-AUDIT-0002)."""
+        from semantiscan.config.loader import DEFAULT_CONFIG
+
+        dc_llm = DEFAULT_CONFIG["llm"]
+        assert "context_buffer" in dc_llm
+        assert isinstance(dc_llm["context_buffer"], int)
+        assert dc_llm["context_buffer"] >= 0
+
+    def test_llm_context_buffer_in_provider_config(self):
+        """context_buffer is present in LLMProviderConfig."""
+        from semantiscan.config_models import LLMProviderConfig
+
+        assert "context_buffer" in LLMProviderConfig.model_fields
+
+    def test_metadata_store_field_mapping(self):
+        """Metadata store field-level correspondence."""
+        from semantiscan.config.loader import DEFAULT_CONFIG
+        from semantiscan.config_models import MetadataStoreConfig
+
+        dc = DEFAULT_CONFIG["metadata_store"]
+        ac_fields = set(MetadataStoreConfig.model_fields.keys())
+
+        mappings = {
+            "enable": "enable",
+            "ingestion_log_table_name": "ingestion_log_table_name",
+            # Renamed: db_path → path
+            "db_path": "path",
+        }
+
+        for dc_key, ac_key in mappings.items():
+            assert dc_key in dc, f"DEFAULT_CONFIG.metadata_store missing: {dc_key}"
+            assert ac_key in ac_fields, f"MetadataStoreConfig missing: {ac_key}"
+
+    def test_ingestion_git_field_mapping(self):
+        """Ingestion git sub-section field-level correspondence."""
+        from semantiscan.config.loader import DEFAULT_CONFIG
+        from semantiscan.config_models import IngestionGitConfig
+
+        dc = DEFAULT_CONFIG["ingestion"]["git"]
+        ac_fields = set(IngestionGitConfig.model_fields.keys())
+
+        mappings = {
+            "enabled": "enabled",
+            "default_ref": "default_ref",
+            "ingestion_mode": "ingestion_mode",
+            "enable_commit_analysis": "enable_commit_analysis",
+            "enable_commit_llm_analysis": "enable_commit_llm_analysis",
+            "commit_llm_provider_key": "commit_llm_provider_key",
+        }
+
+        for dc_key, ac_key in mappings.items():
+            assert dc_key in dc, f"DEFAULT_CONFIG.ingestion.git missing: {dc_key}"
+            assert ac_key in ac_fields, f"IngestionGitConfig missing: {ac_key}"
+
+    def test_cache_field_mapping(self):
+        """Cache section field-level correspondence."""
+        from semantiscan.config_models import CacheConfig
+
+        ac_fields = set(CacheConfig.model_fields.keys())
+
+        # AppConfig has granular cache fields (wired in cli/context.py)
+        wired_fields = {
+            "embedding_cache_enabled",
+            "embedding_cache_max_entries",
+            "embedding_cache_path",
+            "query_cache_enabled",
+            "query_cache_max_entries",
+            "query_cache_ttl_seconds",
+        }
+
+        for f in wired_fields:
+            assert f in ac_fields, f"CacheConfig missing wired field: {f}"
+
+    def test_no_dead_config_fields(self):
+        """Verify no AppConfig fields are dead (IP-AUDIT-0002 closure).
+
+        All fields that were flagged as dead in the audit are now either
+        wired to consuming code or removed.  This test prevents regression.
+        """
+        import subprocess
+        from pathlib import Path
+
+        from semantiscan.config_models import (
+            CacheConfig,
+            IngestionGitConfig,
+            LLMProviderConfig,
+            LoggingConfig,
+            MetadataStoreConfig,
+            RetrievalConfig,
+        )
+
+        # Map of config model → fields that MUST be wired
+        # (i.e., referenced outside config_models.py)
+        must_be_wired = {
+            RetrievalConfig: [
+                "hybrid_dense_weight",
+                "hyde_num_hypothetical_docs",
+                "multiquery_num_queries",
+                "enrich_with_external_metadata",
+            ],
+            CacheConfig: [
+                "embedding_cache_enabled",
+                "embedding_cache_path",
+                "embedding_cache_max_entries",
+                "query_cache_enabled",
+                "query_cache_ttl_seconds",
+                "query_cache_max_entries",
+            ],
+            LoggingConfig: [
+                "log_level_console",
+                "log_file_enabled",
+                "log_directory",
+                "log_filename_template",
+                "log_level_file",
+            ],
+            MetadataStoreConfig: [
+                "ingestion_log_table_name",
+            ],
+            IngestionGitConfig: [
+                "enable_commit_analysis",
+                "enable_commit_llm_analysis",
+            ],
+            LLMProviderConfig: [
+                "context_buffer",
+            ],
+        }
+
+        src_root = Path(__file__).resolve().parents[2] / "semantiscan"
+        dead = []
+
+        for model_cls, fields in must_be_wired.items():
+            for field_name in fields:
+                # Verify field still exists in model
+                assert field_name in model_cls.model_fields, (
+                    f"{model_cls.__name__}.{field_name} was removed but is listed as must-be-wired"
+                )
+
+                # Verify it's referenced outside config_models.py
+                result = subprocess.run(
+                    ["grep", "-rl", field_name, str(src_root), "--include=*.py"],
+                    capture_output=True,
+                    text=True,
+                )
+                refs = [
+                    l
+                    for l in result.stdout.strip().split("\n")
+                    if l and "config_models.py" not in l and "__pycache__" not in l
+                ]
+                if not refs:
+                    dead.append(f"{model_cls.__name__}.{field_name}")
+
+        assert dead == [], f"Dead config fields detected (IP-AUDIT-0002 regression): {dead}"

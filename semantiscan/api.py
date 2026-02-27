@@ -495,6 +495,8 @@ async def ask(
     template_vars: dict[str, str] | None = None,
     rewrite_query: bool = False,
     metadata_store: Any | None = None,
+    context_buffer: int | None = None,
+    max_context_tokens: int | None = None,
 ) -> QueryResult:
     """RAG-powered Q&A about your codebase.
 
@@ -522,6 +524,14 @@ async def ask(
             injected into the default prompt.
         rewrite_query: If *True*, use the LLM to rewrite the query for
             improved retrieval before embedding.
+        metadata_store: Optional metadata store for result enrichment.
+        context_buffer: Safety buffer in tokens to reserve below the
+            context window limit for the LLM response.  Sourced from
+            ``LLMProviderConfig.context_buffer`` when called via CLI.
+            When set together with *max_context_tokens*, the effective
+            budget is ``max_context_tokens - context_buffer``.
+        max_context_tokens: Maximum tokens available for the assembled
+            context.  When *None* (default), no truncation is applied.
 
     Returns:
         QueryResult with answer, sources, and diagnostics.
@@ -571,25 +581,84 @@ async def ask(
             retrieval_results=batch,
         )
 
-    # Step 2: Assemble context
+    # Step 2: Assemble context (with optional token-budget truncation)
     context_parts = []
     sources = []
-    for r in batch.results:
-        context_parts.append(
-            f"--- {r.source_file}:{r.start_line}-{r.end_line} "
-            f"(score: {r.score:.3f}) ---\n{r.content}"
-        )
-        sources.append(
-            {
-                "source_file": r.source_file,
-                "start_line": r.start_line,
-                "end_line": r.end_line,
-                "score": r.score,
-                "chunk_id": r.chunk_id,
-            }
+
+    # Determine effective token budget for context truncation.
+    # When max_context_tokens is set, apply truncation using
+    # context_buffer as the safety margin (IP-AUDIT-0002).
+    effective_buffer = context_buffer if context_buffer is not None else 200
+
+    if max_context_tokens is not None and max_context_tokens > 0:
+        from .pipelines.query_formatting import truncate_context_to_token_limit
+
+        # Build chunk dicts in the format expected by the truncation fn
+        _chunk_dicts = []
+        for r in batch.results:
+            _chunk_dicts.append(
+                {
+                    "content": r.content,
+                    "score": r.score,
+                    "metadata": {
+                        "file_path": r.source_file,
+                        "line_start": r.start_line,
+                        "line_end": r.end_line,
+                    },
+                }
+            )
+
+        # Heuristic token estimator (≈4 chars/token)
+        def _estimate_tokens(text: str) -> int:
+            return len(text) // 4
+
+        used_chunks, context_text = truncate_context_to_token_limit(
+            chunks_with_metadata=_chunk_dicts,
+            token_estimator=_estimate_tokens,
+            token_limit=max_context_tokens,
+            show_sources_in_text=True,
+            buffer_tokens=effective_buffer,
         )
 
-    context_text = "\n\n".join(context_parts)
+        # Build sources from the actually-used chunks
+        for chunk in used_chunks:
+            meta = chunk.get("metadata", {})
+            sources.append(
+                {
+                    "source_file": meta.get("file_path", "unknown"),
+                    "start_line": meta.get("line_start"),
+                    "end_line": meta.get("line_end"),
+                    "score": chunk.get("score"),
+                    "chunk_id": chunk.get("chunk_id"),
+                }
+            )
+
+        if len(used_chunks) < len(batch.results):
+            logger.debug(
+                "Context truncated: %d/%d chunks used (budget=%d tokens, buffer=%d tokens)",
+                len(used_chunks),
+                len(batch.results),
+                max_context_tokens,
+                effective_buffer,
+            )
+    else:
+        # No token budget — include all retrieved chunks (original behaviour)
+        for r in batch.results:
+            context_parts.append(
+                f"--- {r.source_file}:{r.start_line}-{r.end_line} "
+                f"(score: {r.score:.3f}) ---\n{r.content}"
+            )
+            sources.append(
+                {
+                    "source_file": r.source_file,
+                    "start_line": r.start_line,
+                    "end_line": r.end_line,
+                    "score": r.score,
+                    "chunk_id": r.chunk_id,
+                }
+            )
+
+        context_text = "\n\n".join(context_parts)
 
     # Step 3: Synthesize answer via LLM
     default_system = (

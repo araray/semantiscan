@@ -69,14 +69,19 @@ class TestDeprecationShim:
 
     def test_shim_emits_deprecation_warning(self):
         """Importing from data_models emits DeprecationWarning."""
-        # Force reimport to trigger warning
-        import semantiscan.data_models
+        import sys
 
-        importlib.reload(semantiscan.data_models)
+        # Use sys.modules for reload to avoid dependence on parent
+        # module attribute — which can be lost when earlier tests
+        # mock/patch the semantiscan package (test-order sensitivity).
+        import semantiscan.data_models  # noqa: F401 — ensure loaded
+
+        dm_module = sys.modules["semantiscan.data_models"]
+        importlib.reload(dm_module)
 
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
-            importlib.reload(semantiscan.data_models)
+            importlib.reload(dm_module)
             dep_warnings = [x for x in w if issubclass(x.category, DeprecationWarning)]
             assert len(dep_warnings) >= 1
             assert "deprecated since v0.34.0" in str(dep_warnings[0].message)

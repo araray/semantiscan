@@ -306,6 +306,10 @@ async def _run_ask(
 
     # Show spinner while processing
     with console.status("[bold blue]Thinking..."):
+        # IP-AUDIT-0002: Wire context_buffer from config to api.ask()
+        _context_buffer = int(ctx._cfg("llm", "context_buffer", default=200))
+        _max_ctx_tokens = int(ctx._cfg("llm", "max_context_tokens", default=0))
+
         result = await api_ask(
             question,
             collection=actual_collection,
@@ -323,6 +327,8 @@ async def _run_ask(
             template_vars=template_vars,
             rewrite_query=effective_rewrite,
             metadata_store=metadata_store,
+            context_buffer=_context_buffer,
+            max_context_tokens=_max_ctx_tokens if _max_ctx_tokens > 0 else None,
         )
 
     # Clean up metadata store

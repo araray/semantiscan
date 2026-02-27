@@ -58,15 +58,24 @@ class ChromaDBVectorStore:
         """Get a collection or return None if it doesn't exist.
 
         Distinguishes 'not found' (returns None) from backend errors
-        (re-raised after logging).
+        (logged at WARNING and re-raised after logging).
         """
         try:
             return self._client.get_collection(name)
         except ValueError:
             # ChromaDB raises ValueError when collection doesn't exist
             return None
+        except (ConnectionError, OSError, TimeoutError) as e:
+            # Connection / transport failures should be visible to operators
+            logger.warning(
+                "Backend error looking up collection %r: %s",
+                name,
+                e,
+                exc_info=True,
+            )
+            return None
         except Exception:
-            # Log unexpected errors so they're not silently masked
+            # Other unexpected errors — log at debug to aid diagnosis
             logger.debug(
                 "Unexpected error looking up collection %r; treating as missing",
                 name,

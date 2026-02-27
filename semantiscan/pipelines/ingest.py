@@ -141,9 +141,8 @@ class IngestionPipeline:
             raise TypeError("llmcore_instance cannot be None")
 
         warnings.warn(
-            "IngestionPipeline is deprecated and will be removed in v1.0.0. "
-            "Use semantiscan.api.index_codebase() instead. "
-            "See https://github.com/your-org/semantiscan/blob/main/docs/migration.md",
+            "IngestionPipeline is deprecated since v0.34.0 and will be removed "
+            "in v0.36.0. Use semantiscan.api.index_codebase() instead.",
             DeprecationWarning,
             stacklevel=2,
         )
