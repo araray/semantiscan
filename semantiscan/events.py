@@ -87,6 +87,13 @@ class EventType(str, Enum):
     EMBEDDING_STARTED = "embedding_started"
     EMBEDDING_COMPLETE = "embedding_complete"
 
+    # -- LLM enrichment events (Phase 3 commentator) ---
+    COMMIT_ANALYSIS_STARTED = "commit_analysis_started"
+    COMMIT_ANALYSIS_COMPLETE = "commit_analysis_complete"
+    COMMIT_ANALYSIS_FAILED = "commit_analysis_failed"
+    CHUNK_ANNOTATION_STARTED = "chunk_annotation_started"
+    CHUNK_ANNOTATION_COMPLETE = "chunk_annotation_complete"
+
     # -- Late chunking events (§59) ---
     LATE_CHUNKING_STARTED = "late_chunking_started"
     LATE_CHUNKING_FILE_COMPLETE = "late_chunking_file_complete"

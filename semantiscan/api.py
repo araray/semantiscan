@@ -662,6 +662,10 @@ async def index_codebase(
     end_ref: str | None = None,
     enable_blame: bool = False,
     metadata_db_path: str | None = None,
+    enable_commit_llm_analysis: bool = False,
+    commit_llm_provider: str | None = None,
+    commit_llm_model: str | None = None,
+    prompt_manager: Any | None = None,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
 
@@ -695,6 +699,11 @@ async def index_codebase(
         start_ref: Start git reference for historical modes.
         end_ref: End git reference for historical modes.
         enable_blame: Collect git blame information.
+        enable_commit_llm_analysis: Run LLM analysis on git commits
+            during ingestion (Phase 3 commentator).
+        commit_llm_provider: Override LLM provider for commit analysis.
+        commit_llm_model: Override LLM model for commit analysis.
+        prompt_manager: Optional PromptManager for template-based prompts.
 
     Returns:
         IndexStats with processing metrics.
@@ -746,6 +755,18 @@ async def index_codebase(
             )
             metadata_store = None
 
+    # Phase 3: LLM commit analysis — resolve from config if not explicit
+    _cfg = config or {}
+    _git_cfg = _cfg.get("ingestion", {})
+    if isinstance(_git_cfg, dict):
+        _git_subcfg = _git_cfg.get("git", {})
+    else:
+        _git_subcfg = {}
+    if not enable_commit_llm_analysis and isinstance(_git_subcfg, dict):
+        enable_commit_llm_analysis = bool(_git_subcfg.get("enable_commit_llm_analysis", False))
+    if commit_llm_provider is None and isinstance(_git_subcfg, dict):
+        commit_llm_provider = _git_subcfg.get("commit_llm_provider_key")
+
     manager = IndexManager(
         embedder=embedder,
         storage=storage,
@@ -758,6 +779,10 @@ async def index_codebase(
         end_ref=end_ref,
         enable_blame=enable_blame,
         metadata_store=metadata_store,
+        enable_commit_llm_analysis=enable_commit_llm_analysis,
+        commit_llm_provider=commit_llm_provider,
+        commit_llm_model=commit_llm_model,
+        prompt_manager=prompt_manager,
     )
 
     emit(

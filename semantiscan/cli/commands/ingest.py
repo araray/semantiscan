@@ -76,6 +76,24 @@ logger = logging.getLogger(__name__)
     default=False,
     help="Collect git blame information for each file",
 )
+@click.option(
+    "--enable-llm-analysis",
+    is_flag=True,
+    default=False,
+    help="Run LLM-powered analysis on git commits during ingestion (Phase 3)",
+)
+@click.option(
+    "--llm-provider",
+    "llm_provider",
+    default=None,
+    help="LLM provider override for commit analysis (e.g. openai, anthropic)",
+)
+@click.option(
+    "--llm-model",
+    "llm_model",
+    default=None,
+    help="LLM model override for commit analysis (e.g. gpt-4o-mini)",
+)
 @click.pass_obj
 def ingest_command(
     ctx,
@@ -94,6 +112,9 @@ def ingest_command(
     start_ref,
     end_ref,
     enable_blame,
+    enable_llm_analysis,
+    llm_provider,
+    llm_model,
 ):
     """Ingest a codebase into the vector index.
 
@@ -144,6 +165,12 @@ def ingest_command(
             plan_text += f"\nEnd ref: [cyan]{end_ref}[/cyan]"
         if enable_blame:
             plan_text += "\nBlame tracking: [green]Enabled[/green]"
+        if enable_llm_analysis:
+            plan_text += "\nLLM commit analysis: [green]Enabled[/green]"
+            if llm_provider:
+                plan_text += f"\n  Provider: [cyan]{llm_provider}[/cyan]"
+            if llm_model:
+                plan_text += f"\n  Model: [cyan]{llm_model}[/cyan]"
 
         console.print(Panel(plan_text, title="semantiscan", border_style="blue"))
 
@@ -194,6 +221,9 @@ def ingest_command(
             start_ref,
             end_ref,
             enable_blame,
+            enable_llm_analysis,
+            llm_provider,
+            llm_model,
         )
     )
 
@@ -214,6 +244,9 @@ async def _run_ingest(
     start_ref,
     end_ref,
     enable_blame,
+    enable_llm_analysis,
+    llm_provider,
+    llm_model,
 ):
     """Execute the ingestion pipeline."""
     from ...api import index_codebase
@@ -279,12 +312,15 @@ async def _run_ingest(
                 force=force,
                 config=config,
                 progress_callback=progress_callback,
-                llm=ctx.llm if contextual else None,
+                llm=ctx.llm if (contextual or enable_llm_analysis) else None,
                 embedding_cache=ctx.embedding_cache,
                 start_ref=start_ref,
                 end_ref=end_ref,
                 enable_blame=enable_blame,
                 metadata_db_path=ctx.metadata_db_path,
+                enable_commit_llm_analysis=enable_llm_analysis,
+                commit_llm_provider=llm_provider,
+                commit_llm_model=llm_model,
             )
 
         # JSON output

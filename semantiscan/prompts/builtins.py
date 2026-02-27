@@ -103,4 +103,62 @@ BUILTIN_TEMPLATES: dict[str, dict[str, Any]] = {
         },
         "defaults": {},
     },
+    "commit_enrichment": {
+        "name": "commit_enrichment",
+        "description": "LLM-powered commit analysis for ingestion enrichment (Phase 3)",
+        "version": "1.0",
+        "prompts": {
+            "system": (
+                "You are a senior software engineer analyzing git commit history. "
+                "Provide concise, technical summaries focused on what changed, why, "
+                "and potential impact.  Classify each commit as one of: "
+                "bugfix, feature, refactor, docs, chore, test, config."
+            ),
+            "user": (
+                "Analyze the following git commit and provide:\n"
+                "1. A one-sentence summary of the change\n"
+                "2. The category (bugfix/feature/refactor/docs/chore/test/config)\n"
+                "3. Key technical details (max 3 bullet points)\n"
+                "4. Potential impact or risk areas\n\n"
+                "Commit: {commit_sha}\n"
+                "Author: {commit_author}\n"
+                "Date: {commit_date}\n\n"
+                "Message:\n{context}\n\n"
+                "Changed files:\n{changed_files}\n\n"
+                "Focus: {question}"
+            ),
+        },
+        "defaults": {
+            "commit_sha": "",
+            "commit_author": "",
+            "commit_date": "",
+            "changed_files": "(not available)",
+        },
+    },
+    "chunk_annotation": {
+        "name": "chunk_annotation",
+        "description": "LLM-powered chunk annotation for retrieval improvement (Phase 3)",
+        "version": "1.0",
+        "prompts": {
+            "system": (
+                "You are a code documentation assistant. Generate a brief, useful "
+                "annotation for the given code chunk that helps developers find it "
+                "during semantic search.  Focus on what the code does, its role in "
+                "the broader system, and any important contracts or side effects."
+            ),
+            "user": (
+                "Annotate the following code chunk with a 1-2 sentence summary.\n\n"
+                "File: {file_path}\n"
+                "Language: {language}\n"
+                "Type: {chunk_type}\n\n"
+                "Code:\n{context}\n\n"
+                "Focus: {question}"
+            ),
+        },
+        "defaults": {
+            "file_path": "",
+            "language": "text",
+            "chunk_type": "code",
+        },
+    },
 }

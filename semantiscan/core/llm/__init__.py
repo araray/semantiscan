@@ -1,24 +1,37 @@
 # semantiscan/core/llm/__init__.py
 """
-Core LLM abstractions for semantiscan.
+Core LLM utilities for semantiscan.
 
-.. note:: **Intentionally empty package.**
+This package provides semantiscan-specific LLM utilities that operate
+on top of the adapter layer (``semantiscan.adapters.llmcore_adapter``
+and ``semantiscan.adapters.llm``).
 
-   All LLM operations in semantiscan route through **llmcore** via
-   the adapter layer (``semantiscan.adapters.llmcore_adapter`` and
-   ``semantiscan.adapters.llm``).  This package is reserved for
-   future semantiscan-specific LLM utilities that don't belong in
-   llmcore itself, such as:
+Modules:
+    commentator
+        LLM-powered code enrichment: commit analysis and chunk
+        annotation.  See :mod:`semantiscan.core.llm.commentator`.
 
-   - Prompt template rendering engines
-   - LLM-as-judge evaluation helpers
-   - Commit/diff analysis pipelines
-   - Query rewriting and decomposition logic
+If you need raw LLM access, use the adapter layer::
 
-   If you need LLM access today, use the adapter layer::
-
-       from semantiscan.adapters.llm import LLMAdapterProtocol
+    from semantiscan.adapters.llm import LLMAdapterProtocol
 
 References:
     - SEMANTISCAN_SPECIFICATION.md §49–51 (llmcore Integration)
+    - semantiscan_feature_revival_plan.md §3 (Phase 3)
 """
+
+from .commentator import (
+    ChunkAnnotationResult,
+    ChunkAnnotator,
+    CommentatorStats,
+    CommitAnalysisResult,
+    CommitAnalyzer,
+)
+
+__all__ = [
+    "CommitAnalyzer",
+    "CommitAnalysisResult",
+    "ChunkAnnotator",
+    "ChunkAnnotationResult",
+    "CommentatorStats",
+]

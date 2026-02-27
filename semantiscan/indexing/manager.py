@@ -144,6 +144,10 @@ class IndexManager:
         end_ref: str | None = None,
         enable_blame: bool = False,
         metadata_store: Any | None = None,
+        enable_commit_llm_analysis: bool = False,
+        commit_llm_provider: str | None = None,
+        commit_llm_model: str | None = None,
+        prompt_manager: Any | None = None,
     ) -> None:
         self.embedder = embedder
         self.storage = storage
@@ -158,6 +162,11 @@ class IndexManager:
         self.enable_blame = enable_blame
         # Phase 2: Optional metadata persistence (MetadataStoreClient)
         self.metadata_store = metadata_store
+        # Phase 3: LLM commit analysis (commentator)
+        self.enable_commit_llm_analysis = enable_commit_llm_analysis
+        self.commit_llm_provider = commit_llm_provider
+        self.commit_llm_model = commit_llm_model
+        self.prompt_manager = prompt_manager
         # In-memory content-hash state for incremental indexing
         self._state: dict[str, str] = {}
 
@@ -459,6 +468,18 @@ class IndexManager:
         else:
             git_subcfg = getattr(git_cfg, "git", {})
 
+        # Wire IP-AUDIT-0002: enable_commit_analysis gates commit metadata
+        # persistence in the metadata store.  enable_commit_llm_analysis
+        # implies enable_commit_analysis.
+        enable_commit_tracking = bool(
+            (
+                git_subcfg.get("enable_commit_analysis", False)
+                if isinstance(git_subcfg, dict)
+                else getattr(git_subcfg, "enable_commit_analysis", False)
+            )
+            or self.enable_commit_llm_analysis
+        )
+
         # State dir for incremental mode
         state_dir = None
         inc_cfg = git_cfg.get("incremental", {}) if isinstance(git_cfg, dict) else {}
@@ -502,6 +523,9 @@ class IndexManager:
 
         all_chunks: list[ProcessedChunk] = []
         files_processed = 0
+        # Phase 3: Track unique commits for LLM analysis
+        seen_commits: dict[str, Any] = {}  # short_sha → GitContext
+        commit_files: dict[str, list[str]] = {}  # short_sha → [file_paths]
 
         async for file_info in ingestor.ingest():
             stats.files_found += 1
@@ -583,6 +607,13 @@ class IndexManager:
                         c.metadata.git_branch = branch
                 all_chunks.extend(chunks)
 
+            # Phase 3: Track unique commits for LLM analysis
+            if file_info.git_context and file_info.git_context.commit_sha:
+                short_sha = file_info.git_context.commit_sha[:8]
+                if short_sha not in seen_commits:
+                    seen_commits[short_sha] = file_info.git_context
+                commit_files.setdefault(short_sha, []).append(file_info.relative_path)
+
             files_processed += 1
             stats.files_processed = files_processed
 
@@ -628,12 +659,17 @@ class IndexManager:
             except Exception as e:
                 logger.warning("Contextual enrichment failed, using original chunks: %s", e)
 
+        # Phase 3: LLM commit analysis (commentator)
+        commentator_stats = None
+        if self.enable_commit_llm_analysis and self.llm is not None and seen_commits:
+            commentator_stats = await self._run_commit_analysis(seen_commits, commit_files)
+
         # Batch embed and store
         if all_chunks:
             await self._batch_embed_and_store(all_chunks, batch_size)
             # Phase 2: Persist metadata and update ingestion log
             self._persist_chunk_metadata(all_chunks)
-            if self.metadata_store:
+            if self.metadata_store and enable_commit_tracking:
                 try:
                     # Find last commit SHA for ingestion log update
                     last_sha = next(
@@ -935,6 +971,98 @@ class IndexManager:
                     start + len(batch),
                     e,
                 )
+
+    async def _run_commit_analysis(
+        self,
+        seen_commits: dict[str, Any],
+        commit_files: dict[str, list[str]],
+    ) -> Any:
+        """Run LLM commit analysis on unique commits (Phase 3).
+
+        Creates a :class:`~semantiscan.core.llm.commentator.CommitAnalyzer`,
+        analyses each unique commit, and persists results to the metadata
+        store (if available).
+
+        Args:
+            seen_commits: Mapping of short SHA → GitContext.
+            commit_files: Mapping of short SHA → list of changed file paths.
+
+        Returns:
+            :class:`~semantiscan.core.llm.commentator.CommentatorStats`
+            or *None* on failure.
+        """
+        from ..core.llm.commentator import CommitAnalyzer
+        from ..events import EventType, emit
+
+        emit(
+            EventType.COMMIT_ANALYSIS_STARTED,
+            source="IndexManager._run_commit_analysis",
+            data={"num_commits": len(seen_commits)},
+        )
+
+        try:
+            analyzer = CommitAnalyzer(
+                llm=self.llm,
+                prompt_manager=self.prompt_manager,
+                provider=self.commit_llm_provider,
+                model=self.commit_llm_model,
+            )
+
+            # Build commit list from GitContext objects
+            commit_list = list(seen_commits.values())
+            results, commentator_stats = await analyzer.analyze_batch(
+                commit_list, changed_files_map=commit_files
+            )
+
+            # Persist successful analyses to metadata store
+            if self.metadata_store and any(r.ok for r in results):
+                analysis_batch = []
+                for result in results:
+                    if not result.ok:
+                        continue
+                    analysis_batch.append(
+                        {
+                            "chunk_id": f"__commit__{result.commit_sha}",
+                            "commit_hash": result.commit_sha,
+                            "commit_message": result.analysis[:500] if result.analysis else None,
+                            "llm_analysis": result.analysis,
+                            "llm_category": result.category,
+                        }
+                    )
+                if analysis_batch:
+                    try:
+                        self.metadata_store.add_metadata_batch(analysis_batch)
+                        logger.debug(
+                            "Persisted %d commit analyses to metadata store",
+                            len(analysis_batch),
+                        )
+                    except Exception as e:
+                        logger.warning("Failed to persist commit analyses: %s", e)
+
+            emit(
+                EventType.COMMIT_ANALYSIS_COMPLETE,
+                source="IndexManager._run_commit_analysis",
+                data=commentator_stats.to_dict(),
+            )
+
+            logger.info(
+                "Commit analysis: %d analyzed, %d cached, %d failed (%.0fms)",
+                commentator_stats.commits_analyzed,
+                commentator_stats.commits_cached,
+                commentator_stats.commits_failed,
+                commentator_stats.total_duration_ms,
+            )
+
+            return commentator_stats
+
+        except Exception as e:
+            emit(
+                EventType.COMMIT_ANALYSIS_FAILED,
+                source="IndexManager._run_commit_analysis",
+                data={"error": str(e)},
+            )
+            logger.warning("Commit analysis failed (non-fatal): %s", e)
+            return None
 
     def _persist_chunk_metadata(self, chunks: list[ProcessedChunk]) -> None:
         """Persist chunk metadata to the external metadata store (Phase 2).
