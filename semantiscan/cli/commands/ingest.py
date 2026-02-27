@@ -253,6 +253,14 @@ async def _run_ingest(
 
     console = ctx.console
 
+    # IP-AUDIT-0002: historical_start_ref config fallback — when --start-ref
+    # is not provided on the CLI, read from ingestion.git.historical_start_ref.
+    if start_ref is None:
+        cfg_start_ref = ctx._cfg("ingestion", "git", "historical_start_ref", default=None)
+        if cfg_start_ref:
+            start_ref = cfg_start_ref
+            logger.debug("Using historical_start_ref from config: %s", start_ref)
+
     # Build config overrides
     config = dict(ctx.config)  # shallow copy of base config
     if languages:

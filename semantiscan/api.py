@@ -368,7 +368,7 @@ async def retrieve(
 # ---------------------------------------------------------------------------
 
 
-async def _rewrite_query(query: str, *, llm: Any) -> str:
+async def _rewrite_query(query: str, *, llm: Any, rewrite_provider: str | None = None) -> str:
     """Rewrite a user query via LLM for improved retrieval.
 
     Extracts technical terms and reformulates the question to be
@@ -377,6 +377,10 @@ async def _rewrite_query(query: str, *, llm: Any) -> str:
     Args:
         query: The original user query.
         llm: LLM protocol instance.
+        rewrite_provider: Optional LLM provider key override for the
+            rewrite call (IP-AUDIT-0002: ``query_rewrite_provider_key``).
+            Passed as ``provider=`` to ``llm.chat()``.  Ignored silently
+            if the LLM implementation does not accept it.
 
     Returns:
         Rewritten query string, or *query* unchanged on failure.
@@ -389,10 +393,16 @@ async def _rewrite_query(query: str, *, llm: Any) -> str:
         f"Original: {query}"
     )
     try:
+        # Build optional kwargs — only pass provider if set to avoid
+        # breaking LLM implementations that don't accept it.
+        extra_kwargs: dict[str, Any] = {}
+        if rewrite_provider:
+            extra_kwargs["provider"] = rewrite_provider
         rewritten = await llm.chat(
             rewrite_prompt,
             system="You are a search query optimizer.  Respond only with the rewritten query.",
             enable_rag=False,
+            **extra_kwargs,
         )
         result = rewritten.strip() if rewritten and rewritten.strip() else query
         if result != query:
@@ -447,6 +457,29 @@ def _build_prompt_with_vars(
         from semantiscan.prompts import PromptManager
 
         pm = PromptManager()
+
+        # IP-AUDIT-0002: prompt_template_path support — when template_name
+        # looks like a file path (contains separators or ends with .toml),
+        # load it into the PromptManager before rendering.
+        if template_name and (
+            "/" in template_name or "\\" in template_name or template_name.endswith(".toml")
+        ):
+            import os
+
+            if os.path.isfile(template_name):
+                template_name = pm.load_toml_file(template_name)
+                logger.debug(
+                    "Loaded custom template from file: %s (registered as '%s')",
+                    template_vars.get("template") if template_vars else None,
+                    template_name,
+                )
+            else:
+                logger.warning(
+                    "prompt_template_path '%s' not found; falling back to 'default'",
+                    template_name,
+                )
+                template_name = "default"
+
         rendered_system, rendered_user = pm.render(
             template_name,
             context=context,
@@ -494,6 +527,7 @@ async def ask(
     collections: list[str] | None = None,
     template_vars: dict[str, str] | None = None,
     rewrite_query: bool = False,
+    rewrite_provider: str | None = None,
     metadata_store: Any | None = None,
     context_buffer: int | None = None,
     max_context_tokens: int | None = None,
@@ -525,6 +559,9 @@ async def ask(
             injected into the default prompt.
         rewrite_query: If *True*, use the LLM to rewrite the query for
             improved retrieval before embedding.
+        rewrite_provider: Optional LLM provider key override for query
+            rewriting.  Sourced from ``LLMConfig.query_rewrite_provider_key``
+            when called via CLI.  ``None`` uses the default LLM provider.
         metadata_store: Optional metadata store for result enrichment.
         context_buffer: Safety buffer in tokens to reserve below the
             context window limit for the LLM response.  Sourced from
@@ -559,7 +596,9 @@ async def ask(
     # Step 0: Optional LLM-based query rewriting for improved retrieval
     effective_question = question
     if rewrite_query:
-        effective_question = await _rewrite_query(question, llm=llm)
+        effective_question = await _rewrite_query(
+            question, llm=llm, rewrite_provider=rewrite_provider
+        )
 
     # Step 1: Retrieve relevant chunks
     batch = await retrieve(
@@ -1063,6 +1102,7 @@ def ask_sync(
     collections: list[str] | None = None,
     template_vars: dict[str, str] | None = None,
     rewrite_query: bool = False,
+    rewrite_provider: str | None = None,
     metadata_store: Any | None = None,
     context_buffer: int | None = None,
     max_context_tokens: int | None = None,
@@ -1094,6 +1134,7 @@ def ask_sync(
             collections=collections,
             template_vars=template_vars,
             rewrite_query=rewrite_query,
+            rewrite_provider=rewrite_provider,
             metadata_store=metadata_store,
             context_buffer=context_buffer,
             max_context_tokens=max_context_tokens,

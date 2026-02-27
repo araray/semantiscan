@@ -273,10 +273,24 @@ async def _run_ask(
     if merged:
         template_vars = merged
 
+    # IP-AUDIT-0002: prompt_template_path config fallback — when no explicit
+    # template is specified via --set template=X, use llm.prompt_template_path.
+    if not (template_vars and "template" in template_vars):
+        _tmpl_path = ctx._cfg("llm", "prompt_template_path", default=None)
+        if _tmpl_path:
+            if template_vars is None:
+                template_vars = {}
+            template_vars["template"] = str(_tmpl_path)
+            logger.debug("Using prompt_template_path from config: %s", _tmpl_path)
+
     # --- Resolve query rewriting: CLI flag > config > default (off) ---
     effective_rewrite = rewrite_query
     if effective_rewrite is None:
         effective_rewrite = bool(ctx._cfg("llm", "enable_query_rewriting", default=False))
+
+    # IP-AUDIT-0002: query_rewrite_provider_key — when set, use a specific
+    # LLM provider for query rewriting instead of the default provider.
+    _rewrite_provider = ctx._cfg("llm", "query_rewrite_provider_key", default=None)
 
     # JSON mode: use ctx-level override or per-command format
     use_json = ctx.json_output or output_format == "json"
@@ -326,6 +340,7 @@ async def _run_ask(
             rerank_model=rerank_model,
             template_vars=template_vars,
             rewrite_query=effective_rewrite,
+            rewrite_provider=_rewrite_provider,
             metadata_store=metadata_store,
             context_buffer=_context_buffer,
             max_context_tokens=_max_ctx_tokens if _max_ctx_tokens > 0 else None,

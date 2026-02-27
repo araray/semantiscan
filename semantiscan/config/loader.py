@@ -159,6 +159,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_tokens": 2048,  # Max tokens per response
         "timeout": 60,  # Request timeout in seconds
         "enable_query_rewriting": False,  # Enable LLM-based query rewriting
+        "query_rewrite_provider_key": None,  # LLM provider key for query rewriting
+        "prompt_template_path": None,  # Path to custom prompt template file (.toml)
         "context_buffer": 200,  # Safety buffer (tokens) reserved for LLM response
         "max_context_tokens": 0,  # Max tokens for assembled context (0 = no limit)
     },
@@ -195,6 +197,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "enabled": True,  # Enable git-aware ingestion
             "default_ref": "HEAD",  # Default git reference
             "ingestion_mode": "snapshot",  # snapshot|historical|historical_delta|incremental
+            "historical_start_ref": None,  # Start git ref for historical modes
             "enable_commit_analysis": False,  # Enable commit metadata tracking
             "enable_commit_llm_analysis": False,  # Enable LLM-based commit analysis
             "commit_llm_provider_key": None,  # LLM provider for commit analysis
