@@ -66,6 +66,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "bm25_weight": 0.3,  # Weight for BM25 in hybrid search
         "vector_weight": 0.7,  # Weight for vector similarity
         "context_window": 2,  # Number of surrounding chunks to include
+        "enrich_with_external_metadata": False,  # Enrich results with metadata store
     },
     # Indexing configuration
     "indexing": {
@@ -157,6 +158,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "temperature": 0.7,  # Sampling temperature
         "max_tokens": 2048,  # Max tokens per response
         "timeout": 60,  # Request timeout in seconds
+        "enable_query_rewriting": False,  # Enable LLM-based query rewriting
     },
     # Logging configuration
     "logging": {
@@ -170,6 +172,23 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "directory": "~/.cache/semantiscan",  # Cache directory
         "max_size_mb": 500,  # Maximum cache size
         "ttl_hours": 168,  # Cache TTL (1 week)
+    },
+    # Metadata store configuration (Phase 2)
+    "metadata_store": {
+        "enable": False,  # Enable external metadata store
+        "db_path": None,  # SQLite database path (None = disabled)
+        "ingestion_log_table_name": "ingestion_log",  # Table for ingestion logs
+    },
+    # Ingestion pipeline configuration (Phases 1-3)
+    "ingestion": {
+        "git": {
+            "enabled": True,  # Enable git-aware ingestion
+            "default_ref": "HEAD",  # Default git reference
+            "ingestion_mode": "snapshot",  # snapshot|historical|historical_delta|incremental
+            "enable_commit_analysis": False,  # Enable commit metadata tracking
+            "enable_commit_llm_analysis": False,  # Enable LLM-based commit analysis
+            "commit_llm_provider_key": None,  # LLM provider for commit analysis
+        },
     },
 }
 

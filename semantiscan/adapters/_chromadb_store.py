@@ -311,8 +311,8 @@ class ChromaDBVectorStore:
         def _delete():
             try:
                 self._client.delete_collection(name)
-            except Exception:
-                pass  # Idempotent: ignore if doesn't exist
+            except Exception as e:
+                logger.debug("delete_collection ignored (idempotent): %s", e)
 
         try:
             await loop.run_in_executor(None, _delete)

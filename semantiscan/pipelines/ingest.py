@@ -358,8 +358,8 @@ class IngestionPipeline:
             # Try to clean up workers
             try:
                 self._stop_workers()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("worker cleanup error: %s", e)
             return False
 
     def _start_workers(self):

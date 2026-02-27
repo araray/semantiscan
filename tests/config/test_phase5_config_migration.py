@@ -107,6 +107,8 @@ class TestDefaultConfig:
             "llm",
             "logging",
             "cache",
+            "metadata_store",
+            "ingestion",
         }
         assert expected_sections == set(default_config.keys())
 

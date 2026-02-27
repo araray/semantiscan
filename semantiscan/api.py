@@ -824,8 +824,8 @@ async def index_codebase(
         if metadata_store is not None:
             try:
                 metadata_store.close()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("metadata store close error: %s", e)
 
 
 # =============================================================================

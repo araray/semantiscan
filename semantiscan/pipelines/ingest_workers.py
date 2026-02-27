@@ -164,8 +164,8 @@ def embedding_worker(
             if item is not SENTINEL and item is not None:
                 try:
                     embedding_queue.task_done()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug("embedding queue task_done error: %s", e)
 
 
 def _process_embedding_batch(
@@ -345,8 +345,8 @@ def storage_worker(
             if item is not SENTINEL and item is not None:
                 try:
                     storage_queue.task_done()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug("storage queue task_done error: %s", e)
 
 
 def _write_storage_batch(

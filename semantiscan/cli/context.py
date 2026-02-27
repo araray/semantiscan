@@ -364,7 +364,9 @@ class GlobalContext:
         try:
             from llmcore.logging_config import configure_logging
         except ImportError:
-            # llmcore not installed or old version without logging_config
+            # llmcore not installed — configure stdlib logging from semantiscan config
+            # (IP-AUDIT-0002: wire logging config fields)
+            self._configure_stdlib_logging()
             return
 
         # Build logging config overrides from CLI flags
@@ -384,6 +386,53 @@ class GlobalContext:
             config=log_overrides or None,
             config_file_path=self.config_path,
         )
+
+    def _configure_stdlib_logging(self) -> None:
+        """Fallback logging setup using stdlib when llmcore is unavailable.
+
+        Reads from the semantiscan dict config ``logging`` section
+        (IP-AUDIT-0002: wire log_level_console, log_file_enabled,
+        log_directory, log_filename_template, log_level_file).
+        """
+        import os
+
+        log_cfg = self.config.get("logging", {})
+
+        # Resolve console level: CLI flags > config > default
+        if self.verbose >= 2:
+            console_level = "DEBUG"
+        elif self.verbose == 1:
+            console_level = "INFO"
+        elif self.quiet:
+            console_level = "WARNING"
+        else:
+            console_level = log_cfg.get("level", "INFO")
+
+        root = logging.getLogger()
+        root.setLevel(logging.DEBUG)  # Let handlers filter
+
+        # Console handler
+        if not self.quiet:
+            fmt = log_cfg.get("format", "%(asctime)s [%(levelname)-8s] %(name)s - %(message)s")
+            handler = logging.StreamHandler()
+            handler.setLevel(getattr(logging, console_level.upper(), logging.INFO))
+            handler.setFormatter(logging.Formatter(fmt))
+            root.addHandler(handler)
+
+        # File handler (if configured)
+        log_file = log_cfg.get("file")
+        if log_file:
+            try:
+                log_dir = os.path.dirname(log_file)
+                if log_dir:
+                    os.makedirs(log_dir, exist_ok=True)
+                fh = logging.FileHandler(log_file)
+                fh.setLevel(logging.DEBUG)
+                fmt = log_cfg.get("format", "%(asctime)s [%(levelname)-8s] %(name)s - %(message)s")
+                fh.setFormatter(logging.Formatter(fmt))
+                root.addHandler(fh)
+            except Exception as e:
+                logger.debug("Could not configure file logging: %s", e)
 
     def _init_llmcore(self) -> Any:
         """Initialize an llmcore ``LLMCore`` instance.

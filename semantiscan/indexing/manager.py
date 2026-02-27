@@ -1239,9 +1239,9 @@ class IndexManager:
             }
             event_type = type_map.get(stage, EventType.LATE_CHUNKING_STARTED)
             emit(event_type, data={"stage": stage, **data})
-        except Exception:
+        except Exception as e:
             # Event emission must never break the pipeline
-            pass
+            logger.debug("late chunking event emission error: %s", e)
 
     # ------------------------------------------------------------------
     # Hierarchical context injection (§13)

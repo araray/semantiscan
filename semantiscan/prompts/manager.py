@@ -39,6 +39,9 @@ _USER_PROMPT_DIR = Path(os.path.expanduser("~/.config/semantiscan/prompts"))
 # Regex for valid placeholder names inside ``{...}``
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
+# Template schema version — used to warn on incompatible templates.
+CURRENT_TEMPLATE_SCHEMA_VERSION = "1.0"
+
 
 def get_builtin_vars(run_metadata: dict[str, Any] | None = None) -> dict[str, str]:
     """Generate values for built-in placeholders injected automatically.
@@ -224,6 +227,9 @@ class PromptManager:
         etc.) are injected automatically.  Template-level ``defaults``
         fill any remaining placeholders unless overridden by *extra_vars*.
 
+        If the template specifies ``extends``, parent prompts and defaults
+        are inherited (see :meth:`_resolve_template`).
+
         Variable precedence (lowest → highest):
             built-in vars → template defaults → extra_vars → mandatory (context, question)
 
@@ -241,7 +247,7 @@ class PromptManager:
         Raises:
             TemplateError: If the template or required variables are missing.
         """
-        tmpl = self.get_template(name)
+        tmpl = self._resolve_template(name)
         prompts = tmpl.get("prompts", {})
         defaults = tmpl.get("defaults", {})
 
@@ -274,6 +280,78 @@ class PromptManager:
         rendered_user = _safe_substitute(user_template, variables)
 
         return rendered_system, rendered_user
+
+    # ------------------------------------------------------------------
+    # Template inheritance (Phase 4)
+    # ------------------------------------------------------------------
+
+    _MAX_INHERITANCE_DEPTH = 3
+
+    def _resolve_template(self, name: str, *, _depth: int = 0) -> dict[str, Any]:
+        """Resolve a template with inheritance via the ``extends`` key.
+
+        When a template specifies ``extends: "parent_name"``, the parent
+        is loaded and its prompts/defaults are merged with the child:
+
+        - ``prompts.system``: child wins if defined, else inherits parent.
+        - ``prompts.user``: child wins if defined, else inherits parent.
+        - ``defaults``: parent defaults are merged, child overrides.
+
+        Maximum depth: 3 levels (prevents circular references).
+
+        Args:
+            name: Template name to resolve.
+            _depth: Internal recursion counter.
+
+        Returns:
+            Fully resolved template dict with merged prompts and defaults.
+
+        Raises:
+            TemplateError: If template not found or inheritance cycle/depth exceeded.
+        """
+        tmpl = self.get_template(name)
+        parent_name = tmpl.get("extends")
+        if not parent_name:
+            return tmpl
+
+        if _depth >= self._MAX_INHERITANCE_DEPTH:
+            logger.warning(
+                "Template inheritance depth exceeded (%d) for '%s'; ignoring further 'extends'.",
+                _depth,
+                name,
+            )
+            return tmpl
+
+        if parent_name == name:
+            raise TemplateError(f"Template '{name}' extends itself (circular inheritance).")
+
+        if not self.has_template(parent_name):
+            raise TemplateError(
+                f"Template '{name}' extends '{parent_name}', but '{parent_name}' is not registered."
+            )
+
+        parent = self._resolve_template(parent_name, _depth=_depth + 1)
+
+        # Merge: parent provides base, child overrides
+        merged_prompts: dict[str, str] = {}
+        parent_prompts = parent.get("prompts", {})
+        child_prompts = tmpl.get("prompts", {})
+        for key in ("system", "user"):
+            child_val = child_prompts.get(key)
+            if child_val:
+                merged_prompts[key] = child_val
+            elif key in parent_prompts:
+                merged_prompts[key] = parent_prompts[key]
+
+        merged_defaults: dict[str, str] = {}
+        merged_defaults.update(parent.get("defaults", {}))
+        merged_defaults.update(tmpl.get("defaults", {}))
+
+        # Build resolved template (preserve all other keys from child)
+        resolved = dict(tmpl)
+        resolved["prompts"] = merged_prompts
+        resolved["defaults"] = merged_defaults
+        return resolved
 
     def get_system_prompt(self, name: str) -> str:
         """Get only the system prompt for a template.
@@ -342,6 +420,24 @@ class PromptManager:
             raise TemplateError("Template must have a 'name' field")
         if "prompts" not in template:
             raise TemplateError(f"Template '{name}' must have a 'prompts' section")
+
+        # Template schema version check (Phase 4)
+        tmpl_version = template.get("version")
+        if tmpl_version:
+            try:
+                tmpl_major = str(tmpl_version).split(".")[0]
+                current_major = CURRENT_TEMPLATE_SCHEMA_VERSION.split(".")[0]
+                if tmpl_major != current_major:
+                    logger.warning(
+                        "Template '%s' uses schema v%s, current is v%s. "
+                        "Some features may not work.",
+                        name,
+                        tmpl_version,
+                        CURRENT_TEMPLATE_SCHEMA_VERSION,
+                    )
+            except (ValueError, IndexError):
+                logger.debug("Template '%s' has unparseable version: %s", name, tmpl_version)
+
         self._templates[name] = template
 
     def validate_template(self, template: dict[str, Any]) -> list[str]:

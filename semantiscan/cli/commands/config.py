@@ -408,8 +408,8 @@ def config_init(ctx):
             else:
                 existing["semantiscan"] = config_data["semantiscan"]
             config_data = existing
-        except Exception:
-            pass  # Overwrite if parse fails
+        except Exception as e:
+            logger.debug("Could not parse existing config, overwriting: %s", e)
 
     with open(config_file, "w", encoding="utf-8") as f:
         toml.dump(config_data, f)

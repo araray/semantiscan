@@ -281,6 +281,29 @@ async def _run_ask(
     # JSON mode: use ctx-level override or per-command format
     use_json = ctx.json_output or output_format == "json"
 
+    # Warn if --session is used in standalone mode (no persistence)
+    if session and type(ctx.llm).__name__ == "_StandaloneLLM":
+        console.print(
+            "[yellow]Warning: --session has no effect in standalone mode. "
+            "Install llmcore for session persistence.[/yellow]",
+        )
+
+    # Phase 2: Initialize metadata store for result enrichment (IP-AUDIT-0002)
+    metadata_store = None
+    if ctx._cfg("retrieval", "enrich_with_external_metadata", default=False):
+        try:
+            from ...core.metadata.store_client import MetadataStoreClient
+
+            _ms_cfg = ctx.config.get("metadata_store", {})
+            _db_path = _ms_cfg.get("db_path")
+            if _db_path:
+                from pathlib import Path as _MPath
+
+                metadata_store = MetadataStoreClient(db_path=_MPath(_db_path))
+                logger.debug("Metadata enrichment enabled (db: %s)", _db_path)
+        except Exception as e:
+            logger.debug("Metadata store unavailable for enrichment: %s", e)
+
     # Show spinner while processing
     with console.status("[bold blue]Thinking..."):
         result = await api_ask(
@@ -299,7 +322,15 @@ async def _run_ask(
             rerank_model=rerank_model,
             template_vars=template_vars,
             rewrite_query=effective_rewrite,
+            metadata_store=metadata_store,
         )
+
+    # Clean up metadata store
+    if metadata_store is not None:
+        try:
+            metadata_store.close()
+        except Exception as e:
+            logger.debug("metadata store close error: %s", e)
 
     # ---- Format output ----
 
