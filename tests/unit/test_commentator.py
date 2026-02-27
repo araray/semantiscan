@@ -337,61 +337,58 @@ class TestCommitAnalyzer:
     def commit(self):
         return FakeGitContext()
 
-    def test_analyze_single_commit(self, analyzer, commit):
-        result = asyncio.get_event_loop().run_until_complete(analyzer.analyze(commit))
+    async def test_analyze_single_commit(self, analyzer, commit):
+        result = await analyzer.analyze(commit)
         assert result.ok is True
         assert "bugfix" in result.analysis.lower()
         assert result.category == "bugfix"
         assert result.from_cache is False
         assert result.duration_ms > 0
 
-    def test_analyze_caches_result(self, analyzer, commit):
-        loop = asyncio.get_event_loop()
-        r1 = loop.run_until_complete(analyzer.analyze(commit))
-        r2 = loop.run_until_complete(analyzer.analyze(commit))
+    async def test_analyze_caches_result(self, analyzer, commit):
+        r1 = await analyzer.analyze(commit)
+        r2 = await analyzer.analyze(commit)
         assert r1.ok and r2.ok
         assert r2.from_cache is True
         assert r2.duration_ms == 0.0
         assert analyzer.llm.call_count == 1  # Only called once
 
-    def test_analyze_with_dict_commit(self, analyzer):
+    async def test_analyze_with_dict_commit(self, analyzer):
         commit_dict = {
             "sha": "def45678",
             "message": "feat: add pagination",
             "author": "Dev",
             "author_date": "2025-06-15",
         }
-        result = asyncio.get_event_loop().run_until_complete(analyzer.analyze(commit_dict))
+        result = await analyzer.analyze(commit_dict)
         assert result.ok is True
         assert result.commit_sha == "def45678"
 
-    def test_analyze_with_changed_files(self, analyzer, commit):
-        result = asyncio.get_event_loop().run_until_complete(
-            analyzer.analyze(commit, changed_files=["src/auth.py", "tests/test_auth.py"])
-        )
+    async def test_analyze_with_changed_files(self, analyzer, commit):
+        result = await analyzer.analyze(commit, changed_files=["src/auth.py", "tests/test_auth.py"])
         assert result.ok is True
 
-    def test_analyze_retry_on_failure(self):
+    async def test_analyze_retry_on_failure(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
 
         # Fails once, succeeds on second attempt
         llm = MockLLM(response="Fixed. Category: bugfix.", fail_count=1)
         analyzer = CommitAnalyzer(llm=llm, max_retries=2, retry_delay=0.01, rate_limit_delay=0)
-        result = asyncio.get_event_loop().run_until_complete(analyzer.analyze(FakeGitContext()))
+        result = await analyzer.analyze(FakeGitContext())
         assert result.ok is True
         assert llm.call_count == 2
 
-    def test_analyze_all_retries_exhausted(self):
+    async def test_analyze_all_retries_exhausted(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
 
         llm = MockLLM(fail_count=10)  # Always fails
         analyzer = CommitAnalyzer(llm=llm, max_retries=1, retry_delay=0.01, rate_limit_delay=0)
-        result = asyncio.get_event_loop().run_until_complete(analyzer.analyze(FakeGitContext()))
+        result = await analyzer.analyze(FakeGitContext())
         assert result.ok is False
         assert result.error is not None
         assert llm.call_count == 2  # initial + 1 retry
 
-    def test_analyze_batch(self, analyzer):
+    async def test_analyze_batch(self, analyzer):
         from semantiscan.core.llm.commentator import CommentatorStats
 
         commits = [
@@ -399,28 +396,24 @@ class TestCommitAnalyzer:
             FakeGitContext(commit_sha="bbb22222", message="feat: new API"),
             FakeGitContext(commit_sha="ccc33333", message="docs: update README"),
         ]
-        results, stats = asyncio.get_event_loop().run_until_complete(
-            analyzer.analyze_batch(commits)
-        )
+        results, stats = await analyzer.analyze_batch(commits)
         assert len(results) == 3
         assert all(r.ok for r in results)
         assert stats.commits_analyzed == 3
         assert stats.commits_cached == 0
         assert stats.total_llm_calls == 3
 
-    def test_analyze_batch_with_cache_hit(self, analyzer):
+    async def test_analyze_batch_with_cache_hit(self, analyzer):
         commits = [
             FakeGitContext(commit_sha="aaa11111", message="fix: typo"),
             FakeGitContext(commit_sha="aaa11111", message="fix: typo"),  # duplicate
         ]
-        results, stats = asyncio.get_event_loop().run_until_complete(
-            analyzer.analyze_batch(commits)
-        )
+        results, stats = await analyzer.analyze_batch(commits)
         assert len(results) == 2
         assert stats.commits_analyzed == 1
         assert stats.commits_cached == 1
 
-    def test_analyze_uses_prompt_manager(self):
+    async def test_analyze_uses_prompt_manager(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
 
         llm = MockLLM(response="feature analysis")
@@ -429,12 +422,12 @@ class TestCommitAnalyzer:
         pm.render.return_value = ("custom system", "custom user prompt")
 
         analyzer = CommitAnalyzer(llm=llm, prompt_manager=pm, rate_limit_delay=0)
-        result = asyncio.get_event_loop().run_until_complete(analyzer.analyze(FakeGitContext()))
+        result = await analyzer.analyze(FakeGitContext())
         assert result.ok is True
         pm.has_template.assert_called_once_with("commit_enrichment")
         pm.render.assert_called_once()
 
-    def test_analyze_falls_back_when_prompt_manager_fails(self):
+    async def test_analyze_falls_back_when_prompt_manager_fails(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
 
         llm = MockLLM(response="fallback analysis. bugfix")
@@ -443,10 +436,10 @@ class TestCommitAnalyzer:
         pm.render.side_effect = RuntimeError("Template broken")
 
         analyzer = CommitAnalyzer(llm=llm, prompt_manager=pm, rate_limit_delay=0)
-        result = asyncio.get_event_loop().run_until_complete(analyzer.analyze(FakeGitContext()))
+        result = await analyzer.analyze(FakeGitContext())
         assert result.ok is True  # Falls back to built-in
 
-    def test_provider_and_model_forwarded(self):
+    async def test_provider_and_model_forwarded(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
 
         llm = AsyncMock()
@@ -457,20 +450,20 @@ class TestCommitAnalyzer:
             model="gpt-4o-mini",
             rate_limit_delay=0,
         )
-        asyncio.get_event_loop().run_until_complete(analyzer.analyze(FakeGitContext()))
+        await analyzer.analyze(FakeGitContext())
         call_kwargs = llm.chat.call_args.kwargs
         assert call_kwargs["provider"] == "openai"
         assert call_kwargs["model"] == "gpt-4o-mini"
         assert call_kwargs["enable_rag"] is False
         assert call_kwargs["save_session"] is False
 
-    def test_enable_rag_always_false(self):
+    async def test_enable_rag_always_false(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
 
         llm = AsyncMock()
         llm.chat = AsyncMock(return_value="result. feature.")
         analyzer = CommitAnalyzer(llm=llm, rate_limit_delay=0)
-        asyncio.get_event_loop().run_until_complete(analyzer.analyze(FakeGitContext()))
+        await analyzer.analyze(FakeGitContext())
         assert llm.chat.call_args.kwargs["enable_rag"] is False
 
 
@@ -496,52 +489,45 @@ class TestChunkAnnotator:
     def chunk(self):
         return FakeProcessedChunk()
 
-    def test_annotate_single_chunk(self, annotator, chunk):
-        result = asyncio.get_event_loop().run_until_complete(annotator.annotate(chunk))
+    async def test_annotate_single_chunk(self, annotator, chunk):
+        result = await annotator.annotate(chunk)
         assert result.ok is True
         assert "Authenticates" in result.annotation
         assert result.from_cache is False
 
-    def test_annotate_caches_result(self, annotator, chunk):
-        loop = asyncio.get_event_loop()
-        r1 = loop.run_until_complete(annotator.annotate(chunk))
-        r2 = loop.run_until_complete(annotator.annotate(chunk))
+    async def test_annotate_caches_result(self, annotator, chunk):
+        r1 = await annotator.annotate(chunk)
+        r2 = await annotator.annotate(chunk)
         assert r2.from_cache is True
         assert annotator.llm.call_count == 1
 
-    def test_annotate_batch(self, annotator):
+    async def test_annotate_batch(self, annotator):
         chunks = [FakeProcessedChunk(id=f"chunk_{i}", content=f"code block {i}") for i in range(5)]
-        results, stats = asyncio.get_event_loop().run_until_complete(
-            annotator.annotate_batch(chunks)
-        )
+        results, stats = await annotator.annotate_batch(chunks)
         assert len(results) == 5
         assert all(r.ok for r in results)
         assert stats.chunks_annotated == 5
         assert stats.total_llm_calls == 5
 
-    def test_annotate_retry_on_failure(self):
+    async def test_annotate_retry_on_failure(self):
         from semantiscan.core.llm.commentator import ChunkAnnotator
 
         llm = MockLLM(response="Recovered annotation", fail_count=1)
         annotator = ChunkAnnotator(llm=llm, max_retries=2, retry_delay=0.01, rate_limit_delay=0)
-        result = asyncio.get_event_loop().run_until_complete(
-            annotator.annotate(FakeProcessedChunk())
-        )
+        result = await annotator.annotate(FakeProcessedChunk())
         assert result.ok is True
         assert llm.call_count == 2
 
-    def test_annotate_graceful_degradation(self):
+    async def test_annotate_graceful_degradation(self):
         from semantiscan.core.llm.commentator import ChunkAnnotator
 
         llm = MockLLM(fail_count=10)
         annotator = ChunkAnnotator(llm=llm, max_retries=0, retry_delay=0, rate_limit_delay=0)
-        result = asyncio.get_event_loop().run_until_complete(
-            annotator.annotate(FakeProcessedChunk())
-        )
+        result = await annotator.annotate(FakeProcessedChunk())
         assert result.ok is False
         assert result.error is not None
 
-    def test_annotate_content_truncated(self):
+    async def test_annotate_content_truncated(self):
         """Verify that long content is truncated before sending to LLM."""
         from semantiscan.core.llm.commentator import ChunkAnnotator
 
@@ -550,7 +536,7 @@ class TestChunkAnnotator:
         annotator = ChunkAnnotator(llm=llm, rate_limit_delay=0)
 
         chunk = FakeProcessedChunk(content="x" * 10000)
-        asyncio.get_event_loop().run_until_complete(annotator.annotate(chunk))
+        await annotator.annotate(chunk)
 
         # The user prompt should have truncated content
         call_args = llm.chat.call_args
@@ -558,7 +544,7 @@ class TestChunkAnnotator:
         # Content in prompt should be <= 4000 chars + template overhead
         assert len(user_msg) < 5000
 
-    def test_annotate_uses_prompt_manager(self):
+    async def test_annotate_uses_prompt_manager(self):
         from semantiscan.core.llm.commentator import ChunkAnnotator
 
         llm = MockLLM(response="pm annotation")
@@ -567,9 +553,7 @@ class TestChunkAnnotator:
         pm.render.return_value = ("sys prompt", "user prompt")
 
         annotator = ChunkAnnotator(llm=llm, prompt_manager=pm, rate_limit_delay=0)
-        result = asyncio.get_event_loop().run_until_complete(
-            annotator.annotate(FakeProcessedChunk())
-        )
+        result = await annotator.annotate(FakeProcessedChunk())
         assert result.ok is True
         pm.has_template.assert_called_once_with("chunk_annotation")
 
@@ -582,7 +566,7 @@ class TestChunkAnnotator:
 class TestCommentatorEvents:
     """Tests that commentator emits proper events."""
 
-    def test_commit_analysis_emits_events(self):
+    async def test_commit_analysis_emits_events(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
         from semantiscan.events import EventType
 
@@ -603,7 +587,7 @@ class TestCommentatorEvents:
 
         mod.emit = capture_emit
         try:
-            asyncio.get_event_loop().run_until_complete(analyzer.analyze(FakeGitContext()))
+            await analyzer.analyze(FakeGitContext())
         finally:
             mod.emit = original_emit
 
@@ -860,7 +844,7 @@ class TestCLICommentatorWiring:
 class TestRateLimiting:
     """Tests for rate limiting behavior."""
 
-    def test_analyzer_rate_limits(self):
+    async def test_analyzer_rate_limits(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
 
         llm = MockLLM(response="analysis. feature.")
@@ -868,24 +852,22 @@ class TestRateLimiting:
         analyzer = CommitAnalyzer(llm=llm, rate_limit_delay=0.05)
 
         t0 = time.monotonic()
-        loop = asyncio.get_event_loop()
-        loop.run_until_complete(analyzer.analyze(FakeGitContext(commit_sha="aaa")))
-        loop.run_until_complete(analyzer.analyze(FakeGitContext(commit_sha="bbb")))
+        await analyzer.analyze(FakeGitContext(commit_sha="aaa"))
+        await analyzer.analyze(FakeGitContext(commit_sha="bbb"))
         elapsed = time.monotonic() - t0
 
         # Second call should have been delayed by at least rate_limit_delay
         assert elapsed >= 0.04  # Allow small timing margin
 
-    def test_zero_rate_limit(self):
+    async def test_zero_rate_limit(self):
         from semantiscan.core.llm.commentator import CommitAnalyzer
 
         llm = MockLLM(response="fast. bugfix.")
         analyzer = CommitAnalyzer(llm=llm, rate_limit_delay=0)
 
         t0 = time.monotonic()
-        loop = asyncio.get_event_loop()
-        loop.run_until_complete(analyzer.analyze(FakeGitContext(commit_sha="aaa")))
-        loop.run_until_complete(analyzer.analyze(FakeGitContext(commit_sha="bbb")))
+        await analyzer.analyze(FakeGitContext(commit_sha="aaa"))
+        await analyzer.analyze(FakeGitContext(commit_sha="bbb"))
         elapsed = time.monotonic() - t0
 
         assert elapsed < 0.5  # Should be very fast without rate limiting
