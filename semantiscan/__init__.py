@@ -240,7 +240,8 @@ except ImportError:
 
 # Legacy data models
 try:
-    from semantiscan.data_models import Chunk, RetrievedChunk
+    from semantiscan.models.chunks import Chunk
+    from semantiscan.models.queries import RetrievedChunk
 
     __all__.extend(["Chunk", "RetrievedChunk"])
 except ImportError:

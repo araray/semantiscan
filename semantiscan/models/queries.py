@@ -8,12 +8,17 @@ These models represent the output of retrieval and RAG query operations:
 - :class:`RetrievalResult`: A single chunk returned by a retrieval strategy.
 - :class:`RetrievalBatch`: A batch of results with timing and diagnostic metadata.
 - :class:`QueryResult`: Complete RAG answer with sources and diagnostics.
+- :class:`RetrievedChunk`: Legacy Pydantic model for query pipeline results.
 
 This module is the single source of truth for retrieval data models.
 ``models/retrieval.py`` is a deprecated shim that re-exports from here.
 
 All models support serialization to dict/JSON and are designed for both
 library consumers and CLI output formatting.
+
+.. versionchanged:: 0.34.0
+   ``RetrievedChunk`` was moved here from ``semantiscan.data_models``
+   (IP-AUDIT-0024).
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Appendix D (Data Models Reference)
@@ -25,6 +30,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+
+from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
 # Retrieval method enum
@@ -483,3 +490,99 @@ class QueryResult:
     def source_count(self) -> int:
         """Number of source attributions."""
         return len(self.sources)
+
+
+# ---------------------------------------------------------------------------
+# RetrievedChunk — Pydantic model for query pipeline results
+# ---------------------------------------------------------------------------
+
+
+class RetrievedChunk(BaseModel):
+    """
+    A chunk retrieved from the vector database during query processing.
+
+    This data structure is designed for easy consumption by llmchat, allowing
+    it to either:
+
+    1. Concatenate chunks into a context_str
+    2. Map chunks into explicitly_staged_items for llmcore.chat()
+
+    .. versionchanged:: 0.34.0
+       Moved from ``semantiscan.data_models`` to ``semantiscan.models.queries``.
+    """
+
+    content: str = Field(..., description="The chunk's text content")
+
+    file_path: str = Field(..., description="Source file path for the chunk")
+
+    start_line: int = Field(
+        default=0, description="Starting line number in the source file (0 if unavailable)"
+    )
+
+    end_line: int = Field(
+        default=0, description="Ending line number in the source file (0 if unavailable)"
+    )
+
+    score: float = Field(
+        default=0.0, description="Relevance/similarity score from retrieval (0.0-1.0 range typical)"
+    )
+
+    # Additional metadata that might be useful
+    chunk_type: str | None = Field(
+        default=None, description="Type of chunk (e.g., 'function', 'class', 'text')"
+    )
+
+    language: str | None = Field(default=None, description="Programming language of the chunk")
+
+    repo_name: str | None = Field(default=None, description="Repository name if available")
+
+    commit_hash: str | None = Field(default=None, description="Git commit hash if available")
+
+    def to_context_string(self, include_source_info: bool = True) -> str:
+        """
+        Convert this chunk to a formatted context string for LLM prompts.
+
+        Args:
+            include_source_info: Whether to include source file and line info
+
+        Returns:
+            Formatted string suitable for inclusion in LLM context
+
+        Example output::
+
+            [Source: auth.py:10-15, relevance: 0.95]
+            def authenticate(user, password):
+                return check_credentials(user, password)
+        """
+        parts = []
+
+        if include_source_info:
+            source_info = f"[Source: {self.file_path}"
+            if self.start_line > 0:
+                if self.end_line > self.start_line:
+                    source_info += f":{self.start_line}-{self.end_line}"
+                else:
+                    source_info += f":{self.start_line}"
+            if self.score > 0:
+                source_info += f", relevance: {self.score:.2f}"
+            source_info += "]"
+            parts.append(source_info)
+
+        parts.append(self.content)
+
+        return "\n".join(parts)
+
+    class Config:
+        """Pydantic configuration."""
+
+        json_schema_extra = {
+            "example": {
+                "content": "def authenticate(user, password):\n    return True",
+                "file_path": "auth.py",
+                "start_line": 10,
+                "end_line": 11,
+                "score": 0.95,
+                "chunk_type": "function",
+                "language": "python",
+            }
+        }

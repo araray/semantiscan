@@ -23,7 +23,7 @@ import warnings
 from typing import Any
 
 from semantiscan.config_models import AppConfig
-from semantiscan.data_models import RetrievedChunk
+from semantiscan.models.queries import RetrievedChunk
 from semantiscan.pipelines.query_formatting import (
     format_error_response,
     format_response_json,
@@ -145,7 +145,7 @@ def _build_adapters_from_config(config: AppConfig, llmcore_instance: Any) -> tup
 
 def _result_to_chunk(result: Any) -> RetrievedChunk:
     """Convert a :class:`~semantiscan.models.queries.RetrievalResult` to
-    the legacy :class:`~semantiscan.data_models.RetrievedChunk`.
+    the legacy :class:`~semantiscan.models.queries.RetrievedChunk`.
 
     This preserves backward compatibility for callers that depend on
     ``RetrievedChunk`` fields (``file_path``, ``start_line``, etc.).

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from semantiscan.adapters.embedding import EmbeddingAdapter
     from semantiscan.adapters.storage import StorageAdapter
 
-from semantiscan.data_models import Chunk
+from semantiscan.models.chunks import Chunk
 
 from .state import IndexStateManager
 

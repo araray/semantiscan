@@ -34,7 +34,7 @@ from semantiscan.api import _build_prompt_with_vars, _rewrite_query
 # _build_prompt_with_vars
 # =========================================================================
 
-version_to_test = "0.33.1"
+version_to_test = "0.34.0"
 
 
 class TestBuildPromptWithVars:

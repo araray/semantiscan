@@ -7,7 +7,7 @@ import toml
 import yaml
 
 # Import base data model
-from semantiscan.data_models import Chunk
+from semantiscan.models.chunks import Chunk
 
 # Import fallback strategy
 from .agnostic_strategy import chunk_as_whole_file

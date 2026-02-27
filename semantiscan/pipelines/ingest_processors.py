@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from semantiscan.core.chunking.engine import ChunkingEngine
-from semantiscan.data_models import Chunk
+from semantiscan.models.chunks import Chunk
 
 try:
     from rich.progress import Progress, TaskID

@@ -8,7 +8,7 @@ from typing import Any
 import chromadb
 
 # Import the data model
-from semantiscan.data_models import Chunk
+from semantiscan.models.chunks import Chunk
 
 logger = logging.getLogger(__name__)
 

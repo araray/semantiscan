@@ -27,7 +27,7 @@ except ImportError:
     )
 
 # Import base data model
-from semantiscan.data_models import Chunk
+from semantiscan.models.chunks import Chunk
 
 logger = logging.getLogger(__name__)
 

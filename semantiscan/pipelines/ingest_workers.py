@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from semantiscan.core.embedding.manager import EmbeddingManager
 from semantiscan.core.metadata.store_client import MetadataStoreClient
-from semantiscan.data_models import Chunk
+from semantiscan.models.chunks import Chunk
 
 if TYPE_CHECKING:
     from semantiscan.core.vector_db.chromadb_client import ChromaDBClient

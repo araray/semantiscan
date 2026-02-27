@@ -10,7 +10,7 @@ from semantiscan.config_models import ChunkingConfig
 from semantiscan.core.chunking.strategies.agnostic_strategy import agnostic_strategy_map
 from semantiscan.core.chunking.strategies.antlr_strategy import chunk_with_antlr
 from semantiscan.core.chunking.strategies.format_strategy import format_strategy_map
-from semantiscan.data_models import Chunk
+from semantiscan.models.chunks import Chunk
 
 logger = logging.getLogger(__name__)
 

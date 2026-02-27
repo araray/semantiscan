@@ -1,15 +1,59 @@
 # semantiscan/models/chunks.py
 """
-Chunk data models for Phase 5 advanced chunking.
+Chunk data models for semantiscan.
 
-These models provide enhanced metadata for tree-sitter based
-chunking, including AST information, hierarchical relationships,
-and detailed source location tracking.
+This module is the single source of truth for chunk-related data models:
+
+- :class:`Chunk`: Generic chunk of text with id/content/metadata (Pydantic).
+  Used throughout the chunking and ingestion pipelines.
+- :class:`ChunkMetadata`: Rich metadata for a processed chunk (dataclass).
+- :class:`ProcessedChunk`: A chunk with full metadata and optional embedding
+  (dataclass).  Primary output of tree-sitter based chunking.
+- :class:`HierarchicalChunk`: Chunk with parent-child relationships
+  (dataclass).
+
+.. versionchanged:: 0.34.0
+   ``Chunk`` was moved here from ``semantiscan.data_models`` (IP-AUDIT-0024).
+   The old import path still works but emits a :class:`DeprecationWarning`.
 """
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Optional
+
+from pydantic import BaseModel, Field
+
+# =========================================================================
+# Chunk — generic chunk (Pydantic)
+# =========================================================================
+
+
+class Chunk(BaseModel):
+    """
+    A chunk of text extracted from a source file.
+
+    This is the primary data structure for ingestion pipeline processing.
+    Chunks are created by chunking strategies and stored in the vector database.
+
+    .. versionchanged:: 0.34.0
+       Moved from ``semantiscan.data_models`` to ``semantiscan.models.chunks``.
+    """
+
+    id: str = Field(
+        ...,
+        description="Unique identifier for the chunk (e.g., filepath:start_line:end_line or hash)",
+    )
+
+    content: str = Field(..., description="The actual text content of the chunk")
+
+    metadata: dict[str, Any] = Field(
+        default_factory=dict, description="Metadata associated with the chunk"
+    )
+
+
+# =========================================================================
+# ChunkType, ChunkMetadata, ProcessedChunk, HierarchicalChunk — dataclasses
+# =========================================================================
 
 
 class ChunkType(str, Enum):
