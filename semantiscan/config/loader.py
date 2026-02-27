@@ -163,10 +163,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_context_tokens": 0,  # Max tokens for assembled context (0 = no limit)
     },
     # Logging configuration
+    # Keys align with LoggingConfig Pydantic model fields.
     "logging": {
-        "level": "INFO",  # Log level
+        "level": "INFO",  # Legacy alias (kept for backward compat)
         "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        "file": None,  # Log file path (None = console only)
+        "file": None,  # Legacy alias (kept for backward compat)
+        # Pydantic-aligned keys (IP-AUDIT-0002):
+        "log_level_console": "INFO",
+        "log_file_enabled": False,
+        "log_directory": "./semantiscan_logs",
+        "log_filename_template": "semantiscan_{timestamp:%Y%m%d_%H%M%S}.log",
+        "log_level_file": "DEBUG",
+        "log_format": "%(asctime)s [%(levelname)-8s] %(name)-30s - %(message)s (%(filename)s:%(lineno)d)",
     },
     # Cache configuration
     "cache": {

@@ -205,10 +205,9 @@ class VectorStoreProtocolShim:
     ) -> list[dict[str, Any]]:
         """Get documents by ID.
 
-        Not all backends support direct ID-based retrieval.  This method
-        delegates to ``get_documents`` if the adapter exposes it, otherwise
-        falls back to ``get_collection_stats`` for a capability check and
-        raises ``NotImplementedError`` with a clear message.
+        Delegates to the adapter's ``get_documents`` (plural), falling back
+        to ``get_document`` (singular, iterated) if only the latter exists.
+        Raises :class:`NotImplementedError` when neither is available.
 
         Args:
             collection: Collection to fetch from.
@@ -219,21 +218,44 @@ class VectorStoreProtocolShim:
 
         Raises:
             NotImplementedError: If the backend does not support
-                ID-based retrieval.
+                ID-based retrieval via either method.
         """
+        # Strategy 1: plural get_documents
         if hasattr(self._adapter, "get_documents"):
             return self._adapter.get_documents(collection, ids)
-        # IP-AUDIT-0005: permanent limitation for some backends
+
+        # Strategy 2: singular get_document iterated (IP-AUDIT-0005 fallback)
+        if hasattr(self._adapter, "get_document"):
+            results: list[dict[str, Any]] = []
+            for doc_id in ids:
+                try:
+                    doc = self._adapter.get_document(collection, doc_id)
+                    if doc is not None:
+                        results.append(
+                            {
+                                "id": doc.get("id", doc_id) if isinstance(doc, dict) else doc_id,
+                                "document": doc.get("document", "")
+                                if isinstance(doc, dict)
+                                else "",
+                                "metadata": doc.get("metadata", {})
+                                if isinstance(doc, dict)
+                                else {},
+                            }
+                        )
+                except Exception as e:
+                    logger.debug("get_document(%s) failed, skipping: %s", doc_id, e)
+            return results
+
         logger.warning(
             "get() not supported by this storage adapter (%s). "
             "Document-by-ID retrieval requires a backend that exposes "
-            "get_documents() (e.g., ChromaDB).",
+            "get_documents() or get_document() (e.g., ChromaDB).",
             type(self._adapter).__name__,
         )
         raise NotImplementedError(
             f"The storage adapter {type(self._adapter).__name__} does not "
-            f"support get_documents(). Use a backend with native ID-based "
-            f"retrieval (e.g., ChromaDB) for this operation."
+            f"support get_documents() or get_document(). Use a backend with "
+            f"native ID-based retrieval (e.g., ChromaDB) for this operation."
         )
 
     async def count(self, collection: str) -> int:

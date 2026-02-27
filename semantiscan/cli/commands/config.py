@@ -45,7 +45,7 @@ def config_show(ctx, section):
         data = cfg
 
     if ctx.json_output:
-        console.print(json.dumps(data, indent=2, default=str))
+        click.echo(json.dumps(data, indent=2, default=str))
         return
 
     import toml

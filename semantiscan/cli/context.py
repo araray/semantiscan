@@ -169,6 +169,11 @@ class GlobalContext:
         """LLM adapter (lazy, via llmcore)."""
         return self._get_adapters()["llm"]
 
+    @property
+    def tokenizer(self) -> Any:
+        """Tokenizer adapter (lazy, via llmcore or standalone fallback)."""
+        return self._get_adapters()["tokenizer"]
+
     # -------------------------------------------------------------------------
     # Config helpers
     # -------------------------------------------------------------------------
@@ -390,15 +395,18 @@ class GlobalContext:
     def _configure_stdlib_logging(self) -> None:
         """Fallback logging setup using stdlib when llmcore is unavailable.
 
-        Reads from the semantiscan dict config ``logging`` section
-        (IP-AUDIT-0002: wire log_level_console, log_file_enabled,
-        log_directory, log_filename_template, log_level_file).
+        Reads from the semantiscan dict config ``logging`` section.
+        Uses Pydantic-aligned field names (``log_level_console``,
+        ``log_file_enabled``, ``log_directory``, ``log_filename_template``,
+        ``log_level_file``, ``log_format``) with fallback to legacy aliases
+        (``level``, ``file``, ``format``) for backward compatibility.
         """
+        import datetime
         import os
 
         log_cfg = self.config.get("logging", {})
 
-        # Resolve console level: CLI flags > config > default
+        # -- Console level: CLI flags > log_level_console > legacy "level" > default
         if self.verbose >= 2:
             console_level = "DEBUG"
         elif self.verbose == 1:
@@ -406,31 +414,65 @@ class GlobalContext:
         elif self.quiet:
             console_level = "WARNING"
         else:
-            console_level = log_cfg.get("level", "INFO")
+            console_level = log_cfg.get("log_level_console", log_cfg.get("level", "INFO"))
 
         root = logging.getLogger()
         root.setLevel(logging.DEBUG)  # Let handlers filter
 
-        # Console handler
+        # -- Console handler
         if not self.quiet:
-            fmt = log_cfg.get("format", "%(asctime)s [%(levelname)-8s] %(name)s - %(message)s")
+            fmt = log_cfg.get(
+                "log_format",
+                log_cfg.get("format", "%(asctime)s [%(levelname)-8s] %(name)s - %(message)s"),
+            )
             handler = logging.StreamHandler()
             handler.setLevel(getattr(logging, console_level.upper(), logging.INFO))
             handler.setFormatter(logging.Formatter(fmt))
             root.addHandler(handler)
 
-        # File handler (if configured)
-        log_file = log_cfg.get("file")
-        if log_file:
+        # -- File handler
+        # Priority: log_file_enabled + log_directory + log_filename_template,
+        # falling back to legacy "file" key for backward compat.
+        file_enabled = log_cfg.get("log_file_enabled", False)
+        legacy_file = log_cfg.get("file")
+
+        if file_enabled or legacy_file:
             try:
-                log_dir = os.path.dirname(log_file)
-                if log_dir:
+                if legacy_file and not file_enabled:
+                    # Legacy path: explicit file= key
+                    log_file_path = legacy_file
+                else:
+                    # Pydantic-aligned path: directory + template
+                    log_dir = log_cfg.get("log_directory", "./semantiscan_logs")
+                    template = log_cfg.get(
+                        "log_filename_template",
+                        "semantiscan_{timestamp:%Y%m%d_%H%M%S}.log",
+                    )
+                    # Expand ~ and resolve
+                    log_dir = os.path.expanduser(log_dir)
                     os.makedirs(log_dir, exist_ok=True)
-                fh = logging.FileHandler(log_file)
-                fh.setLevel(logging.DEBUG)
-                fmt = log_cfg.get("format", "%(asctime)s [%(levelname)-8s] %(name)s - %(message)s")
-                fh.setFormatter(logging.Formatter(fmt))
+                    # Render the template with a timestamp variable
+                    filename = template.format(timestamp=datetime.datetime.now())
+                    log_file_path = os.path.join(log_dir, filename)
+
+                # Ensure parent dir exists
+                parent = os.path.dirname(log_file_path)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+
+                file_level = log_cfg.get("log_level_file", "DEBUG")
+                file_fmt = log_cfg.get(
+                    "log_format",
+                    log_cfg.get(
+                        "format",
+                        "%(asctime)s [%(levelname)-8s] %(name)s - %(message)s",
+                    ),
+                )
+                fh = logging.FileHandler(log_file_path)
+                fh.setLevel(getattr(logging, file_level.upper(), logging.DEBUG))
+                fh.setFormatter(logging.Formatter(file_fmt))
                 root.addHandler(fh)
+                logger.debug("File logging enabled: %s (level=%s)", log_file_path, file_level)
             except Exception as e:
                 logger.debug("Could not configure file logging: %s", e)
 

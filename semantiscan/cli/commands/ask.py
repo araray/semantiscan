@@ -329,6 +329,7 @@ async def _run_ask(
             metadata_store=metadata_store,
             context_buffer=_context_buffer,
             max_context_tokens=_max_ctx_tokens if _max_ctx_tokens > 0 else None,
+            tokenizer=getattr(ctx, "tokenizer", None),
         )
 
     # Clean up metadata store

@@ -497,6 +497,7 @@ async def ask(
     metadata_store: Any | None = None,
     context_buffer: int | None = None,
     max_context_tokens: int | None = None,
+    tokenizer: Any | None = None,
 ) -> QueryResult:
     """RAG-powered Q&A about your codebase.
 
@@ -531,7 +532,13 @@ async def ask(
             When set together with *max_context_tokens*, the effective
             budget is ``max_context_tokens - context_buffer``.
         max_context_tokens: Maximum tokens available for the assembled
-            context.  When *None* (default), no truncation is applied.
+            context.  When ``0`` or ``None``, the function attempts
+            auto-detection from the LLM's context window (via
+            ``llm.get_context_window()`` if available), falling back
+            to no truncation if detection fails.
+        tokenizer: Optional tokenizer implementing ``count_tokens(str) → int``.
+            When provided, used for accurate token counting during context
+            truncation.  Falls back to a ``len(text) // 4`` heuristic.
 
     Returns:
         QueryResult with answer, sources, and diagnostics.
@@ -590,7 +597,23 @@ async def ask(
     # context_buffer as the safety margin (IP-AUDIT-0002).
     effective_buffer = context_buffer if context_buffer is not None else 200
 
-    if max_context_tokens is not None and max_context_tokens > 0:
+    # Auto-detect max_context_tokens from LLM when not explicitly set.
+    effective_max_ctx = max_context_tokens
+    if not effective_max_ctx or effective_max_ctx <= 0:
+        if hasattr(llm, "get_context_window"):
+            try:
+                ctx_window = llm.get_context_window()
+                if ctx_window and ctx_window > 0:
+                    effective_max_ctx = ctx_window
+                    logger.debug(
+                        "Auto-detected context window: %d tokens (buffer=%d)",
+                        ctx_window,
+                        effective_buffer,
+                    )
+            except Exception as e:
+                logger.debug("Context window auto-detection failed: %s", e)
+
+    if effective_max_ctx is not None and effective_max_ctx > 0:
         from .pipelines.query_formatting import truncate_context_to_token_limit
 
         # Build chunk dicts in the format expected by the truncation fn
@@ -608,14 +631,21 @@ async def ask(
                 }
             )
 
-        # Heuristic token estimator (≈4 chars/token)
-        def _estimate_tokens(text: str) -> int:
-            return len(text) // 4
+        # Build token estimator: prefer explicit tokenizer, fallback to heuristic
+        if tokenizer is not None and hasattr(tokenizer, "count_tokens"):
+
+            def _estimate_tokens(text: str) -> int:
+                return tokenizer.count_tokens(text)
+
+        else:
+            # Heuristic token estimator (≈4 chars/token)
+            def _estimate_tokens(text: str) -> int:
+                return len(text) // 4
 
         used_chunks, context_text = truncate_context_to_token_limit(
             chunks_with_metadata=_chunk_dicts,
             token_estimator=_estimate_tokens,
-            token_limit=max_context_tokens,
+            token_limit=effective_max_ctx,
             show_sources_in_text=True,
             buffer_tokens=effective_buffer,
         )
@@ -638,7 +668,7 @@ async def ask(
                 "Context truncated: %d/%d chunks used (budget=%d tokens, buffer=%d tokens)",
                 len(used_chunks),
                 len(batch.results),
-                max_context_tokens,
+                effective_max_ctx,
                 effective_buffer,
             )
     else:
@@ -1034,6 +1064,9 @@ def ask_sync(
     template_vars: dict[str, str] | None = None,
     rewrite_query: bool = False,
     metadata_store: Any | None = None,
+    context_buffer: int | None = None,
+    max_context_tokens: int | None = None,
+    tokenizer: Any | None = None,
 ) -> QueryResult:
     """Synchronous wrapper for :func:`ask`.
 
@@ -1062,6 +1095,9 @@ def ask_sync(
             template_vars=template_vars,
             rewrite_query=rewrite_query,
             metadata_store=metadata_store,
+            context_buffer=context_buffer,
+            max_context_tokens=max_context_tokens,
+            tokenizer=tokenizer,
         )
     )
 

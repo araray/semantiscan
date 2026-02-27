@@ -382,15 +382,23 @@ class LLMCoreVectorStoreAdapter:
     ) -> list[dict[str, Any]]:
         """Get vectors by ID.
 
+        Tries three strategies in order:
+
+        1. ``get_documents(ids, ...)`` — plural batch method (e.g. custom backends).
+        2. ``get_document(id, ...)``  — singular method (e.g. pgvector_enhanced)
+           iterated per ID.
+        3. Raises :class:`NotImplementedError` when neither is available.
+
         Returns:
-            List of result dicts. Missing IDs are skipped.
+            List of result dicts.  Missing IDs are skipped.
 
         Raises:
             StorageError: If retrieval fails.
+            NotImplementedError: If the backend supports neither retrieval path.
         """
         try:
-            # Try the get_documents method if available
             vs = self._vector_storage
+            # Strategy 1: plural get_documents()
             if hasattr(vs, "get_documents"):
                 docs = await vs.get_documents(ids, collection_name=collection)
                 return [
@@ -401,22 +409,33 @@ class LLMCoreVectorStoreAdapter:
                     }
                     for doc in docs
                 ]
-            else:
-                # The underlying vector storage does not expose a
-                # get_documents() method.  There is no reliable
-                # general-purpose fallback through similarity_search
-                # (ID ≠ metadata, zero-vector hacks are backend-
-                # specific), so we raise explicitly rather than
-                # silently returning an empty list — which would
-                # cause callers to incorrectly believe the documents
-                # do not exist.
-                raise NotImplementedError(
-                    "The current vector storage backend does not support "
-                    "get_documents().  ID-based document retrieval requires a "
-                    "backend that exposes this method (e.g. ChromaDB ≥ 0.4, "
-                    "pgvector_enhanced).  Requested IDs: "
-                    f"{ids[:5]}{'...' if len(ids) > 5 else ''}"
-                )
+
+            # Strategy 2: singular get_document() iterated (IP-AUDIT-0005 fallback)
+            if hasattr(vs, "get_document"):
+                results: list[dict[str, Any]] = []
+                for doc_id in ids:
+                    try:
+                        doc = await vs.get_document(doc_id, collection_name=collection)
+                        if doc is not None:
+                            results.append(
+                                {
+                                    "id": doc.id if hasattr(doc, "id") else doc_id,
+                                    "document": doc.content if hasattr(doc, "content") else "",
+                                    "metadata": doc.metadata if hasattr(doc, "metadata") else {},
+                                }
+                            )
+                    except Exception as e:
+                        logger.debug("get_document(%s) failed, skipping: %s", doc_id, e)
+                return results
+
+            # Strategy 3: no capability — raise explicitly
+            raise NotImplementedError(
+                "The current vector storage backend does not support "
+                "get_documents() or get_document().  ID-based document "
+                "retrieval requires a backend that exposes one of these "
+                "methods (e.g. ChromaDB ≥ 0.4, pgvector_enhanced).  "
+                f"Requested IDs: {ids[:5]}{'...' if len(ids) > 5 else ''}"
+            )
 
         except NotImplementedError:
             raise  # Capability gap — propagate without wrapping.
@@ -726,6 +745,47 @@ class LLMCoreLLMAdapter:
                 cause=e,
                 details={"provider": provider, "model": model},
             ) from e
+
+    def get_context_window(self) -> int | None:
+        """Return the active model's context window size in tokens.
+
+        Queries llmcore's provider for the model's maximum context length.
+        Returns ``None`` if the information is unavailable.
+
+        This powers ``max_context_tokens`` auto-detection in
+        :func:`~semantiscan.api.ask`.
+        """
+        try:
+            # Try get_provider_details → max_context_length
+            if hasattr(self._llmcore, "get_provider_details"):
+                details = self._llmcore.get_provider_details(self._default_provider)
+                if hasattr(details, "max_context_length") and details.max_context_length:
+                    return int(details.max_context_length)
+
+            # Try provider.get_max_context_length(model)
+            if hasattr(self._llmcore, "_provider_manager"):
+                pm = self._llmcore._provider_manager
+                provider_name = self._default_provider
+                if provider_name and hasattr(pm, "get_provider"):
+                    prov = pm.get_provider(provider_name)
+                    model = self._default_model
+                    if hasattr(prov, "get_max_context_length"):
+                        ctx_len = prov.get_max_context_length(model)
+                        if ctx_len and ctx_len > 0:
+                            return int(ctx_len)
+
+            # Try model cards if available
+            if hasattr(self._llmcore, "get_model_card"):
+                card = self._llmcore.get_model_card(
+                    self._default_model, provider=self._default_provider
+                )
+                if card and hasattr(card, "context") and card.context:
+                    return int(card.context.max_input_tokens)
+
+        except Exception as e:
+            logger.debug("Could not detect context window: %s", e)
+
+        return None
 
 
 # =============================================================================
