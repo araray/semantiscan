@@ -309,7 +309,7 @@ async def _run_ask(
             from ...core.metadata.store_client import MetadataStoreClient
 
             _ms_cfg = ctx.config.get("metadata_store", {})
-            _db_path = _ms_cfg.get("db_path")
+            _db_path = _ms_cfg.get("path") or _ms_cfg.get("db_path")
             if _db_path:
                 from pathlib import Path as _MPath
 

@@ -67,6 +67,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "vector_weight": 0.7,  # Weight for vector similarity
         "context_window": 2,  # Number of surrounding chunks to include
         "enrich_with_external_metadata": False,  # Enrich results with metadata store
+        # Strategy tuning (IP-AUDIT-0017: read by cli/context.py via _cfg())
+        "strategy": "dense",  # dense | sparse | hybrid | hyde | multi_query
+        "hybrid_dense_weight": 0.5,  # Weight for dense (vector) in hybrid [0.0–1.0]
+        "hyde_num_hypothetical_docs": 1,  # HyDE: number of hypothetical documents
+        "multiquery_num_queries": 3,  # Multi-query: number of reformulated queries
     },
     # Indexing configuration
     "indexing": {
@@ -184,12 +189,24 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "directory": "~/.cache/semantiscan",  # Cache directory
         "max_size_mb": 500,  # Maximum cache size
         "ttl_hours": 168,  # Cache TTL (1 week)
+        # Granular cache controls (IP-AUDIT-0017: read by cli/context.py via _cfg())
+        "embedding_cache_enabled": False,  # Enable dedicated embedding cache
+        "embedding_cache_path": "",  # Embedding cache SQLite path
+        "embedding_cache_max_entries": 100000,  # Max entries in embedding cache
+        "query_cache_enabled": False,  # Enable query result cache
+        "query_cache_ttl_seconds": 300,  # Query cache TTL in seconds
+        "query_cache_max_entries": 256,  # Max cached queries
     },
     # Metadata store configuration (Phase 2)
     "metadata_store": {
         "enable": False,  # Enable external metadata store
-        "db_path": None,  # SQLite database path (None = disabled)
+        "path": None,  # Canonical SQLite path (IP-AUDIT-0017: read by context.py)
+        "db_path": None,  # Legacy alias for 'path' (backward compat)
         "ingestion_log_table_name": "ingestion_log",  # Table for ingestion logs
+    },
+    # Output display settings (IP-AUDIT-0017: read by cli/context.py)
+    "output": {
+        "show_sources": True,  # Show source chunk references in answers
     },
     # Ingestion pipeline configuration (Phases 1-3)
     "ingestion": {
@@ -299,6 +316,23 @@ def validate_config(config: dict[str, Any]) -> list[str]:
                 errors.append(f"bm25_weight must be between 0.0 and 1.0, got {bm25}")
             if not (0.0 <= vector <= 1.0):
                 errors.append(f"vector_weight must be between 0.0 and 1.0, got {vector}")
+        # Strategy tuning validation (IP-AUDIT-0017)
+        valid_strategies = {"dense", "sparse", "hybrid", "hyde", "multi_query"}
+        strategy = r.get("strategy")
+        if strategy is not None and strategy not in valid_strategies:
+            errors.append(
+                f"Invalid retrieval strategy: {strategy!r}. "
+                f"Must be one of: {', '.join(sorted(valid_strategies))}"
+            )
+        hdw = r.get("hybrid_dense_weight")
+        if hdw is not None and not (0.0 <= hdw <= 1.0):
+            errors.append(f"hybrid_dense_weight must be between 0.0 and 1.0, got {hdw}")
+        hyde_n = r.get("hyde_num_hypothetical_docs")
+        if hyde_n is not None and hyde_n < 1:
+            errors.append(f"hyde_num_hypothetical_docs must be >= 1, got {hyde_n}")
+        mq_n = r.get("multiquery_num_queries")
+        if mq_n is not None and mq_n < 1:
+            errors.append(f"multiquery_num_queries must be >= 1, got {mq_n}")
 
     # Validate indexing
     if "indexing" in config:

@@ -109,6 +109,7 @@ class TestDefaultConfig:
             "cache",
             "metadata_store",
             "ingestion",
+            "output",
         }
         assert expected_sections == set(default_config.keys())
 

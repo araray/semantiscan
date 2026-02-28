@@ -275,7 +275,14 @@ class TestGlobalContext:
 
     def test_default_strategy(self):
         ctx = GlobalContext()
-        assert ctx.default_strategy in ("vector", "hybrid", "hyde", "multi_query")
+        assert ctx.default_strategy in (
+            "dense",
+            "sparse",
+            "vector",
+            "hybrid",
+            "hyde",
+            "multi_query",
+        )
 
     def test_standalone_adapters(self):
         """Standalone fallback provides all four adapter keys."""
