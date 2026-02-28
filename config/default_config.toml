@@ -1,0 +1,559 @@
+# =============================================================================
+# Semantiscan — Default Configuration
+# =============================================================================
+#
+# This file documents EVERY semantiscan-specific configuration key with its
+# default value.  Copy it to one of the following locations and customise:
+#
+#   1. Project-local:  ./semantiscan.toml
+#   2. User-global:    ~/.config/semantiscan/config.toml
+#   3. Pointed to via: SEMANTISCAN_CONFIG environment variable
+#
+# When used within the llmcore/confy unified configuration, nest the entire
+# file contents under a [semantiscan] table:
+#
+#   [semantiscan.chunking]
+#   chunk_size = 1500
+#   ...
+#
+# Key naming: This file uses the runtime dict names (DEFAULT_CONFIG).
+# Pydantic aliases (AppConfig) are also accepted and normalised
+# automatically — see the note at the end of each section where aliases
+# differ.
+#
+# Reference:
+#   - semantiscan/config/loader.py  (DEFAULT_CONFIG)
+#   - semantiscan/config_models.py  (AppConfig Pydantic models)
+#   - SEMANTISCAN_AUDIT_REPORT.md   (IP-AUDIT-0002, IP-AUDIT-0017)
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# [chunking]  —  Text chunking / splitting configuration
+# -----------------------------------------------------------------------------
+# Controls how source code and documents are split into chunks for embedding.
+# Pydantic model: ChunkingConfig
+[chunking]
+
+# Target chunk size in tokens.
+chunk_size = 1500
+
+# Number of overlapping tokens between adjacent chunks.
+chunk_overlap = 200
+
+# Minimum chunk size in tokens (chunks smaller than this are merged).
+min_chunk_size = 100
+
+# Maximum chunk size in tokens (hard upper limit).
+max_chunk_size = 4000
+
+# Chunking strategy: "recursive" | "semantic" | "ast"
+# AppConfig alias: default_strategy
+strategy = "recursive"
+
+# Respect code boundaries (functions, classes) when splitting.
+respect_boundaries = true
+
+# Include file path and line number metadata in each chunk.
+include_metadata = true
+
+# --- Advanced chunking (AppConfig-only fields) ---
+# These are typically set via the Pydantic model; include them here
+# for completeness.  They are accepted in TOML and normalised.
+
+# Enable contextual chunking (adds surrounding context to each chunk).
+# contextual_enabled = false
+
+# Batch size for contextual chunking LLM calls.
+# contextual_batch_size = 10
+
+# Enable hierarchical chunking (parent-child chunk relationships).
+# hierarchical_enabled = false
+
+# Max depth for hierarchical chunking.
+# hierarchical_max_depth = 3
+
+# Include parent chunk context in child chunks.
+# include_parent_context = false
+
+# Enable late chunking (post-embedding token-level splitting).
+# late_chunking_enabled = false
+
+# Max tokens per segment for late chunking.
+# late_chunking_max_tokens_per_segment = 512
+
+# Overlap tokens between late chunking segments.
+# late_chunking_segment_overlap = 64
+
+# Minimum token count for a late chunk.
+# late_chunking_min_chunk_tokens = 32
+
+# Fall back to standard chunking if late chunking fails.
+# late_chunking_fallback_to_standard = true
+
+
+# -----------------------------------------------------------------------------
+# [retrieval]  —  Search and retrieval configuration
+# -----------------------------------------------------------------------------
+# Controls how chunks are retrieved in response to queries.
+# Pydantic model: RetrievalConfig
+[retrieval]
+
+# Number of top results to retrieve.
+top_k = 10
+
+# Minimum similarity score threshold (results below are discarded).
+# AppConfig alias: min_score
+similarity_threshold = 0.5
+
+# Enable post-retrieval reranking for improved precision.
+rerank = false
+
+# Cross-encoder model for reranking (null = auto-select best available).
+# Example: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+# rerank_model =
+
+# Enable hybrid (vector + BM25 keyword) search.
+# AppConfig alias: enable_hybrid_search
+hybrid_search = true
+
+# Weight for BM25 keyword component in hybrid search [0.0–1.0].
+bm25_weight = 0.3
+
+# Weight for vector similarity component in hybrid search [0.0–1.0].
+vector_weight = 0.7
+
+# Number of surrounding chunks to include as context.
+context_window = 2
+
+# Enrich retrieval results with metadata from the external metadata store.
+# Requires [metadata_store].enable = true.
+enrich_with_external_metadata = false
+
+# Retrieval strategy: "dense" | "sparse" | "hybrid" | "hyde" | "multi_query"
+strategy = "dense"
+
+# Weight for the dense (vector) component in hybrid retrieval [0.0–1.0].
+# Only used when strategy = "hybrid".
+hybrid_dense_weight = 0.5
+
+# Number of hypothetical documents to generate for HyDE retrieval.
+# Only used when strategy = "hyde".
+hyde_num_hypothetical_docs = 1
+
+# Number of reformulated queries for multi-query retrieval.
+# Only used when strategy = "multi_query".
+multiquery_num_queries = 3
+
+# Aggregation method for multi-query results: "average" | "max" | "rrf"
+# multiquery_aggregation = "rrf"
+
+
+# -----------------------------------------------------------------------------
+# [indexing]  —  Document indexing configuration
+# -----------------------------------------------------------------------------
+# Controls how files are discovered, filtered, and batched for embedding.
+[indexing]
+
+# Number of documents to embed per batch.
+batch_size = 100
+
+# Number of parallel workers for processing.
+parallel_workers = 4
+
+# Skip hidden files and directories (those starting with ".").
+skip_hidden = true
+
+# Skip binary files.
+skip_binary = true
+
+# Maximum file size in megabytes to index (larger files are skipped).
+max_file_size_mb = 10
+
+# File extensions to include in indexing.
+supported_extensions = [
+    ".py", ".js", ".ts", ".jsx", ".tsx",
+    ".java", ".c", ".cpp", ".h", ".hpp",
+    ".go", ".rs", ".rb", ".php", ".cs",
+    ".md", ".txt", ".rst",
+    ".json", ".yaml", ".yml", ".toml", ".xml",
+    ".html", ".css", ".scss",
+]
+
+# Directory and file patterns to exclude from indexing.
+exclude_patterns = [
+    "__pycache__", "node_modules", ".git", ".svn",
+    "venv", ".venv", "env", ".env",
+    "build", "dist", "target", ".tox",
+    "*.pyc", "*.pyo", "*.so", "*.dll",
+]
+
+
+# -----------------------------------------------------------------------------
+# [git]  —  Git integration (legacy / simple mode)
+# -----------------------------------------------------------------------------
+# Basic git integration for file discovery.  For advanced git-aware
+# ingestion (4-mode ingestor, blame, commit analysis), see [ingestion.git].
+[git]
+
+# Honor .gitignore patterns during file discovery.
+respect_gitignore = true
+
+# Include commit info (SHA, author, date) in chunk metadata.
+include_git_metadata = true
+
+# Track file change history per chunk.
+track_history = false
+
+# Maximum number of commits to track per file.
+max_history_depth = 10
+
+
+# -----------------------------------------------------------------------------
+# [discovery]  —  File discovery configuration
+# -----------------------------------------------------------------------------
+# Pydantic model: DiscoveryConfig
+[discovery]
+
+# Follow symbolic links during file discovery.
+follow_symlinks = false
+
+# Maximum directory depth for recursive scanning.
+max_depth = 20
+
+# Include hidden files in discovery.
+include_hidden = false
+
+# Auto-detect file encoding.
+detect_encoding = true
+
+# Fallback encoding when detection fails.
+fallback_encoding = "utf-8"
+
+# --- AppConfig-only discovery fields ---
+# Respect .gitignore files.  (AppConfig alias: use_gitignore)
+# use_gitignore = true
+
+# Directory names to exclude from scanning.
+# excluded_dirs = ["__pycache__", "node_modules", "build", "dist", "venv", ".venv"]
+
+# File names to exclude from scanning.
+# excluded_files = []
+
+
+# -----------------------------------------------------------------------------
+# [embedding]  —  Embedding model configuration (standalone mode)
+# -----------------------------------------------------------------------------
+# Used when semantiscan runs without llmcore.  When llmcore is present,
+# embedding configuration comes from the llmcore config instead.
+# Pydantic model: EmbeddingsConfig / EmbeddingModelConfig
+[embedding]
+
+# Default embedding model identifier.
+model = "text-embedding-3-small"
+
+# Embedding vector dimensions.
+dimensions = 1536
+
+# Number of texts per API call.
+batch_size = 100
+
+# Number of retries on embedding API failure.
+retry_count = 3
+
+# Delay in seconds between retries.
+retry_delay = 1.0
+
+
+# -----------------------------------------------------------------------------
+# [storage]  —  Vector storage backend (standalone mode)
+# -----------------------------------------------------------------------------
+# Used when semantiscan runs without llmcore.  When llmcore is present,
+# vector storage is managed by llmcore.
+# AppConfig section alias: "database" (both names are accepted)
+# Pydantic model: DatabaseConfig
+[storage]
+
+# Backend type: "chromadb" | "pgvector" | "sqlite"
+# AppConfig alias: type
+backend = "chromadb"
+
+# Directory for persistent vector storage (null = ephemeral).
+persist_directory = ""
+
+# Default collection name for storing chunks.
+collection_name = "semantiscan"
+
+# Use in-memory storage (no disk persistence).
+in_memory = true
+
+# --- AppConfig-only storage/database fields ---
+# Path to database file (used by sqlite backend).
+# path = "~/.local/share/semantiscan/chromadb"
+
+# Vector backend identifier (used by llmcore integration).
+# vector_backend = "chroma"
+
+# User ID for multi-tenant isolation.
+# user_id =
+
+# Namespace for collection scoping.
+# namespace =
+
+# Batch size for vector operations.
+# batch_size = 100
+
+# Enable hybrid search at the storage level.
+# enable_hybrid_search = false
+
+
+# -----------------------------------------------------------------------------
+# [llm]  —  LLM configuration (standalone mode)
+# -----------------------------------------------------------------------------
+# Used when semantiscan runs without llmcore for the 'ask' command.
+# When llmcore is present, LLM config comes from the llmcore config.
+# Pydantic model: LLMConfig
+[llm]
+
+# Default LLM model identifier.
+model = "gpt-4o-mini"
+
+# Sampling temperature [0.0–2.0].
+temperature = 0.7
+
+# Maximum tokens per LLM response.
+max_tokens = 2048
+
+# Request timeout in seconds.
+timeout = 60
+
+# Enable LLM-based query rewriting before retrieval.
+enable_query_rewriting = false
+
+# LLM provider key to use for query rewriting (null = default provider).
+# query_rewrite_provider_key =
+
+# Path to a custom prompt template file (.toml format).
+# prompt_template_path =
+
+# Safety buffer in tokens reserved from the context window for the
+# LLM response.  Prevents context overflow.
+context_buffer = 200
+
+# Maximum tokens for assembled context (0 = no limit, use full window).
+max_context_tokens = 0
+
+# --- AppConfig-only LLM fields ---
+# Key of the default LLM provider (from [llm.providers]).
+# default_provider = "ollama"
+
+# Show source references in text output.
+# show_sources_in_text = true
+
+# --- LLM providers (AppConfig: [llm.providers.<key>]) ---
+# Example provider configuration:
+# [llm.providers.ollama]
+# provider = "ollama"
+# model_name = "llama3.2"
+# base_url = "http://localhost:11434"
+# api_key_env = ""
+# context_buffer = 200
+# [llm.providers.ollama.parameters]
+# temperature = 0.7
+
+
+# -----------------------------------------------------------------------------
+# [logging]  —  Logging configuration
+# -----------------------------------------------------------------------------
+# Pydantic model: LoggingConfig
+[logging]
+
+# Console log level (legacy alias: "level").
+# Accepted values: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL"
+level = "INFO"
+
+# Log message format string (Python logging format).
+format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
+# Legacy file log path (prefer log_file_enabled + log_directory).
+# file =
+
+# Console log level (Pydantic-aligned name).
+log_level_console = "INFO"
+
+# Enable logging to a file.
+log_file_enabled = false
+
+# Directory for log files.
+log_directory = "./semantiscan_logs"
+
+# Filename template for log files.  {timestamp} is replaced at runtime.
+log_filename_template = "semantiscan_{timestamp:%Y%m%d_%H%M%S}.log"
+
+# File log level (typically more verbose than console).
+log_level_file = "DEBUG"
+
+# Structured log format for file output.
+log_format = "%(asctime)s [%(levelname)-8s] %(name)-30s - %(message)s (%(filename)s:%(lineno)d)"
+
+
+# -----------------------------------------------------------------------------
+# [cache]  —  Caching configuration
+# -----------------------------------------------------------------------------
+# Pydantic model: CacheConfig
+[cache]
+
+# Enable the general cache layer.
+enabled = true
+
+# Cache directory.
+directory = "~/.cache/semantiscan"
+
+# Maximum cache size in megabytes.
+max_size_mb = 500
+
+# Cache time-to-live in hours.
+ttl_hours = 168  # 1 week
+
+# --- Granular embedding cache ---
+
+# Enable a dedicated embedding result cache (avoids re-embedding
+# identical text).
+embedding_cache_enabled = false
+
+# SQLite file path for persistent embedding cache ("" = in-memory,
+# or ":memory:").
+embedding_cache_path = ""
+
+# Maximum number of entries in the embedding cache.
+embedding_cache_max_entries = 100000
+
+# --- Granular query result cache ---
+
+# Enable caching of query results (avoids redundant retrieval + LLM
+# calls for identical queries).
+query_cache_enabled = false
+
+# Time-to-live for cached query results in seconds.
+query_cache_ttl_seconds = 300
+
+# Maximum number of entries in the query cache.
+query_cache_max_entries = 256
+
+
+# -----------------------------------------------------------------------------
+# [metadata_store]  —  External metadata persistence (Phase 2)
+# -----------------------------------------------------------------------------
+# SQLite-backed store for rich chunk/file/commit provenance.
+# Pydantic model: MetadataStoreConfig
+[metadata_store]
+
+# Enable the external metadata store.
+enable = false
+
+# SQLite database file path.  Required when enable = true.
+# AppConfig alias: path
+# path =
+
+# Legacy alias for 'path' (backward compatibility).
+# db_path =
+
+# Table name for ingestion log records.
+ingestion_log_table_name = "ingestion_log"
+
+# --- AppConfig-only metadata store fields ---
+# Backend type: "sqlite" | "postgresql"
+# type = "sqlite"
+
+# Table name for chunk metadata records.
+# table_name = "chunk_metadata"
+
+# Table name for file history records.
+# file_history_table_name = "file_history"
+
+# PostgreSQL connection string (required when type = "postgresql").
+# connection_string =
+
+
+# -----------------------------------------------------------------------------
+# [output]  —  Display / output settings
+# -----------------------------------------------------------------------------
+[output]
+
+# Show source chunk references alongside generated answers.
+show_sources = true
+
+
+# -----------------------------------------------------------------------------
+# [ingestion]  —  Ingestion pipeline configuration (Phases 1-3)
+# -----------------------------------------------------------------------------
+# Pydantic model: IngestionConfig
+[ingestion]
+
+# --- AppConfig-only ingestion fields ---
+# Number of parallel workers for embedding generation.
+# embedding_workers = <auto: cpu_count / 2>
+
+# Number of chunks to process in parallel batches.
+# batch_size = 100
+
+# --- Git-aware ingestion (Phase 1) ---
+# Pydantic model: IngestionGitConfig
+[ingestion.git]
+
+# Enable git-aware ingestion features.
+enabled = true
+
+# Default git reference for ingestion.
+default_ref = "HEAD"
+
+# Git ingestion mode:
+#   "snapshot"          — Index all files at current HEAD
+#   "incremental"       — Index only changed files since last run
+#   "historical"        — Index all files at each commit in a range
+#   "historical_delta"  — Index only changed files per commit in a range
+ingestion_mode = "snapshot"
+
+# Start git reference for historical / historical_delta modes.
+# historical_start_ref =
+
+# Enable git commit metadata tracking (stores commit SHA, author, date
+# in chunk metadata and metadata store).
+enable_commit_analysis = false
+
+# Enable LLM-powered commit message analysis (Phase 3 commentator).
+# Requires enable_commit_analysis = true and a valid commit_llm_provider_key.
+enable_commit_llm_analysis = false
+
+# LLM provider key (from [llm.providers]) for commit analysis.
+# Required when enable_commit_llm_analysis = true.
+# commit_llm_provider_key =
+
+# Custom prompt template name for LLM commit analysis.
+# Must be a registered template name in PromptManager or a path to a
+# .toml template file.
+# commit_llm_prompt_template =
+
+
+# --- Incremental indexing (AppConfig-only) ---
+# Pydantic model: IncrementalIndexConfig
+# [ingestion.incremental]
+# state_dir = "~/.local/share/semantiscan/index_state"
+# batch_size = 50
+# file_patterns = ["**/*.py", "**/*.js", "**/*.ts", "**/*.java", "**/*.go",
+#                   "**/*.rs", "**/*.cpp", "**/*.c", "**/*.h", "**/*.hpp",
+#                   "**/*.md", "**/*.txt"]
+# exclude_patterns = []
+
+
+# =============================================================================
+# Environment variable overrides
+# =============================================================================
+#
+# The following environment variables are recognised by semantiscan:
+#
+#   SEMANTISCAN_CONFIG               — Path to this config file
+#   SEMANTISCAN_PROMPT_TEMPLATE_PATH — Load a specific prompt .toml file
+#   SEMANTISCAN_PROMPT_DIR           — Override the prompt template directory
+#
+# =============================================================================
