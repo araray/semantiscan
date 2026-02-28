@@ -113,7 +113,7 @@ class GlobalContext:
         try:
             from confy.loader import Config
 
-            from ..config.loader import DEFAULT_CONFIG
+            from ..config.loader import DEFAULT_CONFIG, normalize_config
 
             file_paths: list[str | tuple[str, str]] = []
             if self.config_path:
@@ -126,7 +126,8 @@ class GlobalContext:
                 load_dotenv_file=True,
             )
             section = cfg.app("semantiscan")
-            return section.as_dict() if hasattr(section, "as_dict") else dict(section)
+            result = section.as_dict() if hasattr(section, "as_dict") else dict(section)
+            return normalize_config(result)
 
         except ImportError:
             # confy not available — minimal standalone fallback

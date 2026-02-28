@@ -257,6 +257,138 @@ def get_default_config() -> dict[str, Any]:
 
 
 # =============================================================================
+# CONFIG KEY ALIAS NORMALIZATION — IP-AUDIT-0017
+# =============================================================================
+
+# Bidirectional alias map: each entry is (section, key) → (section, key).
+# Both directions are populated so a TOML written with either naming
+# convention gets merged correctly into the runtime dict.
+#
+# The _runtime_ dict uses DEFAULT_CONFIG names (left side).  If a user's
+# TOML uses AppConfig names (right side), normalize_config() copies the
+# value under the DEFAULT_CONFIG name so that _cfg() lookups work.
+
+_FIELD_ALIASES: list[tuple[tuple[str, str], tuple[str, str]]] = [
+    # (DEFAULT_CONFIG section.key, AppConfig section.field)
+    (("retrieval", "hybrid_search"), ("retrieval", "enable_hybrid_search")),
+    (("retrieval", "similarity_threshold"), ("retrieval", "min_score")),
+    (("retrieval", "bm25_weight"), ("retrieval", "bm25_k1")),
+    (("metadata_store", "db_path"), ("metadata_store", "path")),
+]
+
+# Section-level aliases: if a user's TOML uses "database" instead of
+# "storage", we copy missing keys across.
+_SECTION_ALIASES: list[tuple[str, str]] = [
+    ("storage", "database"),
+    ("embedding", "embeddings"),
+]
+
+
+def normalize_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Normalize config key names for forward/backward compatibility.
+
+    Handles the documented naming differences between ``DEFAULT_CONFIG``
+    (dict-based, user-facing) and ``AppConfig`` (Pydantic, pipeline).
+    After normalization, runtime code using either naming convention
+    will find the value.
+
+    Specifically:
+
+    - **Field aliases**: If ``retrieval.enable_hybrid_search`` is set
+      but ``retrieval.hybrid_search`` is missing, copies the value
+      under the DEFAULT_CONFIG name (and vice versa).
+    - **Section aliases**: If ``database`` section exists but ``storage``
+      doesn't, copies it (and vice versa).
+
+    This function is idempotent — calling it multiple times on the same
+    dict has no additional effect.
+
+    Args:
+        config: Configuration dict (modified in place and returned).
+
+    Returns:
+        The same dict, normalized.
+
+    References:
+        - SEMANTISCAN_AUDIT_REPORT.md, IP-AUDIT-0017
+    """
+    # --- Section aliases ---
+    for name_a, name_b in _SECTION_ALIASES:
+        if name_a in config and name_b not in config:
+            config[name_b] = config[name_a]
+        elif name_b in config and name_a not in config:
+            config[name_a] = config[name_b]
+
+    # --- Field aliases ---
+    for (sec_a, key_a), (sec_b, key_b) in _FIELD_ALIASES:
+        _sync_field(config, sec_a, key_a, sec_b, key_b)
+
+    return config
+
+
+def _sync_field(
+    config: dict[str, Any],
+    sec_a: str,
+    key_a: str,
+    sec_b: str,
+    key_b: str,
+) -> None:
+    """Copy a config value bidirectionally between aliased field names.
+
+    When only one side is present, copies to the other.  When both are
+    present, checks whether one still matches its DEFAULT_CONFIG default
+    — if so, the non-default value wins.  If both are non-default (user
+    explicitly set both), both are kept.
+
+    Args:
+        config: Configuration dict.
+        sec_a: Section name for first alias.
+        key_a: Key name for first alias.
+        sec_b: Section name for second alias.
+        key_b: Key name for second alias.
+    """
+    dict_a = config.get(sec_a)
+    dict_b = config.get(sec_b) if sec_b != sec_a else dict_a
+
+    if not isinstance(dict_a, dict) or not isinstance(dict_b, dict):
+        return
+
+    has_a = key_a in dict_a
+    has_b = key_b in dict_b
+
+    if has_b and not has_a:
+        dict_a[key_a] = dict_b[key_b]
+    elif has_a and not has_b:
+        dict_b[key_b] = dict_a[key_a]
+    elif has_a and has_b:
+        # Both present — propagate the non-default value if one side
+        # still matches its DEFAULT_CONFIG default.
+        default_a = _get_default_value(sec_a, key_a)
+        default_b = _get_default_value(sec_b, key_b)
+        a_is_default = dict_a[key_a] == default_a
+        b_is_default = dict_b[key_b] == default_b
+
+        if b_is_default and not a_is_default:
+            dict_b[key_b] = dict_a[key_a]
+        elif a_is_default and not b_is_default:
+            dict_a[key_a] = dict_b[key_b]
+        # else: both non-default → user explicitly set both → keep both
+
+
+def _get_default_value(section: str, key: str) -> Any:
+    """Look up a key's default value from DEFAULT_CONFIG.
+
+    Returns a sentinel if the key is not found (so equality checks fail
+    safely, preventing accidental overwrites).
+    """
+    _MISSING = object()
+    sec = DEFAULT_CONFIG.get(section)
+    if isinstance(sec, dict):
+        return sec.get(key, _MISSING)
+    return _MISSING
+
+
+# =============================================================================
 # VALIDATION — PRESERVED UNCHANGED
 # =============================================================================
 
@@ -533,6 +665,9 @@ def load_config(
         # Expand paths in known keys
         _expand_paths_in_config(config_dict)
 
+        # IP-AUDIT-0017: normalize alias keys for forward/backward compat
+        normalize_config(config_dict)
+
         return config_dict
 
     except ImportError:
@@ -546,6 +681,7 @@ def load_config(
             config_dict = _merge_dicts(config_dict, overrides)
 
         _expand_paths_in_config(config_dict)
+        normalize_config(config_dict)
         return config_dict
 
 
