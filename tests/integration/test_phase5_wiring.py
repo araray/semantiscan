@@ -3,9 +3,11 @@
 Integration tests for Phase 5 pipeline wiring.
 
 Tests that:
-1. IngestionPipeline._process_incremental() uses IncrementalIndexer
-2. QueryPipeline.retrieve() supports multiple retrieval strategies
-3. Configuration properly flows through to new components
+1. QueryPipeline.retrieve() supports multiple retrieval strategies
+2. Configuration properly flows through to new components
+
+.. note::
+   IngestionPipeline tests removed in v0.35.0 (dead code cleanup).
 """
 
 import importlib.util
@@ -132,27 +134,6 @@ class TestQueryPipelineMethods:
             content = f.read()
 
         assert "get_retriever" in content
-
-
-class TestIngestionPipelineIncremental:
-    """Test that IngestionPipeline._process_incremental uses IncrementalIndexer."""
-
-    def test_process_incremental_imports_incremental_indexer(self):
-        """_process_incremental should import IncrementalIndexer."""
-        # Check that the code references IncrementalIndexer
-        with open("semantiscan/pipelines/ingest.py") as f:
-            content = f.read()
-
-        assert "IncrementalIndexer" in content
-        assert "IndexStateManager" in content
-
-    def test_process_incremental_uses_adapters(self):
-        """_process_incremental should use adapters for embedding and storage."""
-        with open("semantiscan/pipelines/ingest.py") as f:
-            content = f.read()
-
-        assert "get_embedding_adapter" in content
-        assert "get_storage_adapter" in content
 
 
 class TestRetrievalStrategyReferences:

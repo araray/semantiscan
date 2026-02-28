@@ -25,10 +25,8 @@ class TestLibraryImports:
 
     def test_import_pipelines(self):
         """Test that pipeline classes can be imported."""
-        from semantiscan.pipelines.ingest import IngestionPipeline
         from semantiscan.pipelines.query import QueryPipeline
 
-        assert IngestionPipeline is not None
         assert QueryPipeline is not None
 
     def test_import_config_models(self):
@@ -239,7 +237,6 @@ class TestPublicAPI:
 
         # Minimum expected exports (Phase 1-4 core public API)
         expected_exports = {
-            "IngestionPipeline",
             "QueryPipeline",
             "AppConfig",
             "CacheConfig",

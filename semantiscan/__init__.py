@@ -32,7 +32,7 @@ Public surface (Phase 1+):
 Legacy surface (pre-Phase 1, available when full codebase present):
 
     Pipelines:
-        IngestionPipeline, QueryPipeline
+        QueryPipeline
 
     Configuration:
         AppConfig, DatabaseConfig, MetadataStoreConfig,
@@ -56,7 +56,7 @@ Usage (Phase 1 — protocol-based):
 
 Usage (legacy — pipeline-based):
 
-    from semantiscan import IngestionPipeline, QueryPipeline, AppConfig
+    from semantiscan import QueryPipeline, AppConfig
 
     config = AppConfig(**config_dict)
     query_pipeline = QueryPipeline(config)
@@ -193,10 +193,9 @@ __all__: list[str] = [
 
 # Pipeline classes
 try:
-    from semantiscan.pipelines.ingest import IngestionPipeline
     from semantiscan.pipelines.query import QueryPipeline
 
-    __all__.extend(["IngestionPipeline", "QueryPipeline"])
+    __all__.extend(["QueryPipeline"])
 except ImportError:
     pass
 
