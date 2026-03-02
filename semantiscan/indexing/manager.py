@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..chunking import ChunkerProtocol, detect_language, get_chunker
+from ..metastore.pid import pid_generator
 from ..models.chunks import ChunkMetadata, ProcessedChunk
 from ..models.collections import IndexStats
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
@@ -148,6 +149,7 @@ class IndexManager:
         commit_llm_provider: str | None = None,
         commit_llm_model: str | None = None,
         prompt_manager: Any | None = None,
+        meta_store_v2: Any | None = None,
     ) -> None:
         self.embedder = embedder
         self.storage = storage
@@ -167,6 +169,8 @@ class IndexManager:
         self.commit_llm_provider = commit_llm_provider
         self.commit_llm_model = commit_llm_model
         self.prompt_manager = prompt_manager
+        # Phase 7B: MetaStore v2 knowledge graph (§54–65)
+        self.meta_store_v2 = meta_store_v2
         # In-memory content-hash state for incremental indexing
         self._state: dict[str, str] = {}
 
@@ -404,6 +408,8 @@ class IndexManager:
 
         # 5. Batch embed and store
         if all_chunks:
+            # Phase 7B: Register chunks in MetaStore v2 (entities, events, linkage)
+            await self._register_chunks_in_metastore(all_chunks)
             await self._batch_embed_and_store(all_chunks, batch_size)
             # Phase 2: Persist metadata to external store
             self._persist_chunk_metadata(all_chunks)
@@ -666,6 +672,8 @@ class IndexManager:
 
         # Batch embed and store
         if all_chunks:
+            # Phase 7B: Register chunks in MetaStore v2 (entities, events, linkage)
+            await self._register_chunks_in_metastore(all_chunks)
             await self._batch_embed_and_store(all_chunks, batch_size)
             # Phase 2: Persist metadata and update ingestion log
             self._persist_chunk_metadata(all_chunks)
@@ -870,6 +878,109 @@ class IndexManager:
             len(files),
         )
         return changed
+
+    # ------------------------------------------------------------------
+    # MetaStore v2 integration (Phase 7B, §58, §72.2)
+    # ------------------------------------------------------------------
+
+    async def _register_chunks_in_metastore(
+        self,
+        chunks: list[ProcessedChunk],
+    ) -> None:
+        """Register chunks in MetaStore v2: entities, events, and linkage.
+
+        When ``meta_store_v2`` is set, this method:
+            1. Creates a provenance run.
+            2. For each chunk, computes a PID, upserts a chunk entity,
+               registers chunk linkage, and emits a ``CHUNK_INGESTED`` event.
+            3. Finishes the run.
+
+        Graceful degradation: all MetaStore errors are logged but never
+        crash the indexing pipeline.
+
+        Args:
+            chunks: Processed chunks to register.
+
+        References:
+            - Spec §58: Event-Driven Architecture
+            - Spec §72.2: Inline Enrichment (Fast Path)
+        """
+        if self.meta_store_v2 is None:
+            return
+
+        run_id: str | None = None
+        try:
+            run_id = await self.meta_store_v2.begin_run(
+                kind="ingest",
+                actor="user:indexer",
+                tool="semantiscan",
+                config={"collection": self.collection},
+            )
+        except Exception as e:
+            logger.warning("MetaStore v2 begin_run failed: %s", e)
+            return
+
+        try:
+            for chunk in chunks:
+                language = getattr(chunk.metadata, "language", None) or "text"
+                file_path = getattr(chunk.metadata, "file_path", None) or ""
+
+                # Compute PID (§68)
+                chunk_pid = pid_generator.compute_chunk_pid(chunk.content, language)
+
+                # Upsert chunk entity with natural_key dedup (§72.2)
+                natural_key = f"chunk://{chunk.id}"
+                entity_ids = await self.meta_store_v2.upsert_entities(
+                    [
+                        {
+                            "entity_type": "chunk",
+                            "natural_key": natural_key,
+                            "pid": chunk_pid,
+                        }
+                    ]
+                )
+                chunk_entity_id = entity_ids[0]
+
+                # Register chunk ↔ entity linkage (meta_chunks)
+                content_hash = hashlib.sha256(chunk.content.encode()).hexdigest()[:16]
+                start_line = getattr(chunk.metadata, "start_line", None)
+                end_line = getattr(chunk.metadata, "end_line", None)
+                await self.meta_store_v2.put_chunks(
+                    [
+                        {
+                            "chunk_id": chunk.id,
+                            "chunk_entity_id": chunk_entity_id,
+                            "chunk_pid": chunk_pid,
+                            "file_path": file_path,
+                            "language": language,
+                            "start_line": start_line,
+                            "end_line": end_line,
+                            "content_hash": content_hash,
+                            "collection": self.collection,
+                        }
+                    ]
+                )
+
+                # Emit CHUNK_INGESTED event (§58)
+                await self.meta_store_v2.emit_event(
+                    "CHUNK_INGESTED",
+                    {
+                        "chunk_id": chunk.id,
+                        "chunk_entity_id": chunk_entity_id,
+                        "chunk_pid": chunk_pid,
+                        "file_path": file_path,
+                        "language": language,
+                        "collection": self.collection,
+                    },
+                    run_id=run_id,
+                )
+        except Exception as e:
+            logger.warning("MetaStore v2 chunk registration failed: %s", e)
+
+        try:
+            await self.meta_store_v2.finish_run(run_id)
+        except Exception as e:
+            logger.warning("MetaStore v2 finish_run failed: %s", e)
 
     # ------------------------------------------------------------------
     # Embedding + storage
