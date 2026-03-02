@@ -61,6 +61,7 @@ from .models import (
     TraversalNode,
     namespace_priority,
 )
+from .pid import PIDGenerator
 from .protocol import MetaStoreProtocol
 from .sqlite_store import SqliteMetaStore
 
@@ -79,6 +80,7 @@ __all__ = [
     # Infrastructure
     "MetaStoreMigrator",
     "SqlDialect",
+    "PIDGenerator",
     # Models — entities
     "MetaRun",
     "MetaEntity",

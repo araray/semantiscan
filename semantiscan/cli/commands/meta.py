@@ -1,0 +1,546 @@
+# semantiscan/cli/commands/meta.py
+"""
+The ``meta`` command group: MetaStore v2 knowledge graph CLI.
+
+Provides commands for querying and managing the MetaStore v2 knowledge
+graph, including facts, edges, graph traversal, and patch operations.
+
+Commands::
+
+    semantiscan meta facts <ENTITY_KEY>              # Resolved facts
+    semantiscan meta facts <ENTITY_KEY> --all         # All namespace versions
+    semantiscan meta facts <ENTITY_KEY> --history     # Temporal history
+    semantiscan meta edges <ENTITY_KEY>               # Outgoing edges
+    semantiscan meta edges <ENTITY_KEY> --incoming     # Incoming edges
+    semantiscan meta traverse <ENTITY_KEY> --depth 2  # Multi-hop traversal
+    semantiscan meta apply-patch <file.json>          # Apply metadata patch
+    semantiscan meta export-patch --run <RUN_ID>      # Export patch
+    semantiscan meta stats                            # MetaStore statistics
+    semantiscan meta entity <ENTITY_KEY>              # Show entity details
+
+References:
+    - Spec §75: MetaStore CLI
+    - Spec §142: CLI command reference
+    - Spec §57: Namespace resolution
+    - Spec §59: Patch API
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import click
+
+# =============================================================================
+# HELPERS
+# =============================================================================
+
+
+async def _get_meta_store(ctx: Any) -> Any:
+    """Lazily instantiate a MetaStore from config/defaults.
+
+    Reads the ``metastore`` section from the CLI context's config.
+    Falls back to a default SQLite path if not configured.
+
+    Args:
+        ctx: GlobalContext from CLI.
+
+    Returns:
+        An initialized MetaStoreProtocol implementation.
+
+    Raises:
+        click.ClickException: If MetaStore cannot be initialized.
+    """
+    from ...metastore import SqliteMetaStore
+
+    # Try to read metastore config from loaded config
+    config = getattr(ctx, "raw_config", None) or {}
+    metastore_cfg = config.get("metastore", config.get("semantiscan", {}).get("metastore", {}))
+
+    backend = (
+        metastore_cfg.get("backend", "sqlite") if isinstance(metastore_cfg, dict) else "sqlite"
+    )
+    if backend == "sqlite":
+        db_path = (
+            metastore_cfg.get("sqlite_path", "~/.llmcore/metastore.db")
+            if isinstance(metastore_cfg, dict)
+            else "~/.llmcore/metastore.db"
+        )
+        db_path = str(Path(db_path).expanduser())
+
+        # Ensure parent directory exists
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+
+        store = SqliteMetaStore(db_path)
+        await store.ensure_schema()
+        return store
+    elif backend == "postgres":
+        try:
+            from ...metastore import PostgresMetaStore
+        except ImportError:
+            raise click.ClickException(
+                "PostgreSQL backend requires 'asyncpg'. Install with: pip install asyncpg"
+            )
+
+        pg_url = metastore_cfg.get("postgres_url") if isinstance(metastore_cfg, dict) else None
+        if not pg_url:
+            raise click.ClickException("PostgreSQL URL not configured (metastore.postgres_url)")
+
+        store = PostgresMetaStore(pg_url)
+        await store.ensure_schema()
+        return store
+    else:
+        raise click.ClickException(f"Unknown MetaStore backend: {backend}")
+
+
+def _format_fact_row(fact: dict[str, Any], show_all: bool = False) -> str:
+    """Format a single fact for display."""
+    key = fact.get("key", "?")
+    value = fact.get("value_json", fact.get("value", "?"))
+    ns = fact.get("namespace", "default")
+    confidence = fact.get("confidence")
+    current = fact.get("is_current", True)
+
+    parts = [f"  {key}: {json.dumps(value, default=str)}"]
+    if show_all:
+        parts.append(f" [{ns}]")
+    if confidence is not None:
+        parts.append(f" (conf={confidence:.2f})")
+    if not current:
+        parts.append(" [superseded]")
+    return "".join(parts)
+
+
+# =============================================================================
+# CLICK GROUP
+# =============================================================================
+
+
+@click.group("meta")
+@click.pass_obj
+def meta_group(ctx):
+    """MetaStore v2 knowledge graph operations.
+
+    Query and manage the metadata knowledge graph: entities, facts,
+    edges, and patches.
+    """
+    pass
+
+
+# =============================================================================
+# meta stats
+# =============================================================================
+
+
+@meta_group.command("stats")
+@click.pass_obj
+def meta_stats(ctx):
+    """Show MetaStore statistics."""
+    asyncio.run(_meta_stats(ctx))
+
+
+async def _meta_stats(ctx):
+    console = ctx.console
+    try:
+        store = await _get_meta_store(ctx)
+        try:
+            stats = await store.get_stats()
+            health = await store.health()
+
+            if ctx.json_output:
+                click.echo(json.dumps({**stats, **health}, indent=2, default=str))
+                return
+
+            console.print("[bold]MetaStore Statistics[/bold]")
+            console.print(f"  Backend:      {health.get('backend', '?')}")
+            console.print(f"  Schema ver:   {health.get('schema_version', '?')}")
+            console.print(f"  Entities:     {stats.get('entity_count', 0):,}")
+            console.print(f"  Facts:        {stats.get('fact_count', 0):,}")
+            console.print(f"  Edges:        {stats.get('edge_count', 0):,}")
+            console.print(f"  Events:       {stats.get('event_count', 0):,}")
+            console.print(f"  Runs:         {stats.get('run_count', 0):,}")
+            console.print(f"  Chunks:       {stats.get('chunk_count', 0):,}")
+
+            et = stats.get("entity_types", {})
+            if et:
+                console.print("\n  [dim]Entity types:[/dim]")
+                for etype, count in sorted(et.items(), key=lambda x: -x[1]):
+                    console.print(f"    {etype}: {count:,}")
+
+            edge_types = stats.get("edge_types", {})
+            if edge_types:
+                console.print("\n  [dim]Edge types:[/dim]")
+                for etype, count in sorted(edge_types.items(), key=lambda x: -x[1]):
+                    console.print(f"    {etype}: {count:,}")
+
+        finally:
+            await store.close()
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+
+
+# =============================================================================
+# meta entity
+# =============================================================================
+
+
+@meta_group.command("entity")
+@click.argument("entity_key")
+@click.pass_obj
+def meta_entity(ctx, entity_key):
+    """Show entity details by natural key."""
+    asyncio.run(_meta_entity(ctx, entity_key))
+
+
+async def _meta_entity(ctx, entity_key):
+    console = ctx.console
+    try:
+        store = await _get_meta_store(ctx)
+        try:
+            entity = await store.get_entity_by_key(entity_key)
+            if not entity:
+                console.print(f"[yellow]Entity not found:[/yellow] {entity_key}")
+                return
+
+            if ctx.json_output:
+                click.echo(json.dumps(entity, indent=2, default=str))
+                return
+
+            console.print(f"[bold]Entity:[/bold] {entity.get('natural_key', '?')}")
+            console.print(f"  ID:         {entity.get('entity_id', '?')}")
+            console.print(f"  Type:       {entity.get('entity_type', '?')}")
+            if entity.get("pid"):
+                console.print(f"  PID:        {entity['pid']}")
+            console.print(f"  Created:    {entity.get('created_at', '?')}")
+        finally:
+            await store.close()
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+
+
+# =============================================================================
+# meta facts
+# =============================================================================
+
+
+@meta_group.command("facts")
+@click.argument("entity_key")
+@click.option("--all", "all_namespaces", is_flag=True, help="Show all namespace versions.")
+@click.option("--history", is_flag=True, help="Show full temporal history (including superseded).")
+@click.option("--namespace", "-n", default=None, help="Filter to specific namespace.")
+@click.option("--key", "-k", "fact_key", default=None, help="Filter to specific fact key.")
+@click.pass_obj
+def meta_facts(ctx, entity_key, all_namespaces, history, namespace, fact_key):
+    """Show resolved facts for an entity.
+
+    ENTITY_KEY is the natural key (e.g., "repo:myrepo/file:src/main.py").
+    By default, shows only current resolved facts (highest-priority namespace).
+    """
+    asyncio.run(_meta_facts(ctx, entity_key, all_namespaces, history, namespace, fact_key))
+
+
+async def _meta_facts(ctx, entity_key, all_namespaces, history, namespace, fact_key):
+    console = ctx.console
+    try:
+        store = await _get_meta_store(ctx)
+        try:
+            # Resolve entity by natural key
+            entity = await store.get_entity_by_key(entity_key)
+            if not entity:
+                console.print(f"[yellow]Entity not found:[/yellow] {entity_key}")
+                return
+
+            entity_id = entity["entity_id"]
+
+            if all_namespaces or history:
+                # Show all facts (not just resolved)
+                keys = [fact_key] if fact_key else None
+                facts = await store.get_facts(
+                    entity_id,
+                    keys=keys,
+                    namespace=namespace,
+                    current_only=not history,
+                )
+
+                if ctx.json_output:
+                    click.echo(json.dumps(facts, indent=2, default=str))
+                    return
+
+                if not facts:
+                    console.print("[dim]No facts found.[/dim]")
+                    return
+
+                console.print(f"[bold]Facts for:[/bold] {entity_key}")
+                mode_label = "all namespaces" if all_namespaces else "full history"
+                console.print(f"  [dim]({mode_label})[/dim]\n")
+                for fact in facts:
+                    console.print(_format_fact_row(fact, show_all=True))
+            else:
+                # Show resolved facts (highest-priority per key)
+                resolved = await store.get_resolved_facts(
+                    [entity_id], keys=[fact_key] if fact_key else None
+                )
+                entity_facts = resolved.get(entity_id, {})
+
+                if ctx.json_output:
+                    click.echo(json.dumps(entity_facts, indent=2, default=str))
+                    return
+
+                if not entity_facts:
+                    console.print("[dim]No facts found.[/dim]")
+                    return
+
+                console.print(f"[bold]Resolved facts for:[/bold] {entity_key}\n")
+                for key, value in sorted(entity_facts.items()):
+                    console.print(f"  {key}: {json.dumps(value, default=str)}")
+        finally:
+            await store.close()
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+
+
+# =============================================================================
+# meta edges
+# =============================================================================
+
+
+@meta_group.command("edges")
+@click.argument("entity_key")
+@click.option("--incoming", is_flag=True, help="Show incoming edges (default: outgoing).")
+@click.option("--type", "rel_type", default=None, help="Filter by relationship type.")
+@click.pass_obj
+def meta_edges(ctx, entity_key, incoming, rel_type):
+    """Show edges for an entity.
+
+    ENTITY_KEY is the natural key. By default shows outgoing edges.
+    """
+    asyncio.run(_meta_edges(ctx, entity_key, incoming, rel_type))
+
+
+async def _meta_edges(ctx, entity_key, incoming, rel_type):
+    console = ctx.console
+    try:
+        store = await _get_meta_store(ctx)
+        try:
+            entity = await store.get_entity_by_key(entity_key)
+            if not entity:
+                console.print(f"[yellow]Entity not found:[/yellow] {entity_key}")
+                return
+
+            entity_id = entity["entity_id"]
+            direction = "incoming" if incoming else "outgoing"
+            rel_types = [rel_type] if rel_type else None
+
+            edges = await store.get_edges(entity_id, rel_types=rel_types, direction=direction)
+
+            if ctx.json_output:
+                click.echo(json.dumps(edges, indent=2, default=str))
+                return
+
+            if not edges:
+                console.print(f"[dim]No {direction} edges found.[/dim]")
+                return
+
+            console.print(f"[bold]{direction.capitalize()} edges for:[/bold] {entity_key}\n")
+            for edge in edges:
+                rel = edge.get("rel_type", "?")
+                other_id = edge.get("src_entity_id") if incoming else edge.get("dst_entity_id")
+                conf = edge.get("confidence")
+                line = f"  --[{rel}]--> {other_id}"
+                if incoming:
+                    line = f"  {other_id} --[{rel}]-->"
+                if conf is not None:
+                    line += f" (conf={conf:.2f})"
+                console.print(line)
+        finally:
+            await store.close()
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+
+
+# =============================================================================
+# meta traverse
+# =============================================================================
+
+
+@meta_group.command("traverse")
+@click.argument("entity_key")
+@click.option("--depth", default=2, help="Maximum traversal depth (default: 2).")
+@click.option("--type", "rel_type", default=None, help="Filter by relationship type.")
+@click.option(
+    "--direction", default="outgoing", type=click.Choice(["outgoing", "incoming", "both"])
+)
+@click.option("--limit", default=50, help="Maximum nodes to return.")
+@click.pass_obj
+def meta_traverse(ctx, entity_key, depth, rel_type, direction, limit):
+    """Multi-hop graph traversal from an entity.
+
+    ENTITY_KEY is the natural key. Traverses up to --depth hops.
+    """
+    asyncio.run(_meta_traverse(ctx, entity_key, depth, rel_type, direction, limit))
+
+
+async def _meta_traverse(ctx, entity_key, depth, rel_type, direction, limit):
+    console = ctx.console
+    try:
+        store = await _get_meta_store(ctx)
+        try:
+            entity = await store.get_entity_by_key(entity_key)
+            if not entity:
+                console.print(f"[yellow]Entity not found:[/yellow] {entity_key}")
+                return
+
+            entity_id = entity["entity_id"]
+            rel_types = [rel_type] if rel_type else None
+
+            nodes = await store.traverse(
+                entity_id,
+                rel_types=rel_types,
+                depth=depth,
+                direction=direction,
+                limit=limit,
+            )
+
+            if ctx.json_output:
+                click.echo(json.dumps(nodes, indent=2, default=str))
+                return
+
+            if not nodes:
+                console.print("[dim]No connected nodes found.[/dim]")
+                return
+
+            console.print(
+                f"[bold]Traversal from:[/bold] {entity_key} "
+                f"(depth={depth}, direction={direction})\n"
+            )
+            for node in nodes:
+                indent = "  " * node.get("depth", 1)
+                nk = node.get("natural_key", node.get("entity_id", "?"))
+                rel = node.get("rel_type", "?")
+                d = node.get("depth", "?")
+                console.print(f"{indent}[{rel}] → {nk} (depth={d})")
+        finally:
+            await store.close()
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+
+
+# =============================================================================
+# meta apply-patch
+# =============================================================================
+
+
+@meta_group.command("apply-patch")
+@click.argument("patch_file", type=click.Path(exists=True))
+@click.option("--dry-run", is_flag=True, help="Validate patch without applying.")
+@click.pass_obj
+def meta_apply_patch(ctx, patch_file, dry_run):
+    """Apply a metadata patch from a JSON file.
+
+    PATCH_FILE is a JSON file conforming to the MetaPatch schema (§59.2).
+    Patches are idempotent: re-applying the same patch has no effect.
+    """
+    asyncio.run(_meta_apply_patch(ctx, patch_file, dry_run))
+
+
+async def _meta_apply_patch(ctx, patch_file, dry_run):
+    console = ctx.console
+    try:
+        # Load and validate patch
+        with open(patch_file) as f:
+            patch_data = json.load(f)
+
+        from ...metastore.models import MetaPatch
+
+        try:
+            patch = MetaPatch.model_validate(patch_data)
+        except Exception as e:
+            console.print(f"[red]Invalid patch format:[/red] {e}")
+            raise SystemExit(1)
+
+        entity_count = len(patch.upserts.entities)
+        fact_count = len(patch.upserts.facts)
+        edge_count = len(patch.upserts.edges)
+
+        if dry_run:
+            console.print("[bold]Dry run — patch validated:[/bold]")
+            console.print(f"  Entities:  {entity_count}")
+            console.print(f"  Facts:     {fact_count}")
+            console.print(f"  Edges:     {edge_count}")
+            return
+
+        store = await _get_meta_store(ctx)
+        try:
+            result = await store.apply_patch(patch.model_dump())
+
+            if ctx.json_output:
+                click.echo(json.dumps(result, indent=2, default=str))
+                return
+
+            console.print("[green]Patch applied successfully.[/green]")
+            console.print(f"  Run ID:              {result.get('run_id', '?')}")
+            console.print(f"  Entities upserted:   {result.get('entities_upserted', 0)}")
+            console.print(f"  Facts inserted:      {result.get('facts_inserted', 0)}")
+            console.print(f"  Edges inserted:      {result.get('edges_inserted', 0)}")
+        finally:
+            await store.close()
+
+    except json.JSONDecodeError as e:
+        console.print(f"[red]Invalid JSON:[/red] {e}")
+        raise SystemExit(1)
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+
+
+# =============================================================================
+# meta export-patch
+# =============================================================================
+
+
+@meta_group.command("export-patch")
+@click.option("--run", "run_id", required=True, help="Run ID to export.")
+@click.option("--output", "-o", default=None, help="Output file (default: stdout).")
+@click.pass_obj
+def meta_export_patch(ctx, run_id, output):
+    """Export a metadata patch for a specific run.
+
+    Exports all entities, facts, and edges created by RUN_ID
+    as a portable JSON patch document.
+    """
+    asyncio.run(_meta_export_patch(ctx, run_id, output))
+
+
+async def _meta_export_patch(ctx, run_id, output):
+    console = ctx.console
+    try:
+        store = await _get_meta_store(ctx)
+        try:
+            patch = await store.export_patch(run_id)
+
+            patch_json = json.dumps(patch, indent=2, default=str)
+            if output:
+                Path(output).write_text(patch_json)
+                console.print(f"[green]Patch exported to:[/green] {output}")
+            else:
+                click.echo(patch_json)
+        finally:
+            await store.close()
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)

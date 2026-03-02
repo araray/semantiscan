@@ -205,6 +205,7 @@ class TestCLIBasics:
             "query",
             "ingest",
             "index",
+            "meta",
             "prompt",
             "config",
             "stats",

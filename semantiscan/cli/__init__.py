@@ -132,6 +132,7 @@ if CLI_AVAILABLE:
             from .commands.eval import eval_group
             from .commands.index import index_group
             from .commands.ingest import ingest_command
+            from .commands.meta import meta_group
             from .commands.prompt import prompt_group
             from .commands.query import query_command
             from .commands.stats import stats_command
@@ -151,6 +152,7 @@ if CLI_AVAILABLE:
         cli.add_command(query_command, "query")
         cli.add_command(ingest_command, "ingest")
         cli.add_command(index_group, "index")
+        cli.add_command(meta_group, "meta")
         cli.add_command(prompt_group, "prompt")
         cli.add_command(config_group, "config")
         cli.add_command(stats_command, "stats")
