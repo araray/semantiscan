@@ -40,8 +40,14 @@ from .protocol import MetaStoreProtocol
 logger = logging.getLogger(__name__)
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _utc_now() -> datetime:
+    """Return current UTC time as a datetime object.
+
+    Note: asyncpg requires native datetime objects for TIMESTAMPTZ columns.
+    Unlike the SQLite driver (which returns ISO strings for TEXT columns),
+    this must return a datetime instance, not a string.
+    """
+    return datetime.now(timezone.utc)
 
 
 def _new_id() -> str:
@@ -368,7 +374,7 @@ class PostgresMetaStore(MetaStoreProtocol):
                     fact_list,
                     key=lambda f: (
                         namespace_priority(f.get("namespace", "default")),
-                        f.get("created_at", ""),
+                        f.get("created_at") or datetime.min.replace(tzinfo=timezone.utc),
                     ),
                 )
                 resolved[key] = decode_json(best["value_json"])

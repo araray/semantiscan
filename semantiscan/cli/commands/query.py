@@ -134,7 +134,7 @@ async def _run_query(
     if collections:
         collections_list = [c.strip() for c in collections.split(",") if c.strip()]
 
-    if not ctx.quiet:
+    if not ctx.quiet and not ctx.json_output:
         console.print(f"[dim]Collection:[/dim] [cyan]{actual_collection}[/cyan]")
         console.print(f"[dim]Question:[/dim] {question}")
         console.print()
@@ -146,7 +146,10 @@ async def _run_query(
         if rerank_model is None:
             rerank_model = ctx._cfg("retrieval", "rerank_model", default=None)
 
-        with console.status("[bold blue]Searching..."):
+        from contextlib import nullcontext
+
+        spinner = nullcontext() if ctx.json_output else console.status("[bold blue]Searching...")
+        with spinner:
             # Use llm adapter only for strategies that need it
             llm = ctx.llm if actual_strategy in ("hyde", "multi_query") else None
             batch = await retrieve(

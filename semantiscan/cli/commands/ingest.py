@@ -289,25 +289,35 @@ async def _run_ingest(
     if contextual:
         config.setdefault("chunking", {})["contextual_enabled"] = True
 
-    # Rich progress callback
+    # Rich progress callback (suppressed in JSON mode to prevent
+    # ANSI escape codes from contaminating JSON output)
+    from contextlib import nullcontext
+
     from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
-    progress = Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        TimeElapsedColumn(),
-        console=console,
-    )
+    if ctx.json_output:
+        progress = nullcontext()
+    else:
+        progress = Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+            TimeElapsedColumn(),
+            console=console,
+        )
 
     task_id = None
 
-    def progress_callback(current: int, total: int) -> None:
-        nonlocal task_id
-        if task_id is None:
-            task_id = progress.add_task("Indexing files...", total=total)
-        progress.update(task_id, completed=current, total=total)
+    if ctx.json_output:
+        progress_callback = None
+    else:
+
+        def progress_callback(current: int, total: int) -> None:
+            nonlocal task_id
+            if task_id is None:
+                task_id = progress.add_task("Indexing files...", total=total)
+            progress.update(task_id, completed=current, total=total)
 
     try:
         with progress:

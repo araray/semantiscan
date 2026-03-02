@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 
-dir_semantiscan="."
+dir_semantiscan="${SEMANTISCAN_REPO_DIR:-.}"
 dir_venv="${dir_semantiscan}/venv"
 
+is_verbose=""
+if [[ -n $1 && $1 == '-v' ]]; then
+    is_verbose="-v"
+fi
+
 cd "${dir_semantiscan}"
+
 
 source "${dir_venv}/bin/activate"
 
@@ -16,6 +22,6 @@ export LLMCORE_TEST_PG_DATABASE=postgres
 
 unset LLMCORE_SKIP_PG_TESTS
 
-pytest tests/
+pytest ${is_verbose} tests/
 
 deactivate

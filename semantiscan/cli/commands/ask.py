@@ -318,8 +318,12 @@ async def _run_ask(
         except Exception as e:
             logger.debug("Metadata store unavailable for enrichment: %s", e)
 
-    # Show spinner while processing
-    with console.status("[bold blue]Thinking..."):
+    # Show spinner while processing (suppressed in JSON mode to avoid
+    # ANSI escape-code contamination of the JSON output stream)
+    from contextlib import nullcontext
+
+    spinner = nullcontext() if use_json else console.status("[bold blue]Thinking...")
+    with spinner:
         # IP-AUDIT-0002: Wire context_buffer from config to api.ask()
         _context_buffer = int(ctx._cfg("llm", "context_buffer", default=200))
         _max_ctx_tokens = int(ctx._cfg("llm", "max_context_tokens", default=0))
