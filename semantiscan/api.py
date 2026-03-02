@@ -41,6 +41,7 @@ from typing import Any
 from .events import EventType, emit
 from .exceptions import (
     CollectionNotFoundError,
+    ConfigurationError,
     RetrievalError,
     SemantiscanError,
 )
@@ -1032,6 +1033,843 @@ async def get_context_for_query(
         parts.append(entry)
 
     return "\n\n".join(parts)
+
+
+# =============================================================================
+# CLASS-BASED FACADE (spec §156)
+# =============================================================================
+
+
+class SemantiscanAPI:
+    """Class-based facade bundling backends and configuration.
+
+    Wraps the functional API with pre-bound backends.  Provides
+    additional convenience methods for memory, metadata, and graph
+    operations that require coordination across multiple subsystems.
+
+    Usage::
+
+        # From llmcore (production)
+        from semantiscan.adapters.llmcore_adapter import create_adapters_from_llmcore
+        core = await LLMCore.create()
+        adapters = create_adapters_from_llmcore(core)
+        api = SemantiscanAPI(
+            storage=adapters["storage"],
+            embedder=adapters["embedder"],
+            llm=adapters["llm"],
+            tokenizer=adapters["tokenizer"],
+        )
+        result = await api.ask("How does auth work?", collection="proj")
+        await api.close()
+
+        # Standalone (testing)
+        api = SemantiscanAPI(
+            storage=InMemoryVectorStore(),
+            embedder=SimpleEmbedder(dim=384),
+        )
+
+    References:
+        - Spec §156: SemantiscanAPI Class-Based Facade
+        - Spec §157: v1.0 API Additions (Memory, Metadata, Graph)
+
+    .. versionadded:: 0.38.0
+    """
+
+    def __init__(
+        self,
+        *,
+        storage: VectorStoreProtocol,
+        embedder: EmbedderProtocol,
+        llm: LLMProtocol | None = None,
+        tokenizer: Any | None = None,
+        meta_store: Any | None = None,
+        graph_store: Any | None = None,
+        memory_service: Any | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        """Initialise the API facade with protocol-typed backends.
+
+        Args:
+            storage: Vector store backend (required).
+            embedder: Embedding generator (required).
+            llm: LLM backend (optional; required for ``ask()``).
+            tokenizer: Token counter (optional; improves context budgeting).
+            meta_store: MetaStoreProtocol implementation (optional;
+                required for ``metadata_*`` methods).
+            graph_store: GraphStoreProtocol implementation (optional;
+                graceful degradation when absent).
+            memory_service: MemoryService instance (optional;
+                required for ``memory_*`` methods).
+            config: Additional configuration dict.
+        """
+        self._storage = storage
+        self._embedder = embedder
+        self._llm = llm
+        self._tokenizer = tokenizer
+        self._meta_store = meta_store
+        self._graph_store = graph_store
+        self._memory_service = memory_service
+        self._config = config or {}
+        self._closed = False
+
+    # -- helpers --------------------------------------------------------------
+
+    def _require_llm(self, operation: str) -> LLMProtocol:
+        """Raise ``ConfigurationError`` if LLM is not configured."""
+        if self._llm is None:
+            raise ConfigurationError(
+                f"{operation}() requires an LLM backend. "
+                f"Provide llm= to SemantiscanAPI() or use .from_llmcore().",
+                code="API_MISSING_LLM",
+            )
+        return self._llm
+
+    def _require_meta_store(self, operation: str) -> Any:
+        """Raise ``ConfigurationError`` if MetaStore is not configured."""
+        if self._meta_store is None:
+            raise ConfigurationError(
+                f"{operation}() requires a MetaStore backend. "
+                f"Provide meta_store= to SemantiscanAPI().",
+                code="API_MISSING_METASTORE",
+            )
+        return self._meta_store
+
+    def _require_memory_service(self, operation: str) -> Any:
+        """Raise ``ConfigurationError`` if MemoryService is not configured."""
+        if self._memory_service is None:
+            raise ConfigurationError(
+                f"{operation}() requires a MemoryService. "
+                f"Provide memory_service= to SemantiscanAPI().",
+                code="API_MISSING_MEMORY",
+            )
+        return self._memory_service
+
+    # -- factory --------------------------------------------------------------
+
+    @classmethod
+    def from_llmcore(
+        cls,
+        llmcore_instance: Any,
+        *,
+        meta_store: Any | None = None,
+        graph_store: Any | None = None,
+        memory_service: Any | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> "SemantiscanAPI":
+        """Create a ``SemantiscanAPI`` from an llmcore instance.
+
+        Convenience factory that extracts adapters from an initialised
+        ``LLMCore`` object.
+
+        Args:
+            llmcore_instance: An initialised ``LLMCore`` instance.
+            meta_store: Optional MetaStoreProtocol implementation.
+            graph_store: Optional GraphStoreProtocol implementation.
+            memory_service: Optional MemoryService.
+            config: Additional configuration dict.
+
+        Returns:
+            Configured ``SemantiscanAPI`` instance.
+
+        Raises:
+            ConfigurationError: If adapter creation fails.
+        """
+        try:
+            from .adapters.llmcore_adapter import create_adapters_from_llmcore
+
+            adapters = create_adapters_from_llmcore(llmcore_instance)
+        except Exception as exc:
+            raise ConfigurationError(
+                f"Failed to create adapters from llmcore instance: {exc}",
+                code="API_ADAPTER_CREATION_FAILED",
+            ) from exc
+
+        return cls(
+            storage=adapters["storage"],
+            embedder=adapters["embedder"],
+            llm=adapters.get("llm"),
+            tokenizer=adapters.get("tokenizer"),
+            meta_store=meta_store,
+            graph_store=graph_store,
+            memory_service=memory_service,
+            config=config,
+        )
+
+    # -- collection lifecycle -------------------------------------------------
+
+    async def list_collections(self) -> list[str]:
+        """List all available collections.
+
+        Returns:
+            Sorted list of collection names.
+        """
+        return await list_collections(storage=self._storage)
+
+    async def collection_info(
+        self,
+        collection: str,
+    ) -> CollectionInfo:
+        """Get detailed information about a collection.
+
+        Args:
+            collection: Collection name.
+
+        Returns:
+            CollectionInfo with document count, metadata, etc.
+        """
+        return await collection_info(collection, storage=self._storage)
+
+    async def create_collection(
+        self,
+        collection: str,
+        **kwargs: Any,
+    ) -> None:
+        """Create a new collection.
+
+        Args:
+            collection: Name for the new collection.
+            **kwargs: Backend-specific options.
+        """
+        await create_collection(collection, storage=self._storage, **kwargs)
+
+    async def delete_collection(self, collection: str) -> None:
+        """Delete a collection and all its data.
+
+        Args:
+            collection: Collection to delete.
+        """
+        await delete_collection(collection, storage=self._storage)
+
+    # -- retrieval ------------------------------------------------------------
+
+    async def retrieve(
+        self,
+        query: str,
+        *,
+        collection: str,
+        top_k: int = 10,
+        strategy: str = "vector",
+        filters: dict[str, Any] | None = None,
+        retrieval_config: dict[str, Any] | None = None,
+        query_cache: Any | None = None,
+        rerank: bool = False,
+        rerank_model: str | None = None,
+        collections: list[str] | None = None,
+        metadata_store: Any | None = None,
+    ) -> RetrievalBatch:
+        """Retrieve relevant chunks for a query.
+
+        Delegates to the functional ``retrieve()`` with pre-bound
+        backends.
+
+        Args:
+            query: Search query string.
+            collection: Collection to search.
+            top_k: Number of results.
+            strategy: Retrieval strategy.
+            filters: Optional metadata filters.
+            retrieval_config: Strategy-specific config.
+            query_cache: Optional query cache.
+            rerank: Apply cross-encoder reranking.
+            rerank_model: Cross-encoder model name.
+            collections: Cross-collection search targets.
+            metadata_store: Override MetaStore for this call.
+
+        Returns:
+            RetrievalBatch with scored results.
+        """
+        return await retrieve(
+            query,
+            collection=collection,
+            storage=self._storage,
+            embedder=self._embedder,
+            top_k=top_k,
+            strategy=strategy,
+            filters=filters,
+            llm=self._llm,
+            retrieval_config=retrieval_config,
+            query_cache=query_cache,
+            rerank=rerank,
+            rerank_model=rerank_model,
+            collections=collections,
+            metadata_store=metadata_store or self._meta_store,
+        )
+
+    async def get_context_for_query(
+        self,
+        query: str,
+        *,
+        collection: str,
+        top_k: int = 10,
+        strategy: str = "vector",
+        filters: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
+    ) -> str:
+        """Retrieve and format context for LLM prompt injection.
+
+        Args:
+            query: Search query.
+            collection: Collection to search.
+            top_k: Number of chunks.
+            strategy: Retrieval strategy.
+            filters: Optional metadata filters.
+            max_tokens: Token budget (approximate).
+
+        Returns:
+            Formatted context string with source annotations.
+        """
+        return await get_context_for_query(
+            query,
+            collection=collection,
+            storage=self._storage,
+            embedder=self._embedder,
+            top_k=top_k,
+            strategy=strategy,
+            filters=filters,
+            llm=self._llm,
+            max_tokens=max_tokens,
+        )
+
+    # -- RAG Q&A --------------------------------------------------------------
+
+    async def ask(
+        self,
+        question: str,
+        *,
+        collection: str,
+        top_k: int = 10,
+        strategy: str = "vector",
+        system_prompt: str | None = None,
+        session_id: str | None = None,
+        filters: dict[str, Any] | None = None,
+        retrieval_config: dict[str, Any] | None = None,
+        query_cache: Any | None = None,
+        rerank: bool = False,
+        rerank_model: str | None = None,
+        collections: list[str] | None = None,
+        template_vars: dict[str, str] | None = None,
+        rewrite_query: bool = False,
+        rewrite_provider: str | None = None,
+        context_buffer: int | None = None,
+        max_context_tokens: int | None = None,
+    ) -> QueryResult:
+        """RAG Q&A — retrieve context and synthesise an answer.
+
+        Delegates to the functional ``ask()`` with pre-bound backends.
+        Requires an LLM backend.
+
+        Args:
+            question: User question.
+            collection: Collection to search.
+            top_k: Number of context chunks.
+            strategy: Retrieval strategy.
+            system_prompt: Optional system prompt override.
+            session_id: Session for conversational follow-ups.
+            filters: Metadata filters.
+            retrieval_config: Strategy-specific config.
+            query_cache: Optional query cache.
+            rerank: Cross-encoder reranking.
+            rerank_model: Cross-encoder model name.
+            collections: Cross-collection search targets.
+            template_vars: Prompt template variables.
+            rewrite_query: LLM-based query rewriting.
+            rewrite_provider: Provider for query rewriting.
+            context_buffer: Token reservation for prompt framing.
+            max_context_tokens: Hard cap on context tokens.
+
+        Returns:
+            QueryResult with answer, sources, and diagnostics.
+
+        Raises:
+            ConfigurationError: If LLM is not configured.
+        """
+        return await ask(
+            question,
+            collection=collection,
+            storage=self._storage,
+            embedder=self._embedder,
+            llm=self._require_llm("ask"),
+            top_k=top_k,
+            strategy=strategy,
+            system_prompt=system_prompt,
+            session_id=session_id,
+            filters=filters,
+            retrieval_config=retrieval_config,
+            query_cache=query_cache,
+            rerank=rerank,
+            rerank_model=rerank_model,
+            collections=collections,
+            template_vars=template_vars,
+            rewrite_query=rewrite_query,
+            rewrite_provider=rewrite_provider,
+            metadata_store=self._meta_store,
+            context_buffer=context_buffer,
+            max_context_tokens=max_context_tokens,
+            tokenizer=self._tokenizer,
+        )
+
+    # -- indexing -------------------------------------------------------------
+
+    async def index_codebase(
+        self,
+        path: str,
+        *,
+        collection: str,
+        mode: str = "snapshot",
+        force: bool = False,
+        config: dict[str, Any] | None = None,
+        progress_callback: Any | None = None,
+        embedding_cache: Any | None = None,
+        start_ref: str | None = None,
+        end_ref: str | None = None,
+        enable_blame: bool = False,
+        metadata_db_path: str | None = None,
+    ) -> IndexStats:
+        """Index a codebase for semantic search.
+
+        Delegates to the functional ``index_codebase()`` with pre-bound
+        backends.
+
+        Args:
+            path: Directory to index.
+            collection: Target collection.
+            mode: Ingestion mode (snapshot, incremental, historical,
+                historical_delta).
+            force: Force re-index.
+            config: Chunking/indexing config overrides.
+            progress_callback: Progress callback ``(current, total)``.
+            embedding_cache: Optional embedding cache.
+            start_ref: Git start reference.
+            end_ref: Git end reference.
+            enable_blame: Collect git blame.
+            metadata_db_path: Legacy metadata DB path.
+
+        Returns:
+            IndexStats with processing metrics.
+        """
+        return await index_codebase(
+            path,
+            collection=collection,
+            storage=self._storage,
+            embedder=self._embedder,
+            mode=mode,
+            force=force,
+            config=config,
+            progress_callback=progress_callback,
+            llm=self._llm,
+            embedding_cache=embedding_cache,
+            start_ref=start_ref,
+            end_ref=end_ref,
+            enable_blame=enable_blame,
+            metadata_db_path=metadata_db_path,
+        )
+
+    # -- memory (§157.1) -----------------------------------------------------
+
+    async def memory_add(
+        self,
+        text: str,
+        *,
+        tier: str = "core",
+        kind: str = "long_term",
+        source: str = "human",
+        tags: list[str] | None = None,
+        session_id: str | None = None,
+        importance: float | None = None,
+        tenant: str | None = None,
+        workspace: str | None = None,
+    ) -> str:
+        """Add a memory item.
+
+        Creates a memory item with dual-plane persistence (MetaStore +
+        VectorStore).  Deduplication is handled automatically via
+        content hashing.
+
+        Args:
+            text: Memory content text.
+            tier: Memory tier (working, core, episodic, semantic).
+            kind: Memory kind (ephemeral, short_term, long_term).
+            source: Source attribution (agent, human, system, import).
+            tags: Optional tags for categorisation.
+            session_id: Optional session to link the memory to.
+            importance: Manual importance override (0.0–1.0).
+            tenant: Tenant ID (default from config).
+            workspace: Workspace ID (default from config).
+
+        Returns:
+            Entity ID of the created (or deduplicated) memory item.
+
+        Raises:
+            ConfigurationError: If MemoryService is not configured.
+        """
+        svc = self._require_memory_service("memory_add")
+
+        from .memory.models import (
+            MemoryItem,
+            MemoryKind,
+            MemorySource,
+            MemoryTier,
+        )
+
+        item = MemoryItem(
+            text=text,
+            tier=MemoryTier(tier.lower()) if isinstance(tier, str) else tier,
+            kind=MemoryKind(kind.lower()) if isinstance(kind, str) else kind,
+            source=MemorySource(source.lower()) if isinstance(source, str) else source,
+            tags=tags or [],
+            session_id=session_id,
+            importance=importance if importance is not None else 0.5,
+            tenant_id=tenant or "default",
+            workspace_id=workspace or "default",
+        )
+        result = await svc.add(item)
+        return result.entity_id or ""
+
+    async def memory_search(
+        self,
+        text: str,
+        *,
+        top_k: int = 10,
+        tier: str | None = None,
+        kind: str | None = None,
+        tags: list[str] | None = None,
+        min_importance: float | None = None,
+        namespace: str | None = None,
+    ) -> Any:
+        """Search memories by semantic similarity.
+
+        Args:
+            text: Search query text.
+            top_k: Maximum results.
+            tier: Filter by tier.
+            kind: Filter by kind.
+            tags: Filter by tags (any match).
+            min_importance: Minimum importance threshold.
+            namespace: Namespace filter.
+
+        Returns:
+            MemorySearchResponse with scored results.
+
+        Raises:
+            ConfigurationError: If MemoryService is not configured.
+        """
+        svc = self._require_memory_service("memory_search")
+
+        from .memory.models import MemoryQuery
+
+        query = MemoryQuery(
+            text=text,
+            top_k=top_k,
+            tier=tier,
+            kind=kind,
+            tags=tags,
+            min_importance=min_importance,
+            namespace=namespace,
+        )
+        return await svc.search(query)
+
+    async def memory_get(self, entity_id: str) -> Any:
+        """Retrieve a single memory item by entity ID.
+
+        Args:
+            entity_id: The memory entity's UUID.
+
+        Returns:
+            MemoryItem or None if not found.
+
+        Raises:
+            ConfigurationError: If MemoryService is not configured.
+        """
+        svc = self._require_memory_service("memory_get")
+        return await svc.get(entity_id)
+
+    async def memory_link(
+        self,
+        source_id: str,
+        target_id: str,
+        *,
+        rel_type: str = "SUPPORTS",
+        confidence: float = 1.0,
+    ) -> str:
+        """Create a typed edge between two memory items.
+
+        Args:
+            source_id: Source entity ID.
+            target_id: Target entity ID.
+            rel_type: Relationship type (SUPPORTS, CONTRADICTS,
+                DERIVED_FROM, etc.).
+            confidence: Edge confidence (0.0–1.0).
+
+        Returns:
+            Edge ID.
+
+        Raises:
+            ConfigurationError: If MemoryService is not configured.
+        """
+        svc = self._require_memory_service("memory_link")
+
+        from .memory.models import MemoryLink
+
+        link = MemoryLink(
+            src_id=source_id,
+            dst_id=target_id,
+            rel_type=rel_type,
+            confidence=confidence,
+        )
+        return await svc.link(link)
+
+    async def memory_forget(
+        self,
+        entity_id: str,
+        *,
+        hard: bool = False,
+    ) -> bool:
+        """Forget (tombstone) a memory item.
+
+        Args:
+            entity_id: Entity ID to forget.
+            hard: If True, permanently delete (crypto-shredding).
+
+        Returns:
+            True if the item was found and forgotten.
+
+        Raises:
+            ConfigurationError: If MemoryService is not configured.
+        """
+        svc = self._require_memory_service("memory_forget")
+        return await svc.forget(entity_id, hard=hard)
+
+    async def memory_consolidate(self) -> Any:
+        """Run memory decay/consolidation sweep.
+
+        Returns:
+            ConsolidationResult with decay statistics.
+
+        Raises:
+            ConfigurationError: If MemoryService is not configured.
+        """
+        svc = self._require_memory_service("memory_consolidate")
+        return await svc.consolidate()
+
+    # -- metadata (§157.2) ----------------------------------------------------
+
+    async def metadata_patch(
+        self,
+        patch: dict[str, Any],
+        *,
+        dry_run: bool = False,
+    ) -> str:
+        """Apply a metadata patch (entities, facts, edges).
+
+        Args:
+            patch: JSON patch dict per MetaStore schema.
+            dry_run: Validate only, do not persist.
+
+        Returns:
+            Run ID for the patch operation.
+
+        Raises:
+            ConfigurationError: If MetaStore is not configured.
+        """
+        ms = self._require_meta_store("metadata_patch")
+        return await ms.apply_patch(patch, dry_run=dry_run)
+
+    async def metadata_facts(
+        self,
+        entity_id: str,
+        *,
+        namespace: str | None = None,
+        as_of: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Get resolved facts for an entity.
+
+        Args:
+            entity_id: Entity UUID.
+            namespace: Optional namespace filter.
+            as_of: Optional temporal query point.
+
+        Returns:
+            List of resolved fact dicts.
+
+        Raises:
+            ConfigurationError: If MetaStore is not configured.
+        """
+        ms = self._require_meta_store("metadata_facts")
+        kwargs: dict[str, Any] = {"entity_id": entity_id}
+        if namespace is not None:
+            kwargs["namespace"] = namespace
+        if as_of is not None:
+            kwargs["as_of"] = as_of
+        return await ms.get_resolved_facts(**kwargs)
+
+    async def metadata_traverse(
+        self,
+        entity_id: str,
+        *,
+        rel_types: list[str] | None = None,
+        depth: int = 1,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Navigate edges from an entity.
+
+        Args:
+            entity_id: Starting entity UUID.
+            rel_types: Filter by relationship types.
+            depth: Traversal depth (max hops).
+            limit: Maximum results.
+
+        Returns:
+            List of traversal result dicts.
+
+        Raises:
+            ConfigurationError: If MetaStore is not configured.
+        """
+        ms = self._require_meta_store("metadata_traverse")
+        return await ms.traverse(
+            entity_id,
+            rel_types=rel_types,
+            depth=depth,
+            limit=limit,
+        )
+
+    async def metadata_search_entities(
+        self,
+        *,
+        entity_type: str | None = None,
+        text: str | None = None,
+        keys: list[str] | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Search entities by type, text, or natural keys.
+
+        Args:
+            entity_type: Filter by entity type.
+            text: Text search against natural keys.
+            keys: Exact natural key matches.
+            limit: Maximum results.
+
+        Returns:
+            List of entity dicts.
+
+        Raises:
+            ConfigurationError: If MetaStore is not configured.
+        """
+        ms = self._require_meta_store("metadata_search_entities")
+        return await ms.search_entities(
+            entity_type=entity_type,
+            text=text,
+            keys=keys,
+            limit=limit,
+        )
+
+    # -- graph (§157.3) -------------------------------------------------------
+
+    async def graph_traverse(
+        self,
+        entity_id: str,
+        *,
+        depth: int = 1,
+        rel_types: list[str] | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Navigate graph edges from an entity.
+
+        Gracefully degrades to empty list when no graph store is
+        configured.
+
+        Args:
+            entity_id: Starting entity UUID.
+            depth: Traversal depth.
+            rel_types: Filter by relationship types.
+            limit: Maximum results.
+
+        Returns:
+            List of traversal result dicts (empty if no graph store).
+        """
+        if self._graph_store is None:
+            logger.debug(
+                "graph_traverse called without graph_store; returning empty",
+            )
+            return []
+        return await self._graph_store.traverse(
+            entity_id,
+            depth=depth,
+            rel_types=rel_types,
+            limit=limit,
+        )
+
+    # -- lifecycle ------------------------------------------------------------
+
+    async def close(self) -> None:
+        """Release all backend resources.
+
+        Closes meta_store, graph_store, and any connection pools.
+        Safe to call multiple times (idempotent).
+        """
+        if self._closed:
+            return
+        self._closed = True
+
+        if self._meta_store is not None and hasattr(self._meta_store, "close"):
+            try:
+                await self._meta_store.close()
+            except Exception:
+                logger.warning("Error closing meta_store", exc_info=True)
+
+        if self._graph_store is not None and hasattr(self._graph_store, "close"):
+            try:
+                await self._graph_store.close()
+            except Exception:
+                logger.warning("Error closing graph_store", exc_info=True)
+
+    async def health(self) -> dict[str, Any]:
+        """Check health of all configured subsystems.
+
+        Returns:
+            Dict with keys: storage, embedder, llm, meta_store,
+            graph_store, memory_service.  Each value is a health dict
+            or None if the subsystem is not configured.
+        """
+        result: dict[str, Any] = {
+            "storage": "configured",
+            "embedder": "configured",
+            "llm": "configured" if self._llm is not None else None,
+            "tokenizer": "configured" if self._tokenizer is not None else None,
+            "meta_store": None,
+            "graph_store": None,
+            "memory_service": None,
+        }
+
+        if self._meta_store is not None:
+            try:
+                if hasattr(self._meta_store, "health"):
+                    result["meta_store"] = await self._meta_store.health()
+                else:
+                    result["meta_store"] = "configured"
+            except Exception as exc:
+                result["meta_store"] = {"status": "error", "detail": str(exc)}
+
+        if self._graph_store is not None:
+            result["graph_store"] = "configured"
+
+        if self._memory_service is not None:
+            try:
+                if hasattr(self._memory_service, "health_check"):
+                    result["memory_service"] = await self._memory_service.health_check()
+                else:
+                    result["memory_service"] = "configured"
+            except Exception as exc:
+                result["memory_service"] = {"status": "error", "detail": str(exc)}
+
+        return result
+
+    async def __aenter__(self) -> "SemantiscanAPI":
+        """Support ``async with SemantiscanAPI(...) as api:``."""
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        """Close on context manager exit."""
+        await self.close()
 
 
 # =============================================================================
