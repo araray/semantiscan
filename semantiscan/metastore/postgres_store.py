@@ -543,10 +543,10 @@ class PostgresMetaStore(MetaStoreProtocol):
               AND e.is_current = TRUE
               {rel_filter}
             JOIN meta_entities n ON n.entity_id = {next_id}
-            WHERE t.depth < ${idx - 2}
-              AND n.entity_id != ${idx - 1}
+            WHERE t.depth < ${idx}
+              AND n.entity_id != ${idx + 1}
         )
-        SELECT DISTINCT * FROM traversal LIMIT ${idx}
+        SELECT DISTINCT * FROM traversal LIMIT ${idx + 2}
         """
 
         rows = await self._fetch(sql, *params)
