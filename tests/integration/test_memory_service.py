@@ -1,0 +1,493 @@
+# tests/integration/test_memory_service.py
+"""
+MemoryService Integration Tests — Phase 7C (P7C-01, P7C-06).
+
+Validates the full memory CRUD pipeline against a real SqliteMetaStore.
+These tests exercise the decisions documented in MemoryService:
+
+    D1: Memory items are MetaStore entities (verified: entities exist after add)
+    D3: Tiers are facts (verified: memory.tier fact present)
+    D5: Deletion = tombstone (verified: tombstone fact, item filtered from search)
+    D6: Dedup via content hash (verified: duplicate returns existing)
+    D7: Composite scoring (verified: search returns scored results)
+
+References:
+    - Spec §83: MemoryService Orchestrator
+    - Spec §202.2 P7C-01: Memory service core
+    - Spec §202.2 P7C-06: Memory ↔ MetaStore integration
+    - Spec §202.3: Exit criteria: remember() → meta.get_entity() succeeds
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+import pytest_asyncio
+
+from semantiscan.memory.models import (
+    MemoryItem,
+    MemoryKind,
+    MemoryLink,
+    MemoryQuery,
+    MemorySource,
+    MemoryTier,
+)
+from semantiscan.memory.service import MemoryService
+from semantiscan.metastore.sqlite_store import SqliteMetaStore
+
+# =============================================================================
+# FIXTURES
+# =============================================================================
+
+
+@pytest_asyncio.fixture
+async def meta_store():
+    """In-memory SqliteMetaStore for testing."""
+    store = SqliteMetaStore(":memory:")
+    await store.ensure_schema()
+    yield store
+    await store.close()
+
+
+@pytest_asyncio.fixture
+async def memory_service(meta_store):
+    """MemoryService with MetaStore only (no vector store)."""
+    return MemoryService(meta_store=meta_store)
+
+
+# =============================================================================
+# P7C-01: MEMORY SERVICE CORE
+# =============================================================================
+
+
+class TestMemoryAdd:
+    """Test MemoryService.add() — the intake pipeline."""
+
+    @pytest.mark.asyncio
+    async def test_add_creates_entity(self, memory_service, meta_store):
+        """add() creates a MetaStore entity (Decision D1).
+
+        EXIT CRITERION: remember() → meta.get_entity() succeeds.
+        """
+        item = MemoryItem(text="User prefers Python for data analysis")
+        result = await memory_service.add(item)
+
+        assert result.entity_id is not None
+
+        # Verify entity exists in MetaStore
+        entity = await meta_store.get_entity(result.entity_id)
+        assert entity is not None
+        assert entity["entity_type"] == "memory_item"
+
+    @pytest.mark.asyncio
+    async def test_add_creates_facts(self, memory_service, meta_store):
+        """add() creates facts for all memory fields (Decision D3)."""
+        item = MemoryItem(
+            text="Auth uses OAuth2",
+            tier=MemoryTier.SEMANTIC,
+            kind=MemoryKind.LONG_TERM,
+            importance=0.8,
+            tags=["auth", "security"],
+        )
+        result = await memory_service.add(item)
+
+        facts = await meta_store.get_facts(result.entity_id)
+        fact_keys = {f["key"] for f in facts}
+
+        # Core fields become facts
+        assert "memory.text" in fact_keys
+        assert "memory.tier" in fact_keys
+        assert "memory.kind" in fact_keys
+        assert "memory.importance" in fact_keys
+        assert "memory.tags" in fact_keys
+        assert "memory.content_hash" in fact_keys
+
+    @pytest.mark.asyncio
+    async def test_add_with_session_creates_edge(self, memory_service, meta_store):
+        """add() with session_id links memory to session entity."""
+        item = MemoryItem(
+            text="Discussed auth refactoring",
+            tier=MemoryTier.EPISODIC,
+            session_id="sess_001",
+        )
+        result = await memory_service.add(item)
+
+        edges = await meta_store.get_edges(result.entity_id, direction="outgoing")
+        pinned_edges = [e for e in edges if e["rel_type"] == "PINNED_TO"]
+        assert len(pinned_edges) == 1
+
+    @pytest.mark.asyncio
+    async def test_add_emits_event(self, memory_service, meta_store):
+        """add() emits MEMORY_ADDED event (§92.1)."""
+        item = MemoryItem(text="Test event emission")
+        await memory_service.add(item)
+
+        events = await meta_store.get_events(event_type="MEMORY_ADDED")
+        assert len(events) >= 1
+        payload = events[-1]["payload"]
+        assert payload["tier"] == "episodic"
+
+    @pytest.mark.asyncio
+    async def test_add_computes_content_hash(self, memory_service):
+        """add() computes and stores content hash (Decision D6)."""
+        item = MemoryItem(text="Hash me please")
+        result = await memory_service.add(item)
+        assert result.content_hash is not None
+        assert len(result.content_hash) == 64  # SHA-256 hex length
+
+
+class TestMemoryDedup:
+    """Test deduplication behavior (Decision D6)."""
+
+    @pytest.mark.asyncio
+    async def test_duplicate_returns_existing(self, memory_service, meta_store):
+        """Adding same text twice returns the existing item."""
+        item1 = MemoryItem(text="Module X handles authentication")
+        result1 = await memory_service.add(item1)
+
+        item2 = MemoryItem(text="Module X handles authentication")
+        result2 = await memory_service.add(item2)
+
+        # Same entity returned
+        assert result2.entity_id == result1.entity_id
+
+        # Only one entity exists
+        entities = await meta_store.search_entities(entity_type="memory_item")
+        assert len(entities) == 1
+
+    @pytest.mark.asyncio
+    async def test_normalized_duplicate_detected(self, memory_service, meta_store):
+        """Normalization catches trivial formatting differences."""
+        item1 = MemoryItem(text="The auth module uses OAuth2.")
+        await memory_service.add(item1)
+
+        item2 = MemoryItem(text="the auth module uses oauth2")
+        result2 = await memory_service.add(item2)
+
+        entities = await meta_store.search_entities(entity_type="memory_item")
+        assert len(entities) == 1
+
+    @pytest.mark.asyncio
+    async def test_different_content_not_deduped(self, memory_service, meta_store):
+        """Different content creates separate entities."""
+        await memory_service.add(MemoryItem(text="Auth uses OAuth2"))
+        await memory_service.add(MemoryItem(text="Payments use Stripe"))
+
+        entities = await meta_store.search_entities(entity_type="memory_item")
+        assert len(entities) == 2
+
+
+class TestMemorySearch:
+    """Test MemoryService.search() — retrieval pipeline."""
+
+    @pytest.mark.asyncio
+    async def test_search_finds_items(self, memory_service):
+        """search() returns matching items via MetaStore fallback."""
+        await memory_service.add(MemoryItem(text="Python is great for ML"))
+        await memory_service.add(MemoryItem(text="JavaScript for frontend"))
+
+        # MetaStore-only search (no vector store configured)
+        response = await memory_service.search(MemoryQuery(text="memory_item"))
+        assert len(response.results) >= 1
+
+    @pytest.mark.asyncio
+    async def test_search_filters_tombstoned(self, memory_service):
+        """search() excludes tombstoned items (Decision D5)."""
+        item = MemoryItem(text="Forget this memory")
+        result = await memory_service.add(item)
+
+        await memory_service.forget(result.entity_id)
+
+        response = await memory_service.search(MemoryQuery(text="memory_item"))
+        found_ids = [r.item.entity_id for r in response.results]
+        assert result.entity_id not in found_ids
+
+    @pytest.mark.asyncio
+    async def test_search_filters_by_tier(self, memory_service):
+        """search() respects tier filter."""
+        await memory_service.add(
+            MemoryItem(
+                text="Core fact",
+                tier=MemoryTier.CORE,
+            )
+        )
+        await memory_service.add(
+            MemoryItem(
+                text="Episodic event",
+                tier=MemoryTier.EPISODIC,
+            )
+        )
+
+        response = await memory_service.search(MemoryQuery(text="memory_item", tiers=["core"]))
+        for r in response.results:
+            assert r.item.tier == MemoryTier.CORE
+
+    @pytest.mark.asyncio
+    async def test_search_emits_event(self, memory_service, meta_store):
+        """search() emits MEMORY_SEARCHED event (§92.1)."""
+        await memory_service.add(MemoryItem(text="Searchable"))
+        await memory_service.search(MemoryQuery(text="memory_item"))
+
+        events = await meta_store.get_events(event_type="MEMORY_SEARCHED")
+        assert len(events) >= 1
+
+    @pytest.mark.asyncio
+    async def test_search_returns_scores(self, memory_service):
+        """search() returns composite scores (Decision D7)."""
+        await memory_service.add(MemoryItem(text="Scored item"))
+
+        response = await memory_service.search(MemoryQuery(text="memory_item"))
+        if response.results:
+            r = response.results[0]
+            assert r.score >= 0.0
+            assert r.score <= 1.0
+
+
+class TestMemoryForget:
+    """Test MemoryService.forget() — tombstone deletion."""
+
+    @pytest.mark.asyncio
+    async def test_forget_sets_tombstone(self, memory_service, meta_store):
+        """forget() sets memory.tombstone fact (Decision D5)."""
+        item = MemoryItem(text="Will be forgotten")
+        result = await memory_service.add(item)
+
+        success = await memory_service.forget(result.entity_id)
+        assert success is True
+
+        # Tombstone fact exists
+        facts = await meta_store.get_facts(result.entity_id, keys=["memory.tombstone"])
+        assert len(facts) >= 1
+        tombstone_val = facts[0].get("value_json", facts[0].get("value"))
+        assert tombstone_val is True or tombstone_val == "true" or tombstone_val == 1
+
+    @pytest.mark.asyncio
+    async def test_forget_preserves_entity(self, memory_service, meta_store):
+        """forget() does NOT delete the MetaStore entity (audit trail)."""
+        item = MemoryItem(text="Audit me")
+        result = await memory_service.add(item)
+
+        await memory_service.forget(result.entity_id)
+
+        entity = await meta_store.get_entity(result.entity_id)
+        assert entity is not None  # Entity still exists
+
+    @pytest.mark.asyncio
+    async def test_forget_emits_event(self, memory_service, meta_store):
+        """forget() emits MEMORY_FORGOTTEN event."""
+        item = MemoryItem(text="Forgettable")
+        result = await memory_service.add(item)
+        await memory_service.forget(result.entity_id)
+
+        events = await meta_store.get_events(event_type="MEMORY_FORGOTTEN")
+        assert len(events) >= 1
+
+    @pytest.mark.asyncio
+    async def test_forget_nonexistent_returns_false(self, memory_service):
+        """forget() on nonexistent entity returns False."""
+        result = await memory_service.forget("nonexistent-uuid")
+        assert result is False
+
+
+class TestMemoryLink:
+    """Test MemoryService.link() — edge creation."""
+
+    @pytest.mark.asyncio
+    async def test_link_creates_edge(self, memory_service, meta_store):
+        """link() creates a typed edge between entities."""
+        item1 = await memory_service.add(MemoryItem(text="Memory A"))
+        item2 = await memory_service.add(MemoryItem(text="Memory B"))
+
+        edge_id = await memory_service.link(
+            MemoryLink(
+                src_id=item1.entity_id,
+                dst_id=item2.entity_id,
+                rel_type="SUPPORTS",
+            )
+        )
+        assert edge_id is not None
+
+        edges = await meta_store.get_edges(item1.entity_id, direction="outgoing")
+        supports = [e for e in edges if e["rel_type"] == "SUPPORTS"]
+        assert len(supports) == 1
+
+    @pytest.mark.asyncio
+    async def test_link_invalid_source_raises(self, memory_service):
+        """link() raises if source entity doesn't exist."""
+        item = await memory_service.add(MemoryItem(text="Target"))
+        with pytest.raises(ValueError, match="Source entity not found"):
+            await memory_service.link(
+                MemoryLink(
+                    src_id="nonexistent",
+                    dst_id=item.entity_id,
+                    rel_type="SUPPORTS",
+                )
+            )
+
+
+class TestMemoryGet:
+    """Test MemoryService.get() — single item retrieval."""
+
+    @pytest.mark.asyncio
+    async def test_get_by_entity_id(self, memory_service):
+        """get() retrieves by entity_id."""
+        item = await memory_service.add(
+            MemoryItem(
+                text="Retrievable",
+                importance=0.9,
+                tier=MemoryTier.CORE,
+            )
+        )
+        result = await memory_service.get(item.entity_id)
+        assert result is not None
+        assert result.text == "Retrievable"
+        assert result.importance == 0.9
+        assert result.tier == MemoryTier.CORE
+
+    @pytest.mark.asyncio
+    async def test_get_by_natural_key(self, memory_service):
+        """get() retrieves by natural_key."""
+        item = MemoryItem(text="Key lookup test")
+        stored = await memory_service.add(item)
+        natural_key = item.natural_key()
+
+        result = await memory_service.get(natural_key)
+        assert result is not None
+        assert result.text == "Key lookup test"
+
+    @pytest.mark.asyncio
+    async def test_get_nonexistent_returns_none(self, memory_service):
+        """get() returns None for nonexistent entity."""
+        result = await memory_service.get("nonexistent-uuid")
+        assert result is None
+
+
+class TestMemoryImportance:
+    """Test importance update and decay."""
+
+    @pytest.mark.asyncio
+    async def test_update_importance(self, memory_service, meta_store):
+        """update_importance() sets new importance score."""
+        item = await memory_service.add(
+            MemoryItem(
+                text="Importance test",
+                importance=0.5,
+            )
+        )
+
+        await memory_service.update_importance(item.entity_id, 0.9, reason="manual")
+
+        result = await memory_service.get(item.entity_id)
+        assert result.importance == 0.9
+
+    @pytest.mark.asyncio
+    async def test_update_importance_emits_event(self, memory_service, meta_store):
+        """update_importance() emits event with old and new values."""
+        item = await memory_service.add(
+            MemoryItem(
+                text="Event test",
+                importance=0.5,
+            )
+        )
+        await memory_service.update_importance(item.entity_id, 0.8)
+
+        events = await meta_store.get_events(event_type="MEMORY_IMPORTANCE_UPDATED")
+        assert len(events) >= 1
+
+
+class TestMemoryConsolidate:
+    """Test consolidation (decay sweep)."""
+
+    @pytest.mark.asyncio
+    async def test_consolidate_runs(self, memory_service, meta_store):
+        """consolidate() executes without error and returns result."""
+        await memory_service.add(MemoryItem(text="Consolidation target"))
+        result = await memory_service.consolidate()
+
+        assert result.items_scanned >= 1
+        assert result.run_id is not None
+
+    @pytest.mark.asyncio
+    async def test_consolidate_emits_event(self, memory_service, meta_store):
+        """consolidate() emits MEMORY_CONSOLIDATED event."""
+        await memory_service.add(MemoryItem(text="Consolidatable"))
+        await memory_service.consolidate()
+
+        events = await meta_store.get_events(event_type="MEMORY_CONSOLIDATED")
+        assert len(events) >= 1
+
+
+class TestMemoryHealthCheck:
+    """Test health check diagnostics."""
+
+    @pytest.mark.asyncio
+    async def test_health_check_healthy(self, memory_service):
+        """health_check() reports healthy on clean state."""
+        await memory_service.add(MemoryItem(text="Healthy memory"))
+        health = await memory_service.health_check()
+
+        assert health["status"] == "healthy"
+        assert health["stats"]["total_items"] >= 1
+
+    @pytest.mark.asyncio
+    async def test_health_check_counts_tombstoned(self, memory_service):
+        """health_check() reports tombstoned items."""
+        item = await memory_service.add(MemoryItem(text="Will die"))
+        await memory_service.forget(item.entity_id)
+
+        health = await memory_service.health_check()
+        assert health["stats"]["tombstoned"] >= 1
+
+
+class TestWorkingMemoryIntegration:
+    """Test working memory buffer via MemoryService."""
+
+    def test_working_property(self, memory_service):
+        """working property returns the buffer (Decision D2)."""
+        buf = memory_service.working
+        assert buf is not None
+        assert buf.capacity == 50  # Default from config
+
+    def test_working_add_and_context(self, memory_service):
+        """Working memory add → get_context round-trip."""
+        memory_service.working.add("Current task: fix auth bug")
+        ctx = memory_service.working.get_context()
+        assert "fix auth bug" in ctx
+
+
+# =============================================================================
+# CROSS-PHASE: CP-08 (§209.1.2)
+# =============================================================================
+
+
+class TestCrossPhaseCP08:
+    """CP-08: remember("X") → recall("X") → forget("X") → recall("X") == empty."""
+
+    @pytest.mark.asyncio
+    async def test_remember_recall_forget_cycle(self, memory_service):
+        """Full CRUD cycle: add → search → forget → search."""
+        # Remember
+        item = await memory_service.add(
+            MemoryItem(
+                text="The secret auth key is rotated weekly",
+                tier=MemoryTier.SEMANTIC,
+                importance=0.9,
+            )
+        )
+        assert item.entity_id is not None
+
+        # Recall — should find it
+        response = await memory_service.search(MemoryQuery(text="memory_item"))
+        found_ids = {r.item.entity_id for r in response.results}
+        assert item.entity_id in found_ids
+
+        # Forget
+        success = await memory_service.forget(item.entity_id)
+        assert success is True
+
+        # Recall again — should NOT find it
+        response = await memory_service.search(MemoryQuery(text="memory_item"))
+        found_ids = {r.item.entity_id for r in response.results}
+        assert item.entity_id not in found_ids

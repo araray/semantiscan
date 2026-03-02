@@ -568,6 +568,86 @@ class CacheConfig(BaseModel):
 
 
 # --- Main App Config ---
+class MetaStoreV2Config(BaseModel):
+    """MetaStore v2 configuration (§13.3, Phase 7A+).
+
+    Controls the knowledge-graph metadata backend.  MetaStoreConfig is
+    distinct from the legacy MetadataStoreConfig above — the legacy one
+    drives the v0 MetadataStoreClient, this one drives the v2 MetaStore.
+    """
+
+    enabled: bool = Field(default=True, description="Enable MetaStore v2.")
+    backend: str = Field(
+        default="sqlite",
+        description="Backend driver: 'sqlite' or 'postgres'.",
+    )
+    sqlite_path: str = Field(
+        default="~/.llmcore/metastore.db",
+        description="Path to SQLite database file.",
+    )
+    postgres_url: str | None = Field(
+        default=None,
+        description="PostgreSQL connection URL (required if backend='postgres').",
+    )
+    emit_events: bool = Field(
+        default=True,
+        description="Emit events to meta_events table during indexing.",
+    )
+    auto_pid: bool = Field(
+        default=True,
+        description="Auto-compute persistent identifiers for entities.",
+    )
+
+
+class MemoryConfig(BaseModel):
+    """Cognitive Memory System configuration (§79, Phase 7C).
+
+    Controls memory tier behavior, scoring, and lifecycle.
+    Memory is opt-in (disabled by default) to avoid surprising users
+    with persistent state on first use.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description="Enable cognitive memory (opt-in).",
+    )
+    working_memory_size: int = Field(
+        default=50,
+        ge=1,
+        le=1000,
+        description="Max items in the working memory buffer.",
+    )
+    importance_threshold: float = Field(
+        default=0.3,
+        ge=0.0,
+        le=1.0,
+        description="Items below this threshold are candidates for archival.",
+    )
+    decay_rate: float = Field(
+        default=0.01,
+        ge=0.0,
+        le=1.0,
+        description="Time decay coefficient β in the decay function.",
+    )
+    consolidation_interval: int = Field(
+        default=86400,
+        ge=60,
+        description="Seconds between automatic consolidation runs.",
+    )
+    collection_prefix: str = Field(
+        default="mem_",
+        description="Prefix for memory vector collections.",
+    )
+    default_tenant: str = Field(
+        default="default",
+        description="Default tenant ID for memory operations.",
+    )
+    default_workspace: str = Field(
+        default="default",
+        description="Default workspace ID for memory operations.",
+    )
+
+
 class AppConfig(BaseModel):
     """
     Root configuration model for semantiscan.
@@ -579,6 +659,8 @@ class AppConfig(BaseModel):
 
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     metadata_store: MetadataStoreConfig = Field(default_factory=MetadataStoreConfig)
+    metastore: MetaStoreV2Config = Field(default_factory=MetaStoreV2Config)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
