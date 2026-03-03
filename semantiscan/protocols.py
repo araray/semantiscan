@@ -370,3 +370,138 @@ class TokenizerProtocol(Protocol):
             Non-negative token count.
         """
         ...
+
+
+# =============================================================================
+# GRAPH STORE PROTOCOL
+# =============================================================================
+
+
+@runtime_checkable
+class GraphStoreProtocol(Protocol):
+    """Backend-agnostic graph store interface.
+
+    Provides a unified contract for graph traversal, path-finding,
+    vertex/edge management, and health checks.  Both the MetaStore-based
+    graph (default) and the ArangoDB adapter (optional) implement
+    this protocol.
+
+    Implementations:
+        - ``MetaStoreGraphAdapter``  — wraps MetaStoreProtocol (default)
+        - ``ArangoDBAdapter``        — wraps python-arango (Phase 9B)
+
+    All methods are async.  When a backend is synchronous (SQLite),
+    the adapter wraps calls using the default executor.
+
+    Invariants (§94.3):
+        - GS-INV-1: ``traverse()`` never returns more than ``expansion_limit`` results.
+        - GS-INV-2: ``traverse(direction="outgoing")`` returns only outgoing edges.
+        - GS-INV-3: ``find_paths()`` returns paths sorted by hop count.
+        - GS-INV-4: ``find_paths()`` detects cycles (no duplicate vertices in a path).
+        - GS-INV-5: ``traverse(as_of=...)`` filters by temporal bounds.
+        - GS-INV-6: ``upsert_vertex()`` is idempotent.
+        - GS-INV-7: ``upsert_edge()`` is idempotent.
+        - GS-INV-8: ``delete_vertex(cascade_edges=True)`` removes connected edges.
+        - GS-INV-9: Both backends return dicts with identical field names.
+
+    References:
+        - Spec §94: The GraphStoreProtocol
+        - Spec §96: MetaStore Graph Backend (Default)
+        - Spec §97: ArangoDB Graph Backend (Optional)
+    """
+
+    async def traverse(
+        self,
+        entity_id: str,
+        *,
+        rel_types: list[str] | None = None,
+        direction: str = "both",
+        max_depth: int = 2,
+        expansion_limit: int = 50,
+        min_confidence: float = 0.0,
+        as_of: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Traverse the graph from a seed entity.
+
+        Returns a list of neighbor dicts, each containing:
+            entity_id (str), natural_key (str), entity_type (str),
+            rel_type (str), direction (str), depth (int),
+            confidence (float), properties (dict).
+
+        Args:
+            entity_id:       Starting entity UUID.
+            rel_types:       Edge types to follow (None = all).
+            direction:       ``"outgoing"``, ``"incoming"``, or ``"both"``.
+            max_depth:       Maximum traversal depth.
+            expansion_limit: Maximum results to return (GS-INV-1).
+            min_confidence:  Minimum edge confidence filter.
+            as_of:           ISO timestamp for temporal filtering.
+
+        Returns:
+            List of neighbor dicts ordered by depth.
+        """
+        ...
+
+    async def find_paths(
+        self,
+        source_id: str,
+        target_id: str,
+        *,
+        max_depth: int = 5,
+        rel_types: list[str] | None = None,
+    ) -> list[list[dict[str, Any]]]:
+        """Find shortest paths between two entities.
+
+        Returns a list of paths, each path being a list of
+        alternating vertex/edge dicts.
+
+        Returns empty list if no path exists within max_depth.
+
+        Args:
+            source_id: Starting entity.
+            target_id: Destination entity.
+            max_depth: Maximum path length.
+            rel_types: Optional edge type filter.
+
+        Returns:
+            List of paths (shortest first).
+        """
+        ...
+
+    async def get_entity(
+        self,
+        entity_id: str,
+        *,
+        include_facts: bool = True,
+        include_edges: bool = False,
+    ) -> dict[str, Any] | None:
+        """Retrieve a single entity with optional facts and edges.
+
+        Returns None if entity does not exist.
+
+        Args:
+            entity_id:     Entity UUID.
+            include_facts: Include resolved facts.
+            include_edges: Include direct edges.
+
+        Returns:
+            Entity dict or None.
+        """
+        ...
+
+    async def stats(self) -> dict[str, Any]:
+        """Return aggregate graph statistics.
+
+        Returns:
+            Dict with vertex_count, edge_count, entity_types,
+            edge_types, backend.
+        """
+        ...
+
+    async def health(self) -> dict[str, Any]:
+        """Check graph backend health.
+
+        Returns:
+            Dict with status, backend, latency_ms, details.
+        """
+        ...

@@ -124,3 +124,72 @@ class TestPriorityOrder:
     def test_short_and_routes_to_vector(self):
         # "foo and bar" is ≤3 words → vector, not multi_query
         assert route_query("foo and bar", multi_query_enabled=True) == "vector"
+
+    def test_short_calls_routes_to_vector(self):
+        # "calls login" is ≤3 words → vector, not graph_enhanced
+        assert route_query("calls login", graph_enabled=True) == "vector"
+
+
+class TestGraphEnhancedRouting:
+    """Graph-relevant queries → graph_enhanced (when enabled)."""
+
+    def test_calls_pattern(self):
+        assert (
+            route_query(
+                "what calls the login function in auth module",
+                graph_enabled=True,
+            )
+            == "graph_enhanced"
+        )
+
+    def test_imports_pattern(self):
+        assert (
+            route_query(
+                "which files import the database module",
+                graph_enabled=True,
+            )
+            == "graph_enhanced"
+        )
+
+    def test_inherits_pattern(self):
+        assert (
+            route_query(
+                "what class inherits from BaseModel in models",
+                graph_enabled=True,
+            )
+            == "graph_enhanced"
+        )
+
+    def test_depends_on_pattern(self):
+        assert (
+            route_query(
+                "what does the auth service depend on exactly",
+                graph_enabled=True,
+            )
+            == "graph_enhanced"
+        )
+
+    def test_used_by_pattern(self):
+        assert (
+            route_query(
+                "which components is the cache used by today",
+                graph_enabled=True,
+            )
+            == "graph_enhanced"
+        )
+
+    def test_graph_disabled_falls_through(self):
+        result = route_query(
+            "what calls the login function in auth",
+            graph_enabled=False,
+        )
+        assert result != "graph_enhanced"
+
+    def test_graph_takes_priority_over_hyde(self):
+        """Graph patterns match before HyDE conceptual patterns."""
+        result = route_query(
+            "how does the auth module import the crypto module",
+            graph_enabled=True,
+            hyde_enabled=True,
+        )
+        assert result == "graph_enhanced"

@@ -24,6 +24,7 @@ def route_query(
     default_strategy: str = "hybrid",
     hyde_enabled: bool = False,
     multi_query_enabled: bool = False,
+    graph_enabled: bool = False,
 ) -> str:
     """Select retrieval strategy based on query characteristics.
 
@@ -41,6 +42,7 @@ def route_query(
         default_strategy: Fallback strategy name.
         hyde_enabled: Whether HyDE strategy is available.
         multi_query_enabled: Whether multi-query is available.
+        graph_enabled: Whether graph-enhanced retrieval is available.
 
     Returns:
         Strategy name: ``"vector"``, ``"hybrid"``, ``"hyde"``, or ``"multi_query"``.
@@ -55,7 +57,18 @@ def route_query(
 
     query_lower = query.lower()
 
-    # Rule 2: natural-language "how/why/explain" question → HyDE
+    # Rule 2: graph-relevant structural/dependency queries
+    if graph_enabled:
+        _GRAPH_PATTERNS = re.compile(
+            r"\b(call[s]?|called\s+by|import[s]?|imported\s+by|"
+            r"depends?\s+on|used\s+by|inherit[s]?|extends?|"
+            r"upstream|downstream|relationship[s]?\s+between)\b"
+        )
+        if _GRAPH_PATTERNS.search(query_lower):
+            logger.debug("Structural/dependency query detected \u2192 graph_enhanced strategy")
+            return "graph_enhanced"
+
+    # Rule 3: natural-language "how/why/explain" question → HyDE
     _CONCEPTUAL_PATTERNS = re.compile(
         r"\b(how|why|explain|describe|what does|what is|overview|summarize)\b"
     )
@@ -63,12 +76,12 @@ def route_query(
         logger.debug("Conceptual question detected → hyde strategy")
         return "hyde"
 
-    # Rule 3: complex multi-part → multi-query
+    # Rule 4: complex multi-part → multi-query
     _MULTI_PART_PATTERNS = re.compile(r"\b(and|also|plus|additionally|as well as)\b")
     if multi_query_enabled and (word_count > 12 or _MULTI_PART_PATTERNS.search(query_lower)):
         logger.debug("Complex/multi-part query → multi_query strategy")
         return "multi_query"
 
-    # Rule 4: default
+    # Rule 5: default
     logger.debug("No special routing; using default strategy '%s'", default_strategy)
     return default_strategy

@@ -648,6 +648,145 @@ class MemoryConfig(BaseModel):
     )
 
 
+# --- Graph Config (§8.13, Phase 9) ---
+
+
+class GraphTraversalConfig(BaseModel):
+    """Graph traversal parameters (§8.13 [semantiscan.graph.traversal])."""
+
+    max_depth: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description="Default max traversal depth.",
+    )
+    expansion_limit: int = Field(
+        default=50,
+        ge=1,
+        le=500,
+        description="Max results per traversal.",
+    )
+    min_confidence: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        description="Minimum edge confidence for traversal.",
+    )
+
+
+class GraphCommunityConfig(BaseModel):
+    """Community detection parameters (§8.13 [semantiscan.graph.communities])."""
+
+    enabled: bool = Field(
+        default=False,
+        description="Enable community detection.",
+    )
+    algorithm: str = Field(
+        default="leiden",
+        description="Community detection algorithm: 'leiden' | 'label_propagation'.",
+    )
+    resolution: float = Field(
+        default=1.0,
+        ge=0.1,
+        description="Leiden resolution parameter (higher = more communities).",
+    )
+    min_community_size: int = Field(
+        default=3,
+        ge=2,
+        description="Minimum members for a retained community.",
+    )
+    summarize: bool = Field(
+        default=True,
+        description="Generate LLM summaries for communities.",
+    )
+    summary_provider_key: str = Field(
+        default="",
+        description="LLM provider for summaries (empty = default provider).",
+    )
+    refresh_interval_hours: int = Field(
+        default=168,
+        ge=1,
+        description="Re-run detection every N hours (default 1 week).",
+    )
+
+
+class GraphSyncConfig(BaseModel):
+    """Graph sync parameters (§8.13 [semantiscan.graph.sync])."""
+
+    mode: str = Field(
+        default="event_driven",
+        description="Sync strategy: 'event_driven' | 'dual_write'.",
+    )
+    poll_interval_seconds: float = Field(
+        default=5.0,
+        ge=0.1,
+        description="Sync enricher poll interval.",
+    )
+    max_batch_size: int = Field(
+        default=100,
+        ge=1,
+        description="Events per sync batch.",
+    )
+    max_lag_events: int = Field(
+        default=1000,
+        ge=1,
+        description="Alert threshold for sync lag.",
+    )
+
+
+class GraphConfig(BaseModel):
+    """Knowledge graph configuration (§8.13, Phase 9).
+
+    Controls graph-enhanced retrieval features.  Graph is opt-in
+    (disabled by default).  When enabled, the default backend is
+    ``metadata_store`` which requires no additional infrastructure.
+
+    V-CFG-11: ``graph.enabled = true`` AND ``graph.backend = 'arangodb'``
+    requires ``graph.arangodb_url`` to be non-empty.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description="Enable graph-enhanced retrieval (opt-in).",
+    )
+    backend: str = Field(
+        default="metadata_store",
+        description="Graph backend: 'metadata_store' (default) | 'arangodb'.",
+    )
+    arangodb_url: str = Field(
+        default="",
+        description="ArangoDB server URL (required if backend='arangodb').",
+    )
+    arangodb_database: str = Field(
+        default="semantiscan",
+        description="ArangoDB database name.",
+    )
+    traversal: GraphTraversalConfig = Field(default_factory=GraphTraversalConfig)
+    communities: GraphCommunityConfig = Field(default_factory=GraphCommunityConfig)
+    sync: GraphSyncConfig = Field(default_factory=GraphSyncConfig)
+
+
+# --- Observability Config (§188.8, Phase 9 hook) ---
+
+
+class ObservabilityConfig(BaseModel):
+    """Observability configuration (§188.8, Phase 9 hook).
+
+    Controls metrics, tracing, and observability exports.
+    The ``otel_export_enabled`` flag is the Phase 9 hook for
+    OpenTelemetry integration (disabled by default).
+    """
+
+    otel_export_enabled: bool = Field(
+        default=False,
+        description="Enable OpenTelemetry export (Phase 9).",
+    )
+    metrics_enabled: bool = Field(
+        default=True,
+        description="Enable internal metrics collection.",
+    )
+
+
 class AppConfig(BaseModel):
     """
     Root configuration model for semantiscan.
@@ -661,6 +800,8 @@ class AppConfig(BaseModel):
     metadata_store: MetadataStoreConfig = Field(default_factory=MetadataStoreConfig)
     metastore: MetaStoreV2Config = Field(default_factory=MetaStoreV2Config)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    graph: GraphConfig = Field(default_factory=GraphConfig)
+    observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
@@ -705,4 +846,24 @@ class AppConfig(BaseModel):
                     f"Ingestion mode '{self.ingestion.git.ingestion_mode}' "
                     f"requires [metadata_store] to be enabled."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def check_memory_requires_metadata_store(self) -> "AppConfig":
+        """V-CFG-10: memory.enabled requires metadata_store.enable."""
+        if self.memory.enabled and not self.metadata_store.enable:
+            raise ValueError(
+                "Cannot enable [memory] if [metadata_store] is not enabled. "
+                "Memory requires MetaStore for persistent entity storage."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def check_arangodb_requires_url(self) -> "AppConfig":
+        """V-CFG-11: graph.backend='arangodb' requires graph.arangodb_url."""
+        if self.graph.enabled and self.graph.backend == "arangodb" and not self.graph.arangodb_url:
+            raise ValueError(
+                "graph.backend = 'arangodb' requires graph.arangodb_url "
+                "to be set (e.g., 'http://localhost:8529')."
+            )
         return self

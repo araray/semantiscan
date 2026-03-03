@@ -26,6 +26,7 @@ References:
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Optional
 
 from ..protocols import EmbedderProtocol, LLMProtocol, VectorStoreProtocol
@@ -46,6 +47,8 @@ from .reranker import (
 from .router import route_query
 from .sparse import SparseRetriever
 from .vector import VectorRetriever
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "RetrieverProtocol",
@@ -156,9 +159,27 @@ def get_retriever(
             num_queries=cfg.get("num_queries", 3),
         )
 
+    if strategy == "graph_enhanced":
+        # Phase 9 stub: graph_enhanced falls back to hybrid until
+        # the full graph-enhanced retrieval pipeline is implemented.
+        # See spec §100 Pattern 1 and §204.3 architectural hooks.
+        logger.info(
+            "graph_enhanced strategy requested; falling back to hybrid "
+            "(graph retrieval pipeline not yet active)"
+        )
+        return HybridRetriever(
+            embedder,
+            storage,
+            collection,
+            semantic_weight=cfg.get("semantic_weight", 0.7),
+            keyword_weight=cfg.get("keyword_weight", 0.3),
+            rrf_k=cfg.get("rrf_k", 60),
+        )
+
     raise ValueError(
         f"Unknown retrieval strategy: '{strategy}'. "
-        f"Valid strategies: vector, dense, hybrid, sparse, hyde, multi_query, multiquery"
+        f"Valid strategies: vector, dense, hybrid, sparse, hyde, multi_query, "
+        f"multiquery, graph_enhanced"
     )
 
 

@@ -103,6 +103,26 @@ class EventType(str, Enum):
     # -- Hierarchical chunking events (§13) ---
     HIERARCHICAL_CONTEXT_INJECTED = "hierarchical_context_injected"
 
+    # -- Memory events (§87, §204.3) ---
+    MEMORY_ADDED = "memory_added"
+    MEMORY_FORGOTTEN = "memory_forgotten"
+    MEMORY_CONSOLIDATED = "memory_consolidated"
+
+    # -- Consolidation events (§96, §204.3 — hooks for Phase 9) ---
+    CONSOLIDATION_STARTED = "consolidation_started"
+    CONSOLIDATION_COMPLETED = "consolidation_completed"
+    CONSOLIDATION_FAILED = "consolidation_failed"
+
+    # -- Graph events (§104, §204.3 — hooks for Phase 9) ---
+    GRAPH_TRAVERSE_COMPLETED = "graph_traverse_completed"
+    GRAPH_FALLBACK_ACTIVATED = "graph_fallback_activated"
+    GRAPH_UNAVAILABLE = "graph_unavailable"
+    GRAPH_COMMUNITIES_UNAVAILABLE = "graph_communities_unavailable"
+    GRAPH_SYNC_COMPLETED = "graph_sync_completed"
+
+    # -- Cache invalidation events (§184, V-XIV-47) ---
+    CACHE_INVALIDATED = "cache_invalidated"
+
     # -- Error events ---
     ERROR = "error"
 

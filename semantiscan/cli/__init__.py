@@ -28,7 +28,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-# ── Fast-fail import check ────────────────────────────────────────────
+# ── Fast-fail import check ────────────────────────────────────────
 try:
     import click
     from rich.console import Console
@@ -53,7 +53,7 @@ def _check_cli_deps() -> None:
         sys.exit(1)
 
 
-# ── Click group ───────────────────────────────────────────────────────
+# ── Click group ───────────────────────────────────────────────────
 
 if CLI_AVAILABLE:
     from .context import GlobalContext
@@ -112,7 +112,7 @@ if CLI_AVAILABLE:
             embedding_model_override=embedding_model,
         )
 
-    # ── Register subcommands ──────────────────────────────────────────
+    # ── Register subcommands ──────────────────────────────────────
     # Lazy-safe: if the commands package hasn't been installed yet
     # (e.g. dev checkout without the directory), the CLI still loads
     # and reports the problem instead of crashing every import.
@@ -138,6 +138,7 @@ if CLI_AVAILABLE:
             from .commands.query import query_command
             from .commands.stats import stats_command
             from .commands.structure import structure_command
+            from .commands.tui import tui_command
         except ImportError as exc:
             import warnings
 
@@ -162,10 +163,12 @@ if CLI_AVAILABLE:
         cli.add_command(deps_command, "deps")
         cli.add_command(eval_group, "eval")
         cli.add_command(completion_command, "completion")
+        if tui_command is not None:
+            cli.add_command(tui_command, "tui")
 
     _register_commands()
 
-    # ── Inline version command ────────────────────────────────────────
+    # ── Inline version command ────────────────────────────────────
 
     @cli.command("version")
     @click.pass_obj
@@ -174,21 +177,22 @@ if CLI_AVAILABLE:
         console = ctx.console
 
         try:
-            from semantiscan import __version__
+            import semantiscan
+
+            ver = semantiscan.__version__
         except Exception:
-            __version__ = "unknown"
+            ver = "unknown"
 
-        console.print(f"[bold]semantiscan[/bold] {__version__}")
-        console.print()
+        console.print(f"semantiscan [bold]{ver}[/bold]")
 
+        console.print("\n[bold]Optional dependencies:[/bold]")
         deps = [
-            ("rich", "Terminal UI"),
+            ("rich", "CLI formatting"),
             ("click", "CLI framework"),
-            ("chromadb", "ChromaDB vector store"),
-            ("asyncpg", "PostgreSQL async driver"),
-            ("llmcore", "LLM provider abstraction"),
-            ("tree_sitter", "Tree-sitter parser"),
-            ("toml", "TOML configuration"),
+            ("chromadb", "Vector storage (ChromaDB)"),
+            ("asyncpg", "Vector storage (pgvector)"),
+            ("llmcore", "LLM/embedding infrastructure"),
+            ("tree_sitter", "Syntax-aware chunking"),
         ]
         for pkg, desc in deps:
             try:
@@ -197,12 +201,12 @@ if CLI_AVAILABLE:
             except ImportError:
                 console.print(f"  [dim]✗ {pkg}: {desc}[/dim]")
 
-    # Keep legacy alias for compatibility
+    # Keep legacy alias
     app = cli
 
 
-def main() -> None:
-    """Main entry point (referenced by ``pyproject.toml`` console script)."""
+def main():
+    """Main entry point (called by ``semantiscan`` console script)."""
     _check_cli_deps()
     cli()
 
