@@ -884,8 +884,11 @@ class TestLazyImport:
 
     def test_import_error_message(self, monkeypatch):
         """Clear error message when python-arango is missing."""
-        # Remove the mock arango from sys.modules
-        monkeypatch.delitem(sys.modules, "arango", raising=False)
+        # Setting sys.modules["arango"] = None tells Python's import
+        # machinery that this module is explicitly unavailable, which
+        # prevents reimport from site-packages when python-arango is
+        # installed in the test environment.
+        monkeypatch.setitem(sys.modules, "arango", None)
 
         import semantiscan.adapters.arangodb_adapter as adapter_mod
 

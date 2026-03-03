@@ -129,7 +129,9 @@ class TestArangoDBBackend:
         """Raises ImportError when python-arango is not installed."""
         import sys
 
-        monkeypatch.delitem(sys.modules, "arango", raising=False)
+        # Setting sys.modules["arango"] = None blocks reimport from
+        # site-packages when python-arango is installed.
+        monkeypatch.setitem(sys.modules, "arango", None)
 
         import semantiscan.adapters.arangodb_adapter as adapter_mod
 
