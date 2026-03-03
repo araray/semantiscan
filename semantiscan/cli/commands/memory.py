@@ -103,7 +103,7 @@ async def _get_memory_service(ctx: Any) -> Any:
 
 def _run(coro):
     """Run an async coroutine synchronously."""
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
 
 
 def _echo_json(data: Any) -> None:
