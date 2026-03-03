@@ -37,6 +37,11 @@ References:
     - Spec §96:       MetaStore Graph Backend (Default)
 """
 
+from .communities import (
+    detect_communities,
+    get_community_summary,
+    search_communities_by_query,
+)
 from .factory import GraphStoreFactory
 from .metastore_adapter import MetaStoreGraphAdapter
 from .models import (
@@ -75,4 +80,8 @@ __all__ = [
     "classify_query_for_graph",
     # Sync
     "GraphSyncEnricher",
+    # Communities (Phase 9C stub)
+    "detect_communities",
+    "get_community_summary",
+    "search_communities_by_query",
 ]

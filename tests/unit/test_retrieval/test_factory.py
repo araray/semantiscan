@@ -104,7 +104,9 @@ class TestRetrieverFactory:
         assert isinstance(r, HyDERetriever)
         assert r.num_hypotheticals == 5
 
-    def test_graph_enhanced_falls_back_to_hybrid(self, deps):
-        """graph_enhanced is accepted and falls back to HybridRetriever."""
+    def test_graph_enhanced_creates_graph_retriever(self, deps):
+        """graph_enhanced is accepted and creates GraphEnhancedRetriever."""
+        from semantiscan.retrieval.graph_enhanced import GraphEnhancedRetriever
+
         r = get_retriever("graph_enhanced", **deps)
-        assert isinstance(r, HybridRetriever)
+        assert isinstance(r, GraphEnhancedRetriever)

@@ -339,9 +339,9 @@ class TestGraphEnhancedStrategyHook:
         assert result != "graph_enhanced"
 
     def test_factory_accepts_graph_enhanced(self):
-        """get_retriever('graph_enhanced') falls back to HybridRetriever."""
+        """get_retriever('graph_enhanced') creates GraphEnhancedRetriever."""
         from semantiscan.retrieval import get_retriever
-        from semantiscan.retrieval.hybrid import HybridRetriever
+        from semantiscan.retrieval.graph_enhanced import GraphEnhancedRetriever
 
         class _Emb:
             async def embed(self, texts, *, model=None):
@@ -357,7 +357,7 @@ class TestGraphEnhancedStrategyHook:
             storage=_Store(),
             collection="test",
         )
-        assert isinstance(retriever, HybridRetriever)
+        assert isinstance(retriever, GraphEnhancedRetriever)
 
 
 # =========================================================================
@@ -421,5 +421,9 @@ class TestGraphPackageImportable:
             "entity_uri_from_natural_key",
             "classify_query_for_graph",
             "GraphSyncEnricher",
+            # Phase 9C: communities stub
+            "detect_communities",
+            "get_community_summary",
+            "search_communities_by_query",
         }
         assert set(__all__) == expected

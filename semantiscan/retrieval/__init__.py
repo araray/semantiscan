@@ -35,6 +35,8 @@ from .bm25 import BM25Index
 from .contextual import enrich_chunks_with_context
 from .cross_collection import cross_collection_retrieve
 from .fusion import reciprocal_rank_fusion
+from .graph_expansion import GraphExpansionConfig, expand_results_with_graph
+from .graph_fusion import parallel_graph_fusion
 from .hybrid import HybridRetriever
 from .hyde import HyDERetriever
 from .multi_query import MultiQueryRetriever
@@ -68,6 +70,10 @@ __all__ = [
     "get_retriever_from_adapters",
     "cross_collection_retrieve",
     "enrich_chunks_with_context",
+    # Phase 9C: Graph-enhanced retrieval
+    "GraphExpansionConfig",
+    "expand_results_with_graph",
+    "parallel_graph_fusion",
 ]
 
 
@@ -79,6 +85,8 @@ def get_retriever(
     collection: str,
     llm: LLMProtocol | None = None,
     config: dict[str, Any] | None = None,
+    graph_store: Any | None = None,
+    meta_store: Any | None = None,
 ) -> RetrieverProtocol:
     """Factory: create a retriever by strategy name.
 
@@ -88,12 +96,17 @@ def get_retriever(
 
     Args:
         strategy: One of ``"vector"``, ``"dense"``, ``"hybrid"``,
-            ``"sparse"``, ``"hyde"``, ``"multi_query"``, ``"multiquery"``.
+            ``"sparse"``, ``"hyde"``, ``"multi_query"``, ``"multiquery"``,
+            ``"graph_enhanced"``.
         embedder: Embedding generator.
         storage: Vector store backend.
         collection: Collection to search.
         llm: LLM backend (required for ``"hyde"`` and ``"multi_query"``).
         config: Optional strategy-specific config dict.
+        graph_store: Optional ``GraphStoreProtocol`` for graph-enhanced
+            retrieval (Phase 9C).
+        meta_store: Optional ``MetaStoreProtocol`` for chunk→entity
+            resolution in graph-enhanced retrieval.
 
     Returns:
         An object implementing ``RetrieverProtocol``.
@@ -160,20 +173,27 @@ def get_retriever(
         )
 
     if strategy == "graph_enhanced":
-        # Phase 9 stub: graph_enhanced falls back to hybrid until
-        # the full graph-enhanced retrieval pipeline is implemented.
-        # See spec §100 Pattern 1 and §204.3 architectural hooks.
-        logger.info(
-            "graph_enhanced strategy requested; falling back to hybrid "
-            "(graph retrieval pipeline not yet active)"
-        )
-        return HybridRetriever(
+        from .graph_enhanced import GraphEnhancedRetriever
+        from .graph_expansion import GraphExpansionConfig
+
+        # Build base retriever (hybrid for broad recall)
+        base = HybridRetriever(
             embedder,
             storage,
             collection,
             semantic_weight=cfg.get("semantic_weight", 0.7),
             keyword_weight=cfg.get("keyword_weight", 0.3),
             rrf_k=cfg.get("rrf_k", 60),
+        )
+
+        # Build expansion config from strategy config
+        expansion_cfg = GraphExpansionConfig.from_config_dict(cfg)
+
+        return GraphEnhancedRetriever(
+            base_retriever=base,
+            graph_store=graph_store,
+            meta_store=meta_store,
+            config=expansion_cfg,
         )
 
     raise ValueError(
