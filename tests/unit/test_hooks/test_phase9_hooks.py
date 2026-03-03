@@ -420,5 +420,6 @@ class TestGraphPackageImportable:
             "parse_entity_uri",
             "entity_uri_from_natural_key",
             "classify_query_for_graph",
+            "GraphSyncEnricher",
         }
         assert set(__all__) == expected

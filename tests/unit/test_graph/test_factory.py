@@ -83,12 +83,67 @@ class TestMetaStoreBackend:
 
 
 class TestArangoDBBackend:
-    """graph.backend=arangodb raises ImportError (Phase 9B stub)."""
+    """graph.backend=arangodb creates ArangoDBAdapter (Phase 9B)."""
 
-    def test_arangodb_raises_import_error(self):
-        with pytest.raises(ImportError, match="not yet implemented"):
+    def test_arangodb_missing_url_raises_value_error(self):
+        """Missing arangodb_url raises ValueError."""
+        with pytest.raises(ValueError, match="arangodb_url"):
             GraphStoreFactory.create(
-                config={"graph": {"enabled": True, "backend": "arangodb"}},
+                config={
+                    "graph": {
+                        "enabled": True,
+                        "backend": "arangodb",
+                    }
+                },
+            )
+
+    def test_arangodb_creates_adapter(self, monkeypatch):
+        """With mocked arango and URL, creates ArangoDBAdapter."""
+        import sys
+
+        # Inject mock arango module
+        mock_arango = type(sys)("arango")
+        mock_arango.ArangoClient = lambda hosts: None
+        monkeypatch.setitem(sys.modules, "arango", mock_arango)
+
+        # Reset lazy import cache
+        import semantiscan.adapters.arangodb_adapter as adapter_mod
+
+        monkeypatch.setattr(adapter_mod, "_arango", None)
+
+        from semantiscan.adapters.arangodb_adapter import ArangoDBAdapter
+
+        result = GraphStoreFactory.create(
+            config={
+                "graph": {
+                    "enabled": True,
+                    "backend": "arangodb",
+                    "arangodb_url": "http://localhost:8529",
+                    "arangodb_database": "test_db",
+                }
+            },
+        )
+        assert isinstance(result, ArangoDBAdapter)
+
+    def test_arangodb_import_error_when_not_installed(self, monkeypatch):
+        """Raises ImportError when python-arango is not installed."""
+        import sys
+
+        monkeypatch.delitem(sys.modules, "arango", raising=False)
+
+        import semantiscan.adapters.arangodb_adapter as adapter_mod
+
+        monkeypatch.setattr(adapter_mod, "_arango", None)
+
+        with pytest.raises(ImportError, match="python-arango"):
+            GraphStoreFactory.create(
+                config={
+                    "graph": {
+                        "enabled": True,
+                        "backend": "arangodb",
+                        "arangodb_url": "http://localhost:8529",
+                    }
+                },
             )
 
 

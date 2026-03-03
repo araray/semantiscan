@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.39.2"
+version = "0.39.3"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -47,6 +47,7 @@ dependencies = [
 llmcore = ["llmcore>=0.26.0"]
 standalone = ["chromadb>=0.4.0", "openai>=1.0.0", "asyncpg>=0.29.0"]
 mcp = ["mcp[cli]>=1.26"]
+arangodb = ["python-arango>=8.0"]
 cli = ["rich>=13.0.0", "click>=8.0.0"]
 dev = [
     "pytest>=8.0.0",

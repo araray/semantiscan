@@ -27,7 +27,8 @@ Package layout::
     ├── uri.py                   # Entity URI builder/parser
     ├── metastore_adapter.py     # MetaStore → GraphStoreProtocol adapter
     ├── factory.py               # Backend selection factory
-    └── query_classifier.py      # Graph-aware query classification
+    ├── query_classifier.py      # Graph-aware query classification
+    └── sync_enricher.py         # MetaStore → ArangoDB event sync
 
 References:
     - Spec Part VIII: Graph-Enhanced Retrieval (§§93–105)
@@ -46,6 +47,7 @@ from .models import (
     SubgraphResult,
 )
 from .query_classifier import classify_query_for_graph
+from .sync_enricher import GraphSyncEnricher
 from .uri import (
     ParsedEntityURI,
     build_entity_uri,
@@ -54,7 +56,7 @@ from .uri import (
 )
 
 __all__ = [
-    # Adapter
+    # Adapters
     "MetaStoreGraphAdapter",
     # Factory
     "GraphStoreFactory",
@@ -71,4 +73,6 @@ __all__ = [
     "entity_uri_from_natural_key",
     # Query classification
     "classify_query_for_graph",
+    # Sync
+    "GraphSyncEnricher",
 ]

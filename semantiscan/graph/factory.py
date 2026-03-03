@@ -121,25 +121,40 @@ class GraphStoreFactory:
         *,
         graph_config: dict[str, Any],
     ) -> Any:
-        """Create the ArangoDB graph backend (Phase 9B).
+        """Create the ArangoDB graph backend.
 
-        Currently raises ImportError with guidance.  The actual
-        ArangoDB adapter will be implemented in Phase 9B (P9-B).
+        Lazily imports ``ArangoDBAdapter`` from the adapters package.
+        If ``python-arango`` is not installed, the adapter's module-level
+        ``_ensure_arango()`` will raise ``ImportError`` with guidance.
 
         Args:
             graph_config: The ``graph.*`` config section.
 
         Returns:
-            An ArangoDBAdapter instance.
+            An ``ArangoDBAdapter`` instance (not yet initialized —
+            caller must ``await adapter.initialize()``).
 
         Raises:
-            ImportError: Always, until Phase 9B is implemented.
+            ImportError: If ``python-arango`` is not installed.
+            ValueError:  If ``arangodb_url`` is missing.
         """
-        # Phase 9B: ArangoDB adapter will be imported here
-        # from ..adapters.arangodb_adapter import ArangoDBAdapter
-        raise ImportError(
-            "ArangoDB graph backend is not yet implemented. "
-            "It will be available in Phase 9B.  "
-            "Use graph.backend = 'metadata_store' (the default) or "
-            "install with: pip install semantiscan[arangodb]"
+        from ..adapters.arangodb_adapter import ArangoDBAdapter
+
+        url = graph_config.get("arangodb_url", "")
+        if not url:
+            raise ValueError(
+                "graph.backend = 'arangodb' requires graph.arangodb_url "
+                "to be set (e.g., 'http://localhost:8529')."
+            )
+
+        database = graph_config.get("arangodb_database", "semantiscan")
+
+        logger.info(
+            "Creating ArangoDB graph backend: %s/%s",
+            url,
+            database,
+        )
+        return ArangoDBAdapter(
+            url=url,
+            database=database,
         )
