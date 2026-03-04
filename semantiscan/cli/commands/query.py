@@ -152,6 +152,12 @@ async def _run_query(
         with spinner:
             # Use llm adapter only for strategies that need it
             llm = ctx.llm if actual_strategy in ("hyde", "multi_query") else None
+            # Graph-enhanced retrieval: wire graph_store and meta_store
+            graph_store = None
+            metadata_store = None
+            if actual_strategy == "graph_enhanced":
+                graph_store = await ctx.get_graph_store()
+                metadata_store = await ctx.get_meta_store_v2()
             batch = await retrieve(
                 question,
                 collection=actual_collection,
@@ -165,6 +171,8 @@ async def _run_query(
                 collections=collections_list,
                 rerank=rerank,
                 rerank_model=rerank_model,
+                graph_store=graph_store,
+                metadata_store=metadata_store,
             )
 
         # JSON output (via click.echo so --quiet doesn't suppress it)

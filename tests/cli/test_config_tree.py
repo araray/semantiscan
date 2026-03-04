@@ -52,9 +52,12 @@ class TestBuildFullConfig:
         # If llmcore defaults were loaded, we'll have more than just
         # 'llmcore' and 'semantiscan' top-level keys
         source_strs = " ".join(sources)
-        if "package defaults" in source_strs:
+        if "llmcore package defaults" in source_strs:
             # Full defaults loaded — expect rich structure
             assert "providers" in cfg or "logging" in cfg
+        else:
+            # Fallback mode — only minimal keys present
+            assert "llmcore" in cfg
 
     def test_custom_config_path_included_in_sources(self, tmp_path):
         """An explicit --config path should appear in the sources list."""

@@ -322,6 +322,16 @@ async def _run_ask(
     # ANSI escape-code contamination of the JSON output stream)
     from contextlib import nullcontext
 
+    # Graph-enhanced retrieval: wire graph_store and v2 meta_store
+    graph_store = None
+    if actual_strategy == "graph_enhanced":
+        graph_store = await ctx.get_graph_store()
+        # When using graph_enhanced, the v2 MetaStore is needed for
+        # chunk→entity resolution.  Override legacy metadata_store.
+        ms_v2 = await ctx.get_meta_store_v2()
+        if ms_v2 is not None:
+            metadata_store = ms_v2
+
     spinner = nullcontext() if use_json else console.status("[bold blue]Thinking...")
     with spinner:
         # IP-AUDIT-0002: Wire context_buffer from config to api.ask()
@@ -346,6 +356,7 @@ async def _run_ask(
             rewrite_query=effective_rewrite,
             rewrite_provider=_rewrite_provider,
             metadata_store=metadata_store,
+            graph_store=graph_store,
             context_buffer=_context_buffer,
             max_context_tokens=_max_ctx_tokens if _max_ctx_tokens > 0 else None,
             tokenizer=getattr(ctx, "tokenizer", None),

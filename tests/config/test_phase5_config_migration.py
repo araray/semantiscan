@@ -108,6 +108,8 @@ class TestDefaultConfig:
             "logging",
             "cache",
             "metadata_store",
+            "metastore",
+            "graph",
             "ingestion",
             "output",
         }

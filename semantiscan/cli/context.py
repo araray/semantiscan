@@ -80,6 +80,8 @@ class GlobalContext:
     _adapters: dict[str, Any] | None = field(default=None, repr=False)
     _config: dict[str, Any] | None = field(default=None, repr=False)
     _console: Any | None = field(default=None, repr=False)
+    _meta_store_v2: Any | None = field(default=None, repr=False)
+    _graph_store_inst: Any | None = field(default=None, repr=False)
 
     # -------------------------------------------------------------------------
     # Properties — lazy initialization
@@ -318,6 +320,110 @@ class GlobalContext:
             else:
                 self._metadata_db_path = None
         return self._metadata_db_path
+
+    # ---- MetaStore v2 & Graph Store (Phase 9C+ CLI integration) ----
+
+    async def get_meta_store_v2(self) -> Any:
+        """Lazily create and cache a MetaStore v2 (``SqliteMetaStore``).
+
+        Reads the ``metastore`` config section for backend selection
+        and path.  Schema is ensured on first call.
+
+        Returns:
+            An initialized ``MetaStoreProtocol`` implementation,
+            or ``None`` if creation fails.
+        """
+        if self._meta_store_v2 is not None:
+            return self._meta_store_v2
+
+        try:
+            from pathlib import Path as _P
+
+            ms_cfg = self.config.get("metastore", {})
+            backend = ms_cfg.get("backend", "sqlite") if isinstance(ms_cfg, dict) else "sqlite"
+
+            if backend == "sqlite":
+                from ..metastore import SqliteMetaStore
+
+                db_path = (
+                    ms_cfg.get("sqlite_path", "~/.llmcore/metastore.db")
+                    if isinstance(ms_cfg, dict)
+                    else "~/.llmcore/metastore.db"
+                )
+                db_path = str(_P(db_path).expanduser())
+                _P(db_path).parent.mkdir(parents=True, exist_ok=True)
+
+                store = SqliteMetaStore(db_path)
+                await store.ensure_schema()
+                self._meta_store_v2 = store
+                logger.debug("MetaStore v2 initialized (sqlite: %s)", db_path)
+            elif backend == "postgres":
+                from ..metastore import PostgresMetaStore
+
+                pg_url = ms_cfg.get("postgres_url") if isinstance(ms_cfg, dict) else None
+                if not pg_url:
+                    logger.warning("PostgreSQL MetaStore URL not configured")
+                    return None
+
+                store = PostgresMetaStore(pg_url)
+                await store.ensure_schema()
+                self._meta_store_v2 = store
+                logger.debug("MetaStore v2 initialized (postgres)")
+            else:
+                logger.warning("Unknown MetaStore backend: %s", backend)
+                return None
+
+        except Exception as e:
+            logger.debug("MetaStore v2 unavailable: %s", e)
+            return None
+
+        return self._meta_store_v2
+
+    async def get_graph_store(self) -> Any:
+        """Lazily create and cache a graph store via ``GraphStoreFactory``.
+
+        Requires ``graph.enabled = true`` in config.  When the backend
+        is ``metadata_store`` (default), a ``MetaStore v2`` is created
+        first and wrapped in a ``MetaStoreGraphAdapter``.
+
+        Returns:
+            A ``GraphStoreProtocol`` implementation, or ``None`` if
+            graph features are disabled or creation fails.
+        """
+        if self._graph_store_inst is not None:
+            return self._graph_store_inst
+
+        graph_cfg = self.config.get("graph", {})
+        if not graph_cfg.get("enabled", False):
+            logger.debug("Graph features disabled (graph.enabled=false)")
+            return None
+
+        try:
+            from ..graph.factory import GraphStoreFactory
+
+            # For metadata_store backend, we need a MetaStore v2
+            meta_store = None
+            backend = graph_cfg.get("backend", "metadata_store")
+            if backend == "metadata_store":
+                meta_store = await self.get_meta_store_v2()
+                if meta_store is None:
+                    logger.warning(
+                        "Graph backend is 'metadata_store' but MetaStore v2 "
+                        "could not be initialized.  Graph features disabled."
+                    )
+                    return None
+
+            gs = GraphStoreFactory.create(
+                config=self.config,
+                meta_store=meta_store,
+            )
+            self._graph_store_inst = gs
+            logger.debug("Graph store initialized (backend=%s)", backend)
+            return gs
+
+        except Exception as e:
+            logger.debug("Graph store creation failed: %s", e)
+            return None
 
     # -------------------------------------------------------------------------
     # Resource initialization

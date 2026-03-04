@@ -220,6 +220,23 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "commit_llm_provider_key": None,  # LLM provider for commit analysis
         },
     },
+    # MetaStore v2 configuration (Phase 7+)
+    # Controls the knowledge-graph metadata backend used for entity/fact/edge
+    # storage and graph-enhanced retrieval.
+    "metastore": {
+        "backend": "sqlite",  # sqlite | postgres
+        "sqlite_path": "~/.llmcore/metastore.db",  # SQLite DB path
+        "postgres_url": None,  # PostgreSQL connection URL
+    },
+    # Knowledge graph configuration (§8.13, Phase 9 hooks)
+    # Controls graph-enhanced retrieval features.  Graph is opt-in
+    # (disabled by default).  When enabled, default backend is metadata_store.
+    "graph": {
+        "enabled": False,  # Enable graph-enhanced retrieval
+        "backend": "metadata_store",  # metadata_store | arangodb
+        "arangodb_url": "",  # ArangoDB server URL (required if backend='arangodb')
+        "arangodb_database": "semantiscan",  # ArangoDB database name
+    },
 }
 
 
