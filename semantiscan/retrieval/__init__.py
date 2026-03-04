@@ -211,6 +211,8 @@ def get_retriever_from_adapters(
     collection: str,
     llmcore_instance: Any | None = None,
     config: dict[str, Any] | None = None,
+    graph_store: Any | None = None,
+    meta_store: Any | None = None,
 ) -> RetrieverProtocol:
     """Factory: create a retriever from adapter objects.
 
@@ -231,6 +233,10 @@ def get_retriever_from_adapters(
         llmcore_instance: llmcore instance (required for LLM-based
             strategies: ``"hyde"``, ``"multi_query"``).
         config: Optional strategy-specific config dict.
+        graph_store: Optional ``GraphStoreProtocol`` for graph-enhanced
+            retrieval (Phase 9C).
+        meta_store: Optional ``MetaStoreProtocol`` for chunk→entity
+            resolution in graph-enhanced retrieval.
 
     Returns:
         An object implementing ``RetrieverProtocol``.
@@ -258,4 +264,6 @@ def get_retriever_from_adapters(
         collection=collection,
         llm=llm,
         config=config,
+        graph_store=graph_store,
+        meta_store=meta_store,
     )

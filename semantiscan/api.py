@@ -203,6 +203,7 @@ async def retrieve(
     rerank_model: str | None = None,
     collections: list[str] | None = None,
     metadata_store: Any | None = None,
+    graph_store: Any | None = None,
 ) -> RetrievalBatch:
     """Retrieve relevant chunks for a query (no LLM synthesis).
 
@@ -217,7 +218,7 @@ async def retrieve(
         embedder: Embedding generator.
         top_k: Number of results to return.
         strategy: Retrieval strategy (``"vector"``, ``"hybrid"``,
-            ``"hyde"``, ``"multi_query"``).
+            ``"hyde"``, ``"multi_query"``, ``"graph_enhanced"``).
         filters: Optional metadata filters.
         llm: LLM backend (required for ``"hyde"`` and ``"multi_query"``).
         retrieval_config: Optional strategy-specific config dict
@@ -226,6 +227,11 @@ async def retrieve(
         rerank: If *True*, apply cross-encoder reranking post-retrieval.
         rerank_model: Optional cross-encoder model name for reranking.
         collections: List of collection names for cross-collection search.
+        metadata_store: Optional MetaStoreProtocol for result enrichment
+            and chunk→entity resolution in graph-enhanced retrieval.
+        graph_store: Optional ``GraphStoreProtocol`` for graph-enhanced
+            retrieval (Phase 9C).  When ``strategy="graph_enhanced"`` and
+            this is provided, graph expansion is applied post-retrieval.
 
     Returns:
         RetrievalBatch with scored results.
@@ -288,6 +294,8 @@ async def retrieve(
                 collection=collection,
                 llm=llm,
                 config=retrieval_config,
+                graph_store=graph_store,
+                meta_store=metadata_store,
             )
             results = await retriever.retrieve(query, top_k=top_k, filters=filters)
 
@@ -530,6 +538,7 @@ async def ask(
     rewrite_query: bool = False,
     rewrite_provider: str | None = None,
     metadata_store: Any | None = None,
+    graph_store: Any | None = None,
     context_buffer: int | None = None,
     max_context_tokens: int | None = None,
     tokenizer: Any | None = None,
@@ -564,6 +573,8 @@ async def ask(
             rewriting.  Sourced from ``LLMConfig.query_rewrite_provider_key``
             when called via CLI.  ``None`` uses the default LLM provider.
         metadata_store: Optional metadata store for result enrichment.
+        graph_store: Optional ``GraphStoreProtocol`` for graph-enhanced
+            retrieval.  Forwarded to ``retrieve()``.
         context_buffer: Safety buffer in tokens to reserve below the
             context window limit for the LLM response.  Sourced from
             ``LLMProviderConfig.context_buffer`` when called via CLI.
@@ -617,6 +628,7 @@ async def ask(
         rerank_model=rerank_model,
         collections=collections,
         metadata_store=metadata_store,
+        graph_store=graph_store,
     )
 
     if not batch.results:
@@ -983,6 +995,8 @@ async def get_context_for_query(
     filters: dict[str, Any] | None = None,
     llm: LLMProtocol | None = None,
     max_tokens: int | None = None,
+    metadata_store: Any | None = None,
+    graph_store: Any | None = None,
 ) -> str:
     """Retrieve and assemble context for prompt injection.
 
@@ -999,9 +1013,9 @@ async def get_context_for_query(
         filters: Optional metadata filters.
         llm: LLM backend (for advanced strategies).
         max_tokens: Optional token budget (approximate char limit × 4).
-
-    Returns:
-        Formatted context string with source annotations.
+        metadata_store: Optional MetaStoreProtocol for result enrichment.
+        graph_store: Optional ``GraphStoreProtocol`` for graph-enhanced
+            retrieval.
     """
     batch = await retrieve(
         query,
@@ -1012,6 +1026,8 @@ async def get_context_for_query(
         strategy=strategy,
         filters=filters,
         llm=llm,
+        metadata_store=metadata_store,
+        graph_store=graph_store,
     )
 
     if not batch.results:
@@ -1293,6 +1309,7 @@ class SemantiscanAPI:
             rerank_model=rerank_model,
             collections=collections,
             metadata_store=metadata_store or self._meta_store,
+            graph_store=self._graph_store,
         )
 
     async def get_context_for_query(
@@ -1328,6 +1345,8 @@ class SemantiscanAPI:
             filters=filters,
             llm=self._llm,
             max_tokens=max_tokens,
+            metadata_store=self._meta_store,
+            graph_store=self._graph_store,
         )
 
     # -- RAG Q&A --------------------------------------------------------------
@@ -1403,6 +1422,7 @@ class SemantiscanAPI:
             rewrite_query=rewrite_query,
             rewrite_provider=rewrite_provider,
             metadata_store=self._meta_store,
+            graph_store=self._graph_store,
             context_buffer=context_buffer,
             max_context_tokens=max_context_tokens,
             tokenizer=self._tokenizer,
