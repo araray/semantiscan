@@ -41,20 +41,34 @@ import click
 
 
 async def _get_meta_store(ctx: Any) -> Any:
-    """Lazily instantiate a MetaStore from config/defaults.
+    """Return a MetaStore instance via ``GlobalContext.get_meta_store_v2()``.
 
-    Reads the ``metastore`` section from the CLI context's config.
-    Falls back to a default SQLite path if not configured.
+    Delegates to the shared lazy initializer on ``GlobalContext`` so that
+    the same store instance (and config-reading logic) is used across all
+    CLI commands.  Falls back to a direct SQLite construction when *ctx*
+    is not a ``GlobalContext`` (e.g. in tests).
 
     Args:
-        ctx: GlobalContext from CLI.
+        ctx: ``GlobalContext`` from the CLI pass-through object.
 
     Returns:
-        An initialized MetaStoreProtocol implementation.
+        An initialized ``MetaStoreProtocol`` implementation.
 
     Raises:
-        click.ClickException: If MetaStore cannot be initialized.
+        click.ClickException: If the store cannot be initialised.
     """
+    # Prefer the shared GlobalContext helper (avoids duplicate config-reading)
+    if hasattr(ctx, "get_meta_store_v2"):
+        store = await ctx.get_meta_store_v2()
+        if store is not None:
+            return store
+        # get_meta_store_v2 returns None on init failure — surface it
+        raise click.ClickException(
+            "MetaStore could not be initialised. "
+            "Check your 'metastore' config section or run 'semantiscan config show'."
+        )
+
+    # Fallback: direct construction from raw_config (used in tests / bare ctx)
     from ...metastore import SqliteMetaStore
 
     # Try to read metastore config from loaded config

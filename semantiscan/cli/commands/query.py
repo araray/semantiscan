@@ -25,7 +25,7 @@ import click
 @click.option(
     "--strategy",
     default=None,
-    type=click.Choice(["vector", "hybrid", "hyde", "multi_query"]),
+    type=click.Choice(["vector", "hybrid", "hyde", "multi_query", "graph_enhanced"]),
     help="Retrieval strategy",
 )
 @click.option("--show-context", "-x", is_flag=True, help="Show full chunk content")
@@ -56,6 +56,13 @@ import click
         "Implies --rerank."
     ),
 )
+@click.option(
+    "--graph",
+    "use_graph",
+    is_flag=True,
+    default=False,
+    help="Shortcut for --strategy graph_enhanced (graph-augmented retrieval).",
+)
 @click.pass_obj
 def query_command(
     ctx,
@@ -68,6 +75,7 @@ def query_command(
     collections,
     rerank,
     rerank_model,
+    use_graph,
 ):
     """Raw vector similarity search (no LLM synthesis).
 
@@ -79,7 +87,12 @@ def query_command(
         semantiscan query "How does auth work?"
         semantiscan query "database connection" -k 5
         semantiscan query "API endpoints" --show-context
+        semantiscan query "graph traversal" --graph
     """
+    # --graph shortcut
+    if use_graph and not strategy:
+        strategy = "graph_enhanced"
+
     # --rerank-model implies --rerank
     if rerank_model and not rerank:
         rerank = True

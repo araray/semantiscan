@@ -371,15 +371,25 @@ class SqliteMetaStore(MetaStoreProtocol):
 
             resolved: dict[str, Any] = {}
             for key, fact_list in key_facts.items():
-                # Sort by namespace priority (highest first), then by created_at desc
-                best = max(
-                    fact_list,
-                    key=lambda f: (
-                        namespace_priority(f.get("namespace", "default")),
-                        f.get("created_at", ""),
-                    ),
-                )
-                resolved[key] = decode_json(best["value_json"])
+                if key.endswith(".tags"):
+                    # §57.3 merge mode: union tag arrays across all namespaces
+                    all_tags: set[str] = set()
+                    for f in fact_list:
+                        tags = decode_json(f["value_json"])
+                        if isinstance(tags, list):
+                            all_tags.update(str(t) for t in tags)
+                    resolved[key] = sorted(all_tags)
+                else:
+                    # §57.3 priority mode: highest-priority namespace wins,
+                    # most recent created_at as tiebreaker
+                    best = max(
+                        fact_list,
+                        key=lambda f: (
+                            namespace_priority(f.get("namespace", "default")),
+                            f.get("created_at", ""),
+                        ),
+                    )
+                    resolved[key] = decode_json(best["value_json"])
             result[eid] = resolved
         return result
 
@@ -879,6 +889,149 @@ class SqliteMetaStore(MetaStoreProtocol):
         return rows
 
     # ------------------------------------------------------------------
+    # Entity alias resolution (§69)
+    # ------------------------------------------------------------------
+
+    async def _find_alias(self, alias_key: str) -> dict[str, Any] | None:
+        """Look up an entity_id by alias key (any alias_type).
+
+        Args:
+            alias_key: The alternate identifier to look up.
+
+        Returns:
+            The alias row dict, or ``None`` if not found.
+        """
+        return await self._fetchone(
+            "SELECT * FROM meta_entity_aliases WHERE alias_key = ? LIMIT 1",
+            (alias_key,),
+        )
+
+    async def _create_alias(
+        self,
+        entity_id: str,
+        alias_key: str,
+        alias_type: str,
+        source_run: str | None = None,
+    ) -> str:
+        """Insert a new alias row, ignoring conflicts on (alias_key, alias_type).
+
+        Args:
+            entity_id: Canonical entity to point at.
+            alias_key: The alternate identifier string.
+            alias_type: One of "natural_key", "fqn", "path", "pid", "custom".
+            source_run: Optional run_id for provenance.
+
+        Returns:
+            The generated alias_id.
+        """
+        alias_id = _new_id()
+        await self._execute(
+            "INSERT OR IGNORE INTO meta_entity_aliases "
+            "(alias_id, entity_id, alias_key, alias_type, source_run, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (alias_id, entity_id, alias_key, alias_type, source_run, _utc_now()),
+        )
+        await self._commit()
+        return alias_id
+
+    async def resolve_entity(
+        self,
+        natural_key: str,
+        entity_type: str,
+        pid: str | None = None,
+        source_run: str | None = None,
+    ) -> str:
+        """Resolve an entity reference to a canonical ``entity_id`` (§69.4).
+
+        Resolution order:
+        1. Exact ``natural_key`` match in ``meta_entities``.
+        2. Exact ``alias_key`` match in ``meta_entity_aliases``.
+        3. PID match (if *pid* provided and *entity_type* is code-related).
+           On match, registers *natural_key* as a new alias of the PID-matched
+           entity so future look-ups take the fast path.
+        4. Create a new entity when no match is found.
+
+        Args:
+            natural_key: Primary identifier to resolve.
+            entity_type: Entity type (e.g. ``"function"``, ``"chunk"``).
+            pid: Optional persistent ID for code entities.
+            source_run: Optional run_id for provenance when creating aliases.
+
+        Returns:
+            The ``entity_id`` of the resolved (or newly created) entity.
+        """
+        _CODE_TYPES = frozenset({"function", "class", "method", "chunk"})
+
+        # 1. Exact natural_key
+        row = await self._fetchone(
+            "SELECT entity_id FROM meta_entities WHERE natural_key = ?",
+            (natural_key,),
+        )
+        if row:
+            return row["entity_id"]
+
+        # 2. Alias lookup
+        alias = await self._find_alias(natural_key)
+        if alias:
+            return alias["entity_id"]
+
+        # 3. PID match (code entities only)
+        if pid and entity_type in _CODE_TYPES:
+            pid_row = await self._fetchone(
+                "SELECT entity_id FROM meta_entities WHERE pid = ? AND entity_type = ? LIMIT 1",
+                (pid, entity_type),
+            )
+            if pid_row:
+                matched_id = pid_row["entity_id"]
+                # Register new natural_key as alias so future look-ups are O(1)
+                await self._create_alias(
+                    entity_id=matched_id,
+                    alias_key=natural_key,
+                    alias_type="natural_key",
+                    source_run=source_run,
+                )
+                # Emit SAME_AS edge for provenance (§69.5) — best-effort
+                try:
+                    await self.put_edges(
+                        [
+                            {
+                                "src_entity_id": matched_id,
+                                "rel_type": "SAME_AS",
+                                "dst_entity_id": matched_id,
+                                "namespace": "resolver",
+                                "properties": {
+                                    "resolution_tier": 3,
+                                    "confidence": 0.9,
+                                    "alias_key": natural_key,
+                                },
+                            }
+                        ]
+                    )
+                except Exception:
+                    pass  # Edge is informational; do not block resolution
+                return matched_id
+
+        # 4. Create new entity
+        [new_id] = await self.upsert_entities(
+            [{"natural_key": natural_key, "entity_type": entity_type, "pid": pid}]
+        )
+        return new_id
+
+    async def get_aliases(self, entity_id: str) -> list[dict[str, Any]]:
+        """Return all alias rows for a canonical entity.
+
+        Args:
+            entity_id: The canonical entity to look up.
+
+        Returns:
+            List of alias row dicts ordered by ``created_at``.
+        """
+        return await self._fetchall(
+            "SELECT * FROM meta_entity_aliases WHERE entity_id = ? ORDER BY created_at",
+            (entity_id,),
+        )
+
+    # ------------------------------------------------------------------
     # Statistics & health
     # ------------------------------------------------------------------
 
@@ -928,6 +1081,9 @@ class SqliteMetaStore(MetaStoreProtocol):
             "entity_types": entity_types,
             "edge_types": edge_types,
             "namespaces": namespaces,
+            "alias_count": (
+                await self._fetchone("SELECT COUNT(*) AS c FROM meta_entity_aliases") or {}
+            ).get("c", 0),
         }
 
     async def health(self) -> dict[str, Any]:

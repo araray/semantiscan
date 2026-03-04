@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 @click.option(
     "--strategy",
     default=None,
-    type=click.Choice(["vector", "hybrid", "hyde", "multi_query"]),
+    type=click.Choice(["vector", "hybrid", "hyde", "multi_query", "graph_enhanced"]),
     help="Retrieval strategy",
 )
 @click.option(
@@ -103,6 +103,13 @@ logger = logging.getLogger(__name__)
     default=None,
     help="Enable/disable LLM-based query rewriting for improved retrieval.",
 )
+@click.option(
+    "--graph",
+    "use_graph",
+    is_flag=True,
+    default=False,
+    help="Shortcut for --strategy graph_enhanced (graph-augmented retrieval).",
+)
 @click.pass_obj
 def ask_command(
     ctx,
@@ -120,6 +127,7 @@ def ask_command(
     set_values,
     values_file,
     rewrite_query,
+    use_graph,
 ):
     """Ask a question about your codebase using RAG-powered Q&A.
 
@@ -133,9 +141,14 @@ def ask_command(
         semantiscan ask "Explain {component}" --set component=AuthManager
         semantiscan ask "Summarize" --values-file vars.toml
         semantiscan ask "How does caching work?" --rewrite-query
+        semantiscan ask "Graph traversal logic" --graph
     """
     if not question:
         question = click.prompt("Your question")
+
+    # --graph shortcut
+    if use_graph and not strategy:
+        strategy = "graph_enhanced"
 
     # --rerank-model implies --rerank
     if rerank_model and not rerank:

@@ -434,3 +434,48 @@ class MetaStoreProtocol(ABC):
             ``backend``, ``schema_version``, etc.
         """
         ...
+
+    # ------------------------------------------------------------------
+    # Entity alias resolution (§69)
+    # ------------------------------------------------------------------
+
+    @abstractmethod
+    async def resolve_entity(
+        self,
+        natural_key: str,
+        entity_type: str,
+        pid: str | None = None,
+        source_run: str | None = None,
+    ) -> str:
+        """Resolve a natural key to a canonical ``entity_id`` (§69.4).
+
+        Resolution cascade:
+        1. Exact ``natural_key`` match.
+        2. Alias table lookup.
+        3. PID match (code entities) — registers alias on hit.
+        4. Create new entity.
+
+        Args:
+            natural_key: Primary identifier string.
+            entity_type: Entity type label (``"function"``, ``"chunk"``, …).
+            pid: Optional persistent ID for code-entity PID matching.
+            source_run: Optional run_id for alias provenance.
+
+        Returns:
+            ``entity_id`` of the resolved or newly created entity.
+        """
+        ...
+
+    @abstractmethod
+    async def get_aliases(self, entity_id: str) -> list[dict[str, Any]]:
+        """Return all alias rows for a canonical entity.
+
+        Args:
+            entity_id: The canonical entity to query.
+
+        Returns:
+            List of alias-row dicts with keys
+            ``alias_id``, ``entity_id``, ``alias_key``, ``alias_type``,
+            ``source_run``, ``created_at``.
+        """
+        ...
