@@ -649,36 +649,42 @@ class SqliteMetaStore(MetaStoreProtocol):
         facts_count = 0
         edges_count = 0
 
-        # 2. Upsert entities and build natural_key → entity_id map
+        # 2. Resolve entities via alias-aware cascade (§69.4) and build
+        #    natural_key → entity_id map.
         nk_to_id: dict[str, str] = {}
         raw_entities = upserts.get("entities", [])
         if raw_entities:
-            entity_dicts = [
-                {
-                    "entity_type": e.get("entity_type", "unknown"),
-                    "natural_key": e["natural_key"],
-                    "pid": e.get("pid"),
-                }
-                for e in raw_entities
-            ]
-            entity_ids = await self.upsert_entities(entity_dicts)
-            for e, eid in zip(raw_entities, entity_ids):
-                nk_to_id[e["natural_key"]] = eid
-            entities_count = len(entity_ids)
+            for e in raw_entities:
+                nk = e["natural_key"]
+                eid = await self.resolve_entity(
+                    natural_key=nk,
+                    entity_type=e.get("entity_type", "unknown"),
+                    pid=e.get("pid"),
+                    source_run=run_id,
+                )
+                nk_to_id[nk] = eid
+            entities_count = len(raw_entities)
 
-        # Helper to resolve natural_key or entity_id
+        # Helper to resolve natural_key or entity_id — uses resolve_entity()
+        # so alias and PID cascades apply to fact/edge references too.
         async def _resolve(nk_or_id: str) -> str:
             if nk_or_id in nk_to_id:
                 return nk_to_id[nk_or_id]
-            # Try as natural_key
-            ent = await self.get_entity_by_key(nk_or_id)
-            if ent:
-                nk_to_id[nk_or_id] = ent["entity_id"]
-                return ent["entity_id"]
-            # Try as entity_id
+            # Try as raw entity_id first (UUIDs should not go through
+            # resolve_entity which would create a spurious entity)
             ent = await self.get_entity(nk_or_id)
             if ent:
                 return nk_or_id
+            # Try alias-aware resolution (creates entity if needed)
+            try:
+                eid = await self.resolve_entity(
+                    natural_key=nk_or_id,
+                    entity_type="unknown",
+                )
+                nk_to_id[nk_or_id] = eid
+                return eid
+            except Exception:
+                pass
             raise ValueError(f"Cannot resolve entity: {nk_or_id}")
 
         # 3. Insert facts

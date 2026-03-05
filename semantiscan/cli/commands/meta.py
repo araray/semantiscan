@@ -558,3 +558,58 @@ async def _meta_export_patch(ctx, run_id, output):
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1)
+
+
+# =============================================================================
+# meta aliases  (§69 — Entity Alias Table)
+# =============================================================================
+
+
+@meta_group.command("aliases")
+@click.argument("entity_key")
+@click.pass_obj
+def meta_aliases(ctx, entity_key):
+    """Show all aliases for an entity.
+
+    ENTITY_KEY is the natural key (e.g., "repo:myrepo/file:src/main.py/function:login").
+    Displays the alias table entries registered by entity resolution (§69).
+    """
+    asyncio.run(_meta_aliases(ctx, entity_key))
+
+
+async def _meta_aliases(ctx, entity_key):
+    console = ctx.console
+    try:
+        store = await _get_meta_store(ctx)
+        try:
+            entity = await store.get_entity_by_key(entity_key)
+            if not entity:
+                console.print(f"[yellow]Entity not found:[/yellow] {entity_key}")
+                return
+
+            entity_id = entity["entity_id"]
+            aliases = await store.get_aliases(entity_id)
+
+            if ctx.json_output:
+                click.echo(json.dumps(aliases, indent=2, default=str))
+                return
+
+            if not aliases:
+                console.print(f"[dim]No aliases registered for[/dim] {entity_key}")
+                return
+
+            console.print(f"[bold]Aliases for:[/bold] {entity_key}")
+            console.print(f"  Entity ID: {entity_id}\n")
+            for alias in aliases:
+                console.print(
+                    f"  {alias.get('alias_key', '?')} [dim]({alias.get('alias_type', '?')})[/dim]"
+                )
+                if alias.get("source_run"):
+                    console.print(f"    run: {alias['source_run']}")
+            console.print(f"\n  [dim]Total: {len(aliases)} alias(es)[/dim]")
+        finally:
+            await store.close()
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
