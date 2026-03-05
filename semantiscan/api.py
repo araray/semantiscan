@@ -817,6 +817,8 @@ async def index_codebase(
     commit_llm_provider: str | None = None,
     commit_llm_model: str | None = None,
     prompt_manager: Any | None = None,
+    meta_store_v2: Any | None = None,
+    enrichment_manager: Any | None = None,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
 
@@ -855,6 +857,10 @@ async def index_codebase(
         commit_llm_provider: Override LLM provider for commit analysis.
         commit_llm_model: Override LLM model for commit analysis.
         prompt_manager: Optional PromptManager for template-based prompts.
+        meta_store_v2: Optional MetaStoreProtocol implementation for
+            knowledge graph updates and event emission (§58).
+        enrichment_manager: Optional ``EnrichmentManager`` for inline
+            enrichment after ``CHUNK_INGESTED`` events (§72.2).
 
     Returns:
         IndexStats with processing metrics.
@@ -934,6 +940,8 @@ async def index_codebase(
         commit_llm_provider=commit_llm_provider,
         commit_llm_model=commit_llm_model,
         prompt_manager=prompt_manager,
+        meta_store_v2=meta_store_v2,
+        enrichment_manager=enrichment_manager,
     )
 
     emit(
@@ -1444,11 +1452,21 @@ class SemantiscanAPI:
         end_ref: str | None = None,
         enable_blame: bool = False,
         metadata_db_path: str | None = None,
+        enrichment_manager: Any | None = None,
     ) -> IndexStats:
         """Index a codebase for semantic search.
 
         Delegates to the functional ``index_codebase()`` with pre-bound
         backends.
+
+        When a ``meta_store`` is configured on the API instance, it is
+        automatically passed as ``meta_store_v2`` so that chunk entities
+        and ``CHUNK_INGESTED`` events are created during ingestion.
+
+        If no explicit *enrichment_manager* is provided and a
+        ``meta_store`` is available, a default manager with
+        ``ParserEnricher`` and ``GitAnnotatorEnricher`` is created
+        automatically (§72.2).
 
         Args:
             path: Directory to index.
@@ -1463,10 +1481,28 @@ class SemantiscanAPI:
             end_ref: Git end reference.
             enable_blame: Collect git blame.
             metadata_db_path: Legacy metadata DB path.
+            enrichment_manager: Optional pre-configured
+                ``EnrichmentManager``.  When *None* and a meta_store
+                is available, a default manager is created.
 
         Returns:
             IndexStats with processing metrics.
         """
+        # Auto-construct enrichment manager when meta_store is
+        # available but no explicit manager was provided (§72.2).
+        _enr_manager = enrichment_manager
+        if _enr_manager is None and self._meta_store is not None:
+            try:
+                from .metastore.enrichment import create_default_enrichment_manager
+
+                _enr_manager = create_default_enrichment_manager(self._meta_store)
+            except Exception:
+                logger.debug(
+                    "Could not create default enrichment manager; "
+                    "proceeding without inline enrichment",
+                    exc_info=True,
+                )
+
         return await index_codebase(
             path,
             collection=collection,
@@ -1482,6 +1518,8 @@ class SemantiscanAPI:
             end_ref=end_ref,
             enable_blame=enable_blame,
             metadata_db_path=metadata_db_path,
+            meta_store_v2=self._meta_store,
+            enrichment_manager=_enr_manager,
         )
 
     # -- memory (§157.1) -----------------------------------------------------

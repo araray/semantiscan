@@ -125,6 +125,8 @@ class IndexManager:
         storage: Vector store backend.
         collection: Target collection name.
         config: Optional config dict (chunking strategy, batch size, etc.).
+        enrichment_manager: Optional ``EnrichmentManager`` for inline
+            enrichment after ``CHUNK_INGESTED`` events (§72.2).
 
     Example::
 
@@ -150,6 +152,7 @@ class IndexManager:
         commit_llm_model: str | None = None,
         prompt_manager: Any | None = None,
         meta_store_v2: Any | None = None,
+        enrichment_manager: Any | None = None,
     ) -> None:
         self.embedder = embedder
         self.storage = storage
@@ -171,6 +174,8 @@ class IndexManager:
         self.prompt_manager = prompt_manager
         # Phase 7B: MetaStore v2 knowledge graph (§54–65)
         self.meta_store_v2 = meta_store_v2
+        # Phase 12: Enrichment framework integration (§72.2)
+        self.enrichment_manager = enrichment_manager
         # In-memory content-hash state for incremental indexing
         self._state: dict[str, str] = {}
 
@@ -893,10 +898,15 @@ class IndexManager:
             1. Creates a provenance run.
             2. For each chunk, computes a PID, upserts a chunk entity,
                registers chunk linkage, and emits a ``CHUNK_INGESTED`` event.
-            3. Finishes the run.
+            3. Runs inline enrichers (if ``enrichment_manager`` is set).
+            4. Finishes the run.
 
-        Graceful degradation: all MetaStore errors are logged but never
-        crash the indexing pipeline.
+        The ``CHUNK_INGESTED`` event payload includes chunk content and
+        any available git metadata, enabling enrichers to operate without
+        additional I/O.
+
+        Graceful degradation: all MetaStore and enrichment errors are
+        logged but never crash the indexing pipeline.
 
         Args:
             chunks: Processed chunks to register.
@@ -962,18 +972,52 @@ class IndexManager:
                 )
 
                 # Emit CHUNK_INGESTED event (§58)
-                await self.meta_store_v2.emit_event(
+                # Build enriched payload — enrichers need content and
+                # git metadata (§72.2, GitAnnotatorEnricher §71.3,
+                # ParserEnricher §71.2, LLMSummarizerEnricher §71.4).
+                event_payload: dict[str, Any] = {
+                    "chunk_id": chunk.id,
+                    "chunk_entity_id": chunk_entity_id,
+                    "chunk_pid": chunk_pid,
+                    "file_path": file_path,
+                    "language": language,
+                    "collection": self.collection,
+                    "content": chunk.content,
+                }
+                # Propagate git metadata when available (§24.3)
+                _meta = chunk.metadata
+                _repo = getattr(_meta, "git_repo_name", None)
+                if _repo:
+                    event_payload["repo"] = _repo
+                _commit = getattr(_meta, "commit_sha", None)
+                if _commit:
+                    event_payload["commit"] = _commit
+                _author = getattr(_meta, "commit_author", None)
+                if _author:
+                    event_payload["author"] = _author
+                _cdate = getattr(_meta, "commit_date", None)
+                if _cdate:
+                    event_payload["commit_date"] = _cdate
+                _cmsg = getattr(_meta, "commit_message", None)
+                if _cmsg:
+                    event_payload["commit_message"] = _cmsg
+
+                event_id = await self.meta_store_v2.emit_event(
                     "CHUNK_INGESTED",
-                    {
-                        "chunk_id": chunk.id,
-                        "chunk_entity_id": chunk_entity_id,
-                        "chunk_pid": chunk_pid,
-                        "file_path": file_path,
-                        "language": language,
-                        "collection": self.collection,
-                    },
+                    event_payload,
                     run_id=run_id,
                 )
+
+                # Run inline enrichers (§72.2 fast path)
+                if self.enrichment_manager is not None:
+                    try:
+                        await self.enrichment_manager.run_inline(event_id)
+                    except Exception as enr_err:
+                        logger.warning(
+                            "Inline enrichment failed for event %d: %s",
+                            event_id,
+                            enr_err,
+                        )
         except Exception as e:
             logger.warning("MetaStore v2 chunk registration failed: %s", e)
 
