@@ -613,3 +613,305 @@ async def _meta_aliases(ctx, entity_key):
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1)
+
+
+# =============================================================================
+# meta enrichment  (§75.1 — Enrichment CLI subgroup)
+# =============================================================================
+
+
+@meta_group.group("enrichment")
+@click.pass_obj
+def enrichment_group(ctx):
+    """Enrichment framework operations.
+
+    Manage enrichment pipeline: check status, replay enrichers,
+    and inspect dead-lettered events.
+    """
+    pass
+
+
+async def _get_enrichment_manager(ctx):
+    """Build an ``EnrichmentManager`` with default built-in enrichers.
+
+    Registers the enrichers that are available in the current environment.
+    The manager is used for status queries — actual event processing
+    requires proper wiring via ``run_once`` or ``replay``.
+
+    Args:
+        ctx: CLI context (``GlobalContext`` or test equivalent).
+
+    Returns:
+        A tuple of ``(EnrichmentManager, MetaStore)``.
+    """
+    from ...metastore.enrichment import EnrichmentConfig, EnrichmentManager
+    from ...metastore.enrichment.enrichers import GitAnnotatorEnricher, ParserEnricher
+
+    store = await _get_meta_store(ctx)
+    config = EnrichmentConfig()
+    manager = EnrichmentManager(store, config)
+    manager.register(ParserEnricher())
+    manager.register(GitAnnotatorEnricher())
+    return manager, store
+
+
+@enrichment_group.command("status")
+@click.pass_obj
+def enrichment_status(ctx):
+    """Show enrichment status: checkpoints, pending events, dead letters.
+
+    Displays each registered enricher's checkpoint position, the number
+    of pending events, and the dead-letter count.
+    """
+    asyncio.run(_enrichment_status(ctx))
+
+
+async def _enrichment_status(ctx):
+    console = ctx.console
+    manager = None
+    store = None
+    try:
+        manager, store = await _get_enrichment_manager(ctx)
+        status = await manager.get_status()
+
+        if ctx.json_output:
+            click.echo(json.dumps(status, indent=2, default=str))
+            return
+
+        latest = status.get("latest_event_id", 0)
+        enrichers = status.get("enrichers", {})
+
+        console.print("[bold]Enrichment Status[/bold]")
+        console.print(f"  Latest event:  {latest}\n")
+
+        if not enrichers:
+            console.print("  [dim]No enrichers registered.[/dim]")
+            return
+
+        # Header
+        console.print(
+            f"  {'Enricher':<24} {'Status':<14} {'Checkpoint':<12} "
+            f"{'Pending':<9} {'Errors'}"
+        )
+        console.print(f"  {'─' * 24} {'─' * 14} {'─' * 12} {'─' * 9} {'─' * 6}")
+
+        total_dead = 0
+        for name, info in sorted(enrichers.items()):
+            cp = info.get("checkpoint", 0)
+            pending = info.get("pending", 0)
+            dl = info.get("dead_letters", 0)
+            total_dead += dl
+
+            if pending == 0:
+                status_str = "[green]up-to-date[/green]"
+            else:
+                status_str = f"[yellow]behind[/yellow]    "
+
+            console.print(
+                f"  {name:<24} {status_str}  {cp:<12} {pending:<9} {dl}"
+            )
+
+        if total_dead > 0:
+            console.print(f"\n  [yellow]Dead letters: {total_dead}[/yellow]")
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+    finally:
+        if store:
+            await store.close()
+
+
+@enrichment_group.command("replay")
+@click.argument("enricher_name")
+@click.option("--since", "since_event_id", default=0, type=int, help="Replay from this event ID.")
+@click.option("--batch-size", default=100, type=int, help="Events per batch (default: 100).")
+@click.pass_obj
+def enrichment_replay(ctx, enricher_name, since_event_id, batch_size):
+    """Replay events through an enricher.
+
+    ENRICHER_NAME is the enricher to replay (e.g., "parser_treesitter",
+    "git_annotator").  Processes all events since --since.
+
+    Used when a new enricher is added (backfill) or after an enricher's
+    logic has been updated.
+    """
+    asyncio.run(_enrichment_replay(ctx, enricher_name, since_event_id, batch_size))
+
+
+async def _enrichment_replay(ctx, enricher_name, since_event_id, batch_size):
+    console = ctx.console
+    manager = None
+    store = None
+    try:
+        manager, store = await _get_enrichment_manager(ctx)
+
+        console.print(
+            f"[bold]Replaying[/bold] {enricher_name} "
+            f"since event {since_event_id} (batch={batch_size})"
+        )
+
+        stats = await manager.replay(
+            enricher_name=enricher_name,
+            since_event_id=since_event_id,
+            batch_size=batch_size,
+        )
+
+        if ctx.json_output:
+            click.echo(
+                json.dumps(
+                    {
+                        "enricher": enricher_name,
+                        "since": since_event_id,
+                        "stats": {
+                            "processed": stats.total_processed,
+                            "skipped": stats.total_skipped,
+                            "errors": stats.total_errors,
+                            "dead_lettered": stats.dead_lettered,
+                            "per_enricher": stats.enricher_stats,
+                        },
+                    },
+                    indent=2,
+                    default=str,
+                )
+            )
+            return
+
+        console.print("[green]Replay complete.[/green]")
+        console.print(f"  Processed:     {stats.total_processed}")
+        console.print(f"  Skipped:       {stats.total_skipped}")
+        console.print(f"  Errors:        {stats.total_errors}")
+        console.print(f"  Dead-lettered: {stats.dead_lettered}")
+
+    except ValueError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+    finally:
+        if store:
+            await store.close()
+
+
+@enrichment_group.command("dead-letters")
+@click.option("--enricher", "enricher_name", default=None, help="Filter by enricher name.")
+@click.option("--clear", is_flag=True, help="Clear dead letters for the specified enricher.")
+@click.pass_obj
+def enrichment_dead_letters(ctx, enricher_name, clear):
+    """Inspect or clear dead-lettered events.
+
+    Without --enricher, shows dead letters across all enrichers.
+    With --clear, removes dead letters for the specified enricher.
+    """
+    asyncio.run(_enrichment_dead_letters(ctx, enricher_name, clear))
+
+
+async def _enrichment_dead_letters(ctx, enricher_name, clear):
+    console = ctx.console
+    manager = None
+    store = None
+    try:
+        manager, store = await _get_enrichment_manager(ctx)
+
+        if clear:
+            if not enricher_name:
+                console.print("[red]--clear requires --enricher NAME[/red]")
+                raise SystemExit(1)
+            count = await manager.clear_dead_letters(enricher_name)
+            console.print(f"[green]Cleared {count} dead letter(s) for {enricher_name}.[/green]")
+            return
+
+        # Show dead letters
+        enrichers_to_check = (
+            [enricher_name] if enricher_name else list(manager.enrichers.keys())
+        )
+
+        all_dead: dict[str, list] = {}
+        for name in enrichers_to_check:
+            dead = await manager.get_dead_letters(name)
+            if dead:
+                all_dead[name] = dead
+
+        if ctx.json_output:
+            click.echo(json.dumps(all_dead, indent=2, default=str))
+            return
+
+        if not all_dead:
+            console.print("[green]No dead-lettered events.[/green]")
+            return
+
+        total = sum(len(v) for v in all_dead.values())
+        console.print(f"[bold]Dead Letters[/bold] ({total} total)\n")
+
+        for name, letters in sorted(all_dead.items()):
+            console.print(f"  [yellow]{name}[/yellow] ({len(letters)} events):")
+            for dl in letters[:10]:  # Show at most 10 per enricher
+                eid = dl.get("event_id", "?")
+                err = dl.get("error", dl.get("raw", "?"))
+                console.print(f"    event {eid}: {err}")
+            if len(letters) > 10:
+                console.print(f"    ... and {len(letters) - 10} more")
+
+    except ValueError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+    finally:
+        if store:
+            await store.close()
+
+
+@enrichment_group.command("run-once")
+@click.option("--enricher", "enricher_name", default=None, help="Run only this enricher.")
+@click.pass_obj
+def enrichment_run_once(ctx, enricher_name):
+    """Run one enrichment batch.
+
+    Fetches events since each enricher's checkpoint, processes them,
+    writes results, and updates checkpoints.
+    """
+    asyncio.run(_enrichment_run_once(ctx, enricher_name))
+
+
+async def _enrichment_run_once(ctx, enricher_name):
+    console = ctx.console
+    manager = None
+    store = None
+    try:
+        manager, store = await _get_enrichment_manager(ctx)
+
+        stats = await manager.run_once(enricher_name=enricher_name)
+
+        if ctx.json_output:
+            click.echo(
+                json.dumps(
+                    {
+                        "processed": stats.total_processed,
+                        "skipped": stats.total_skipped,
+                        "errors": stats.total_errors,
+                        "dead_lettered": stats.dead_lettered,
+                        "per_enricher": stats.enricher_stats,
+                    },
+                    indent=2,
+                    default=str,
+                )
+            )
+            return
+
+        console.print("[green]Enrichment batch complete.[/green]")
+        console.print(f"  Processed:     {stats.total_processed}")
+        console.print(f"  Skipped:       {stats.total_skipped}")
+        console.print(f"  Errors:        {stats.total_errors}")
+
+    except ValueError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+    finally:
+        if store:
+            await store.close()

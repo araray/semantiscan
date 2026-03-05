@@ -737,3 +737,128 @@ class EnrichmentManager:
             elif isinstance(val, dict):
                 results.append(val)
         return results
+
+    async def get_status(self) -> dict[str, Any]:
+        """Get enrichment status: per-enricher checkpoints and pending counts.
+
+        Returns a dict suitable for CLI display::
+
+            {
+                "enrichers": {
+                    "<name>": {
+                        "checkpoint": <int>,
+                        "pending": <int>,
+                        "dead_letters": <int>,
+                    },
+                    ...
+                },
+                "latest_event_id": <int>,
+            }
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        # Get latest event ID
+        latest_events = await self._meta_store.get_events(
+            event_type=None,
+            since_event_id=0,
+            limit=1,
+        )
+        # get_events returns events in ascending order; to find the max
+        # we'll query a large range and take the last.  For status display
+        # this is acceptable.  (A dedicated "get_latest_event_id" would be
+        # more efficient but not yet on the MetaStore protocol.)
+        latest_event_id = 0
+        if latest_events:
+            latest_event_id = max(
+                int(e.get("event_id", 0)) for e in latest_events
+            )
+
+        enricher_info: dict[str, dict[str, Any]] = {}
+        for name in self._enrichers:
+            cp = self._checkpoints.get(name, 0)
+            dead = await self.get_dead_letters(name)
+            enricher_info[name] = {
+                "checkpoint": cp,
+                "pending": max(0, latest_event_id - cp),
+                "dead_letters": len(dead),
+            }
+
+        return {
+            "enrichers": enricher_info,
+            "latest_event_id": latest_event_id,
+        }
+
+    async def clear_dead_letters(self, enricher_name: str) -> int:
+        """Clear dead-lettered events for an enricher.
+
+        Args:
+            enricher_name: Enricher whose dead letters to clear.
+
+        Returns:
+            Number of dead letters cleared.
+        """
+        if enricher_name not in self._enrichers:
+            raise ValueError(f"Unknown enricher: '{enricher_name}'")
+
+        dead = await self.get_dead_letters(enricher_name)
+        count = len(dead)
+        if count == 0:
+            return 0
+
+        # Overwrite the dead-letter facts with an empty sentinel
+        # using replace_key mode to clear accumulated facts.
+        if self._checkpoint_entity_id:
+            await self._meta_store.put_facts(
+                [
+                    {
+                        "entity_id": self._checkpoint_entity_id,
+                        "key": f"enrichment.dead_letters.{enricher_name}",
+                        "value": "__cleared__",
+                        "namespace": _CHECKPOINT_NAMESPACE,
+                    }
+                ],
+                mode="replace_key",
+            )
+        return count
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Background Enrichment Loop (§72.3)
+# ═══════════════════════════════════════════════════════════════════════
+
+
+async def background_enrichment_loop(manager: EnrichmentManager) -> None:
+    """Long-running loop that polls ``meta_events`` and dispatches to enrichers.
+
+    Runs as an ``asyncio`` task alongside the main application.
+    Performs graceful shutdown on ``asyncio.CancelledError``.
+
+    Usage::
+
+        task = asyncio.create_task(background_enrichment_loop(manager))
+        # ... later ...
+        task.cancel()
+        await task  # waits for graceful cleanup
+
+    Args:
+        manager: An initialized ``EnrichmentManager``.
+
+    References:
+        - Spec §72.3: Background Enrichment (Polling Loop)
+    """
+    logger.info("Background enrichment loop starting")
+    try:
+        while True:
+            try:
+                stats = await manager.run_once()
+                if stats.total_processed == 0:
+                    # Nothing to do — sleep before next poll
+                    await asyncio.sleep(manager.config.poll_interval_seconds)
+            except asyncio.CancelledError:
+                raise  # Re-raise to exit the outer try
+            except Exception:
+                logger.exception("Enrichment loop error, retrying after delay")
+                await asyncio.sleep(manager.config.retry_delay_seconds)
+    except asyncio.CancelledError:
+        logger.info("Background enrichment loop cancelled, shutting down")

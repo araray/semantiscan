@@ -13,10 +13,15 @@ Quick start::
         EnrichmentConfig,
         EnrichmentResult,
     )
-    from semantiscan.metastore.enrichment.enrichers import ParserEnricher
+    from semantiscan.metastore.enrichment.enrichers import (
+        ParserEnricher,
+        GitAnnotatorEnricher,
+        LLMSummarizerEnricher,
+    )
 
     manager = EnrichmentManager(meta_store, EnrichmentConfig())
     manager.register(ParserEnricher())
+    manager.register(GitAnnotatorEnricher())
     await manager.initialize()
     stats = await manager.run_once()
 
@@ -25,8 +30,8 @@ Architecture:
     - **EnrichmentResult**: Output of a single enricher processing one event.
     - **EnrichmentManager**: Orchestrator (register, dispatch, checkpoint,
       dead letters, concurrency).
-    - **Built-in enrichers**: ``ParserEnricher`` (§71.2) extracts code
-      structure.  More enrichers planned post-v1.0.
+    - **Built-in enrichers**: ``ParserEnricher`` (§71.2),
+      ``GitAnnotatorEnricher`` (§71.3), ``LLMSummarizerEnricher`` (§71.4).
 
 References:
     - Spec §70: Enrichment Framework Architecture
