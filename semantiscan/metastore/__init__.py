@@ -71,6 +71,16 @@ try:
 except ImportError:
     PostgresMetaStore = None  # type: ignore[assignment, misc]
 
+# Enrichment framework (§70–72) — always available
+from .enrichment import (
+    EnricherProtocol,
+    EnrichmentConfig,
+    EnrichmentError,
+    EnrichmentManager,
+    EnrichmentResult,
+    EnrichmentRunStats,
+)
+
 __all__ = [
     # Protocol
     "MetaStoreProtocol",
@@ -106,4 +116,11 @@ __all__ = [
     # Functions
     "namespace_priority",
     "NAMESPACE_PRIORITY",
+    # Enrichment framework (§70–72)
+    "EnrichmentManager",
+    "EnrichmentConfig",
+    "EnricherProtocol",
+    "EnrichmentResult",
+    "EnrichmentRunStats",
+    "EnrichmentError",
 ]
