@@ -47,6 +47,7 @@ from .reranker import (
     rerank_with_llm,
 )
 from .router import route_query
+from .sota import SOTAConfig, apply_auth_filter, apply_temporal_filter, sota_retrieve
 from .sparse import SparseRetriever
 from .vector import VectorRetriever
 
@@ -74,6 +75,11 @@ __all__ = [
     "GraphExpansionConfig",
     "expand_results_with_graph",
     "parallel_graph_fusion",
+    # Phase 13: SOTA pipeline
+    "SOTAConfig",
+    "sota_retrieve",
+    "apply_temporal_filter",
+    "apply_auth_filter",
 ]
 
 

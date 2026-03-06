@@ -204,6 +204,9 @@ async def retrieve(
     collections: list[str] | None = None,
     metadata_store: Any | None = None,
     graph_store: Any | None = None,
+    as_of: str | None = None,
+    actor_id: str | None = None,
+    workspace: str | None = None,
 ) -> RetrievalBatch:
     """Retrieve relevant chunks for a query (no LLM synthesis).
 
@@ -218,7 +221,8 @@ async def retrieve(
         embedder: Embedding generator.
         top_k: Number of results to return.
         strategy: Retrieval strategy (``"vector"``, ``"hybrid"``,
-            ``"hyde"``, ``"multi_query"``, ``"graph_enhanced"``).
+            ``"hyde"``, ``"multi_query"``, ``"graph_enhanced"``,
+            ``"sota"``).
         filters: Optional metadata filters.
         llm: LLM backend (required for ``"hyde"`` and ``"multi_query"``).
         retrieval_config: Optional strategy-specific config dict
@@ -232,6 +236,11 @@ async def retrieve(
         graph_store: Optional ``GraphStoreProtocol`` for graph-enhanced
             retrieval (Phase 9C).  When ``strategy="graph_enhanced"`` and
             this is provided, graph expansion is applied post-retrieval.
+        as_of: ISO timestamp or commit SHA for temporal filtering
+            (SOTA T axis, §40.2).  ``None`` = latest (no filtering).
+        actor_id: Acting user/agent identifier for ACL filtering
+            (SOTA A axis, §40.2).  ``None`` = open access.
+        workspace: Workspace/tenant scope for multi-tenant ACL.
 
     Returns:
         RetrievalBatch with scored results.
@@ -272,6 +281,41 @@ async def retrieve(
             )
 
     try:
+        # Phase 13: SOTA pipeline orchestrator (§40.3)
+        # SOTA is a meta-strategy that composes S+O+T+A axes internally.
+        # It is handled here rather than in get_retriever() because it
+        # returns a RetrievalBatch directly and needs parameters (as_of,
+        # actor_id) that the RetrieverProtocol does not expose.
+        if strategy == "sota":
+            from .retrieval.sota import SOTAConfig, sota_retrieve
+
+            sota_cfg_dict = retrieval_config or {}
+            sota_config = SOTAConfig.from_config_dict(sota_cfg_dict)
+
+            batch = await sota_retrieve(
+                query,
+                collection=collection,
+                storage=storage,
+                embedder=embedder,
+                top_k=top_k,
+                filters=filters,
+                llm=llm,
+                meta_store=metadata_store,
+                graph_store=graph_store,
+                config=sota_config,
+                retrieval_config=retrieval_config,
+                as_of=as_of,
+                actor_id=actor_id,
+                workspace=workspace,
+            )
+
+            # Populate query cache on miss
+            if query_cache is not None:
+                emit(EventType.CACHE_MISS, source="api.retrieve", data={"query": query})
+                query_cache.put(query, collection, strategy, top_k, filters, batch.results)
+
+            return batch
+
         # Phase 4: Cross-collection retrieval (§22)
         if collections:
             from .retrieval import cross_collection_retrieve
@@ -539,6 +583,9 @@ async def ask(
     rewrite_provider: str | None = None,
     metadata_store: Any | None = None,
     graph_store: Any | None = None,
+    as_of: str | None = None,
+    actor_id: str | None = None,
+    workspace: str | None = None,
     context_buffer: int | None = None,
     max_context_tokens: int | None = None,
     tokenizer: Any | None = None,
@@ -629,6 +676,9 @@ async def ask(
         collections=collections,
         metadata_store=metadata_store,
         graph_store=graph_store,
+        as_of=as_of,
+        actor_id=actor_id,
+        workspace=workspace,
     )
 
     if not batch.results:
@@ -1280,6 +1330,9 @@ class SemantiscanAPI:
         rerank_model: str | None = None,
         collections: list[str] | None = None,
         metadata_store: Any | None = None,
+        as_of: str | None = None,
+        actor_id: str | None = None,
+        workspace: str | None = None,
     ) -> RetrievalBatch:
         """Retrieve relevant chunks for a query.
 
@@ -1290,7 +1343,8 @@ class SemantiscanAPI:
             query: Search query string.
             collection: Collection to search.
             top_k: Number of results.
-            strategy: Retrieval strategy.
+            strategy: Retrieval strategy (including ``"sota"`` for the
+                full S+O+T+A pipeline).
             filters: Optional metadata filters.
             retrieval_config: Strategy-specific config.
             query_cache: Optional query cache.
@@ -1298,6 +1352,11 @@ class SemantiscanAPI:
             rerank_model: Cross-encoder model name.
             collections: Cross-collection search targets.
             metadata_store: Override MetaStore for this call.
+            as_of: ISO timestamp or commit SHA for temporal filtering
+                (SOTA T axis).  ``None`` = latest.
+            actor_id: Actor identifier for ACL filtering (SOTA A axis).
+                ``None`` = open access.
+            workspace: Workspace/tenant scope for multi-tenant ACL.
 
         Returns:
             RetrievalBatch with scored results.
@@ -1318,6 +1377,9 @@ class SemantiscanAPI:
             collections=collections,
             metadata_store=metadata_store or self._meta_store,
             graph_store=self._graph_store,
+            as_of=as_of,
+            actor_id=actor_id,
+            workspace=workspace,
         )
 
     async def get_context_for_query(
