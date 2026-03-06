@@ -54,14 +54,13 @@ def register_memory_tools(
         """
         limit = min(limit, max_results)
         try:
-            # Map 'kinds' (tier names in MCP) to the tier parameter
-            tier = kinds[0] if kinds and len(kinds) == 1 else None
+            # Map MCP 'kinds' to facade 'tiers' (memory tiers)
+            tiers = kinds if kinds else None
             response = await api.memory_search(
                 query,
                 top_k=limit,
-                tier=tier,
+                tiers=tiers,
                 tags=tags,
-                namespace=namespace,
             )
         except Exception as exc:
             if "requires a MemoryService" in str(exc):
