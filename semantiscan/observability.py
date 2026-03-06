@@ -171,6 +171,26 @@ class PipelineMetrics:
             "total_errors": self.total_errors,
         }
 
+    @property
+    def avg_retrieval_ms(self) -> float:
+        """Average retrieval latency in ms.  ``0.0`` if no operations."""
+        return (
+            self.retrieval_total_ms / self.retrieval_operations
+            if self.retrieval_operations
+            else 0.0
+        )
+
+    @property
+    def cache_hit_rate(self) -> float:
+        """Query cache hit rate (0.0–1.0).  ``0.0`` if no cache lookups."""
+        total = self.retrieval_cache_hits + self.retrieval_cache_misses
+        return self.retrieval_cache_hits / total if total else 0.0
+
+    @property
+    def avg_index_ms(self) -> float:
+        """Average indexing operation duration in ms.  ``0.0`` if no ops."""
+        return self.index_total_ms / self.index_operations if self.index_operations else 0.0
+
     def to_prometheus(self) -> str:
         """Format metrics as Prometheus exposition text.
 

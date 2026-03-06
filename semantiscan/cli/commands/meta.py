@@ -743,10 +743,11 @@ async def _enrichment_replay(ctx, enricher_name, since_event_id, batch_size):
     try:
         manager, store = await _get_enrichment_manager(ctx)
 
-        console.print(
-            f"[bold]Replaying[/bold] {enricher_name} "
-            f"since event {since_event_id} (batch={batch_size})"
-        )
+        if not ctx.json_output:
+            console.print(
+                f"[bold]Replaying[/bold] {enricher_name} "
+                f"since event {since_event_id} (batch={batch_size})"
+            )
 
         stats = await manager.replay(
             enricher_name=enricher_name,

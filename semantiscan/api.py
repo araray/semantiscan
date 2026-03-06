@@ -2013,6 +2013,10 @@ def retrieve_sync(
     rerank_model: str | None = None,
     collections: list[str] | None = None,
     metadata_store: Any | None = None,
+    graph_store: Any | None = None,
+    as_of: str | None = None,
+    actor_id: str | None = None,
+    workspace: str | None = None,
 ) -> RetrievalBatch:
     """Synchronous wrapper for :func:`retrieve`.
 
@@ -2037,6 +2041,10 @@ def retrieve_sync(
             rerank_model=rerank_model,
             collections=collections,
             metadata_store=metadata_store,
+            graph_store=graph_store,
+            as_of=as_of,
+            actor_id=actor_id,
+            workspace=workspace,
         )
     )
 
@@ -2062,6 +2070,10 @@ def ask_sync(
     rewrite_query: bool = False,
     rewrite_provider: str | None = None,
     metadata_store: Any | None = None,
+    graph_store: Any | None = None,
+    as_of: str | None = None,
+    actor_id: str | None = None,
+    workspace: str | None = None,
     context_buffer: int | None = None,
     max_context_tokens: int | None = None,
     tokenizer: Any | None = None,
@@ -2094,6 +2106,10 @@ def ask_sync(
             rewrite_query=rewrite_query,
             rewrite_provider=rewrite_provider,
             metadata_store=metadata_store,
+            graph_store=graph_store,
+            as_of=as_of,
+            actor_id=actor_id,
+            workspace=workspace,
             context_buffer=context_buffer,
             max_context_tokens=max_context_tokens,
             tokenizer=tokenizer,

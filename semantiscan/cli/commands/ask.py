@@ -407,7 +407,9 @@ async def _run_ask(
     # Clean up metadata store
     if metadata_store is not None:
         try:
-            metadata_store.close()
+            _rv = metadata_store.close()
+            if asyncio.iscoroutine(_rv):
+                await _rv
         except Exception as e:
             logger.debug("metadata store close error: %s", e)
 

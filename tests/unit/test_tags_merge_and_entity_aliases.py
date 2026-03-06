@@ -25,16 +25,38 @@ import pytest
 
 
 def _run(coro):
-    """Run a coroutine in the default event loop (avoids test-runner coupling)."""
-    return asyncio.run(coro)
+    """Run a coroutine in a fresh event loop, closing tracked stores first.
+
+    Ensures all ``SqliteMetaStore`` instances created via ``_make_store()``
+    are properly ``await``-closed before ``asyncio.run()`` tears down the
+    loop.  Without this, aiosqlite's worker thread posts into a dead loop
+    and the resulting ``RuntimeError`` can hang pytest on exit.
+    """
+
+    async def _with_cleanup():
+        try:
+            return await coro
+        finally:
+            while _pending_stores:
+                await _pending_stores.pop().close()
+
+    return asyncio.run(_with_cleanup())
+
+
+_pending_stores: list = []
 
 
 async def _make_store():
-    """Create and initialise an in-memory SqliteMetaStore."""
+    """Create and initialise an in-memory SqliteMetaStore.
+
+    The store is tracked so ``_run()`` can close it before the event
+    loop shuts down.
+    """
     from semantiscan.metastore.sqlite_store import SqliteMetaStore
 
     store = SqliteMetaStore(":memory:")
     await store.ensure_schema()
+    _pending_stores.append(store)
     return store
 
 
