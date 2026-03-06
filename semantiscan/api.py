@@ -1650,28 +1650,30 @@ class SemantiscanAPI:
         text: str,
         *,
         top_k: int = 10,
-        tier: str | None = None,
-        kind: str | None = None,
+        kinds: list[str] | None = None,
+        tiers: list[str] | None = None,
         tags: list[str] | None = None,
         min_importance: float | None = None,
-        namespace: str | None = None,
     ) -> Any:
         """Search memories by semantic similarity.
 
         Args:
             text: Search query text.
-            top_k: Maximum results.
-            tier: Filter by tier.
-            kind: Filter by kind.
+            top_k: Maximum results (maps to MemoryQuery.limit).
+            kinds: Filter by memory kind(s) — e.g. ["long_term", "short_term"].
+            tiers: Filter by memory tier(s) — e.g. ["core", "episodic"].
             tags: Filter by tags (any match).
             min_importance: Minimum importance threshold.
-            namespace: Namespace filter.
 
         Returns:
             MemorySearchResponse with scored results.
 
         Raises:
             ConfigurationError: If MemoryService is not configured.
+
+        References:
+            §157.2 — Memory API entry points.
+            §80.2  — MemoryQuery model.
         """
         svc = self._require_memory_service("memory_search")
 
@@ -1679,12 +1681,11 @@ class SemantiscanAPI:
 
         query = MemoryQuery(
             text=text,
-            top_k=top_k,
-            tier=tier,
-            kind=kind,
+            limit=top_k,
+            kinds=kinds,
+            tiers=tiers,
             tags=tags,
             min_importance=min_importance,
-            namespace=namespace,
         )
         return await svc.search(query)
 

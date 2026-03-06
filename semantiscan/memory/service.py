@@ -1348,23 +1348,56 @@ class MemoryService:
         limit: int = 10,
         metadata_filter: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        """Search the vector store by embedding similarity."""
+        """Search the vector store by embedding similarity.
+
+        Supports both VectorStoreProtocol (``collection``, ``query_embedding``,
+        ``top_k``, ``filters``) and ChromaDB-style (``collection_name``,
+        ``query_embeddings``, ``n_results``, ``where``) interfaces.
+
+        The Protocol-style call is attempted first; if it fails with a
+        TypeError (wrong kwargs), the ChromaDB-style call is tried.
+        """
         if self._vector is None:
             return []
-        if hasattr(self._vector, "query"):
+        if not hasattr(self._vector, "query"):
+            return []
+
+        # Try VectorStoreProtocol-style first (§153)
+        try:
+            results = await self._vector.query(
+                collection=collection,
+                query_embedding=embedding,
+                top_k=limit,
+                filters=metadata_filter,
+            )
+            # Results should already be list[dict] with id/score/document
+            if isinstance(results, list):
+                return results
+            return []
+        except TypeError:
+            pass
+
+        # Fallback: ChromaDB-style interface
+        try:
             results = await self._vector.query(
                 collection_name=collection,
                 query_embeddings=[embedding],
                 n_results=limit,
                 where=metadata_filter,
             )
-            # Normalize result format
+            # Normalize ChromaDB nested result format
             if isinstance(results, dict):
                 ids = results.get("ids", [[]])[0]
                 distances = results.get("distances", [[]])[0]
                 return [{"id": id_, "score": 1.0 - dist} for id_, dist in zip(ids, distances)]
             return results if isinstance(results, list) else []
-        return []
+        except TypeError:
+            logger.warning(
+                "Vector store %s.query() does not accept either "
+                "Protocol or ChromaDB-style parameters.",
+                type(self._vector).__name__,
+            )
+            return []
 
     async def _vector_delete(self, collection: str, doc_id: str) -> None:
         """Delete a document from the vector store."""
