@@ -690,8 +690,7 @@ async def _enrichment_status(ctx):
 
         # Header
         console.print(
-            f"  {'Enricher':<24} {'Status':<14} {'Checkpoint':<12} "
-            f"{'Pending':<9} {'Errors'}"
+            f"  {'Enricher':<24} {'Status':<14} {'Checkpoint':<12} {'Pending':<9} {'Errors'}"
         )
         console.print(f"  {'─' * 24} {'─' * 14} {'─' * 12} {'─' * 9} {'─' * 6}")
 
@@ -707,9 +706,7 @@ async def _enrichment_status(ctx):
             else:
                 status_str = f"[yellow]behind[/yellow]    "
 
-            console.print(
-                f"  {name:<24} {status_str}  {cp:<12} {pending:<9} {dl}"
-            )
+            console.print(f"  {name:<24} {status_str}  {cp:<12} {pending:<9} {dl}")
 
         if total_dead > 0:
             console.print(f"\n  [yellow]Dead letters: {total_dead}[/yellow]")
@@ -823,9 +820,7 @@ async def _enrichment_dead_letters(ctx, enricher_name, clear):
             return
 
         # Show dead letters
-        enrichers_to_check = (
-            [enricher_name] if enricher_name else list(manager.enrichers.keys())
-        )
+        enrichers_to_check = [enricher_name] if enricher_name else list(manager.enrichers.keys())
 
         all_dead: dict[str, list] = {}
         for name in enrichers_to_check:
@@ -915,3 +910,70 @@ async def _enrichment_run_once(ctx, enricher_name):
     finally:
         if store:
             await store.close()
+
+
+# =============================================================================
+# meta enrichment watch  (§72.3 — Background Enrichment Loop)
+# =============================================================================
+
+
+@enrichment_group.command("watch")
+@click.option(
+    "--poll-interval",
+    default=None,
+    type=float,
+    help="Seconds between polling cycles (default: from config, typically 5.0).",
+)
+@click.pass_obj
+def enrichment_watch(ctx, poll_interval):
+    """Run the continuous enrichment loop.
+
+    Polls for new MetaStore events and dispatches them to all registered
+    enrichers.  Runs until interrupted with Ctrl-C.
+
+    Use ``meta enrichment run-once`` for a single batch instead.
+    """
+    asyncio.run(_enrichment_watch(ctx, poll_interval))
+
+
+async def _enrichment_watch(ctx, poll_interval):
+    """Run ``background_enrichment_loop`` with graceful shutdown."""
+    console = ctx.console
+    manager = None
+    store = None
+    try:
+        from ...metastore.enrichment.manager import background_enrichment_loop
+
+        manager, store = await _get_enrichment_manager(ctx)
+        await manager.initialize()
+
+        # Override poll_interval if provided via CLI
+        if poll_interval is not None:
+            manager.config.poll_interval_seconds = poll_interval
+
+        console.print(
+            f"[bold]Enrichment watch started[/bold] "
+            f"(poll interval: {manager.config.poll_interval_seconds}s)"
+        )
+        console.print("[dim]Press Ctrl-C to stop.[/dim]\n")
+
+        await background_enrichment_loop(manager)
+
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Interrupted — shutting down.[/yellow]")
+    except asyncio.CancelledError:
+        console.print("\n[yellow]Cancelled — shutting down.[/yellow]")
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1)
+    finally:
+        if manager:
+            try:
+                await manager.close()
+            except Exception:
+                pass
+        if store:
+            try:
+                await store.close()
+            except Exception:
+                pass

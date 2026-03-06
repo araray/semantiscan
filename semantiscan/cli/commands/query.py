@@ -25,7 +25,7 @@ import click
 @click.option(
     "--strategy",
     default=None,
-    type=click.Choice(["vector", "hybrid", "hyde", "multi_query", "graph_enhanced"]),
+    type=click.Choice(["vector", "hybrid", "hyde", "multi_query", "graph_enhanced", "sota"]),
     help="Retrieval strategy",
 )
 @click.option("--show-context", "-x", is_flag=True, help="Show full chunk content")
@@ -63,6 +63,23 @@ import click
     default=False,
     help="Shortcut for --strategy graph_enhanced (graph-augmented retrieval).",
 )
+@click.option(
+    "--as-of",
+    "as_of",
+    default=None,
+    help="ISO timestamp or commit SHA for temporal filtering (SOTA T axis).",
+)
+@click.option(
+    "--actor-id",
+    "actor_id",
+    default=None,
+    help="Acting user/agent identifier for ACL filtering (SOTA A axis).",
+)
+@click.option(
+    "--workspace",
+    default=None,
+    help="Workspace/tenant scope for multi-tenant ACL (SOTA A axis).",
+)
 @click.pass_obj
 def query_command(
     ctx,
@@ -76,6 +93,9 @@ def query_command(
     rerank,
     rerank_model,
     use_graph,
+    as_of,
+    actor_id,
+    workspace,
 ):
     """Raw vector similarity search (no LLM synthesis).
 
@@ -109,6 +129,9 @@ def query_command(
             collections,
             rerank,
             rerank_model,
+            as_of,
+            actor_id,
+            workspace,
         )
     )
 
@@ -124,6 +147,9 @@ async def _run_query(
     collections,
     rerank,
     rerank_model,
+    as_of=None,
+    actor_id=None,
+    workspace=None,
 ):
     """Execute the query pipeline."""
     from ...api import retrieve
@@ -165,10 +191,10 @@ async def _run_query(
         with spinner:
             # Use llm adapter only for strategies that need it
             llm = ctx.llm if actual_strategy in ("hyde", "multi_query") else None
-            # Graph-enhanced retrieval: wire graph_store and meta_store
+            # Graph-enhanced / SOTA retrieval: wire graph_store and meta_store
             graph_store = None
             metadata_store = None
-            if actual_strategy == "graph_enhanced":
+            if actual_strategy in ("graph_enhanced", "sota"):
                 graph_store = await ctx.get_graph_store()
                 metadata_store = await ctx.get_meta_store_v2()
             batch = await retrieve(
@@ -186,6 +212,9 @@ async def _run_query(
                 rerank_model=rerank_model,
                 graph_store=graph_store,
                 metadata_store=metadata_store,
+                as_of=as_of,
+                actor_id=actor_id,
+                workspace=workspace,
             )
 
         # JSON output (via click.echo so --quiet doesn't suppress it)

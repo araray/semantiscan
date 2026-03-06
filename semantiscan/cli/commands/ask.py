@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 @click.option(
     "--strategy",
     default=None,
-    type=click.Choice(["vector", "hybrid", "hyde", "multi_query", "graph_enhanced"]),
+    type=click.Choice(["vector", "hybrid", "hyde", "multi_query", "graph_enhanced", "sota"]),
     help="Retrieval strategy",
 )
 @click.option(
@@ -110,6 +110,23 @@ logger = logging.getLogger(__name__)
     default=False,
     help="Shortcut for --strategy graph_enhanced (graph-augmented retrieval).",
 )
+@click.option(
+    "--as-of",
+    "as_of",
+    default=None,
+    help="ISO timestamp or commit SHA for temporal filtering (SOTA T axis).",
+)
+@click.option(
+    "--actor-id",
+    "actor_id",
+    default=None,
+    help="Acting user/agent identifier for ACL filtering (SOTA A axis).",
+)
+@click.option(
+    "--workspace",
+    default=None,
+    help="Workspace/tenant scope for multi-tenant ACL (SOTA A axis).",
+)
 @click.pass_obj
 def ask_command(
     ctx,
@@ -128,6 +145,9 @@ def ask_command(
     values_file,
     rewrite_query,
     use_graph,
+    as_of,
+    actor_id,
+    workspace,
 ):
     """Ask a question about your codebase using RAG-powered Q&A.
 
@@ -171,6 +191,9 @@ def ask_command(
             set_values,
             values_file,
             rewrite_query,
+            as_of,
+            actor_id,
+            workspace,
         )
     )
 
@@ -241,6 +264,9 @@ async def _run_ask(
     set_values,
     values_file,
     rewrite_query,
+    as_of=None,
+    actor_id=None,
+    workspace=None,
 ):
     """Execute the ask pipeline."""
     from ...api import ask as api_ask
@@ -335,11 +361,11 @@ async def _run_ask(
     # ANSI escape-code contamination of the JSON output stream)
     from contextlib import nullcontext
 
-    # Graph-enhanced retrieval: wire graph_store and v2 meta_store
+    # Graph-enhanced / SOTA retrieval: wire graph_store and v2 meta_store
     graph_store = None
-    if actual_strategy == "graph_enhanced":
+    if actual_strategy in ("graph_enhanced", "sota"):
         graph_store = await ctx.get_graph_store()
-        # When using graph_enhanced, the v2 MetaStore is needed for
+        # When using graph_enhanced/sota, the v2 MetaStore is needed for
         # chunk→entity resolution.  Override legacy metadata_store.
         ms_v2 = await ctx.get_meta_store_v2()
         if ms_v2 is not None:
@@ -373,6 +399,9 @@ async def _run_ask(
             context_buffer=_context_buffer,
             max_context_tokens=_max_ctx_tokens if _max_ctx_tokens > 0 else None,
             tokenizer=getattr(ctx, "tokenizer", None),
+            as_of=as_of,
+            actor_id=actor_id,
+            workspace=workspace,
         )
 
     # Clean up metadata store
