@@ -41,6 +41,195 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+# =========================================================================
+# SQL DOWN scripts for the MetaStoreMigrator framework.
+# These remove entities/facts created by the v1→v2 data migration.
+# The legacy tables themselves are never modified (the forward migration
+# is non-destructive), so the DOWN scripts only clean up v2 artefacts.
+# =========================================================================
+
+SQLITE_DOWN = """
+-- Remove facts in the 'legacy' namespace (created by v1→v2 migration)
+DELETE FROM meta_facts WHERE namespace = 'legacy';
+
+-- Remove entities with legacy natural_key prefixes
+DELETE FROM meta_entities
+WHERE natural_key LIKE 'chunk://legacy/%'
+   OR natural_key LIKE 'repo://legacy/%'
+   OR natural_key LIKE 'file://legacy/%';
+
+-- Remove migration runs from the v1→v2 tool
+DELETE FROM meta_runs WHERE tool = 'v1_to_v2_migration';
+"""
+
+POSTGRES_DOWN = """
+-- Remove facts in the 'legacy' namespace (created by v1→v2 migration)
+DELETE FROM meta_facts WHERE namespace = 'legacy';
+
+-- Remove entities with legacy natural_key prefixes
+DELETE FROM meta_entities
+WHERE natural_key LIKE 'chunk://legacy/%'
+   OR natural_key LIKE 'repo://legacy/%'
+   OR natural_key LIKE 'file://legacy/%';
+
+-- Remove migration runs from the v1→v2 tool
+DELETE FROM meta_runs WHERE tool = 'v1_to_v2_migration';
+"""
+
+
+async def rollback_v2_to_v1(
+    meta_store: Any,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Roll back the v1→v2 data migration.
+
+    Removes all entities, facts, and runs created by :func:`migrate_v1_to_v2`.
+    The original legacy tables (``chunk_metadata``, ``ingestion_log``,
+    ``file_history``) are never modified by the forward migration, so they
+    remain intact after rollback.
+
+    Args:
+        meta_store: An initialized MetaStoreProtocol implementation.
+        dry_run: If True, count affected records without deleting.
+
+    Returns:
+        Rollback statistics dict with keys:
+            - ``entities_removed``: Number of legacy entities removed
+            - ``facts_removed``: Number of legacy-namespace facts removed
+            - ``runs_removed``: Number of migration runs removed
+            - ``dry_run``: Whether this was a dry run
+
+    Raises:
+        RuntimeError: If the meta_store does not support the required
+            query operations.
+    """
+    stats: dict[str, Any] = {
+        "entities_removed": 0,
+        "facts_removed": 0,
+        "runs_removed": 0,
+        "dry_run": dry_run,
+    }
+
+    # Use raw SQL via the store's connection for batch cleanup.
+    # This is the same approach the schema migration DOWN scripts use.
+    if hasattr(meta_store, "_conn") or hasattr(meta_store, "_pool"):
+        # SQLite path
+        if hasattr(meta_store, "_conn"):
+            conn = meta_store._conn
+            if dry_run:
+                facts_count = await _fetch_scalar(
+                    conn,
+                    "SELECT COUNT(*) FROM meta_facts WHERE namespace = 'legacy'",
+                )
+                ent_count = await _fetch_scalar(
+                    conn,
+                    "SELECT COUNT(*) FROM meta_entities "
+                    "WHERE natural_key LIKE 'chunk://legacy/%' "
+                    "OR natural_key LIKE 'repo://legacy/%' "
+                    "OR natural_key LIKE 'file://legacy/%'",
+                )
+                runs_count = await _fetch_scalar(
+                    conn,
+                    "SELECT COUNT(*) FROM meta_runs WHERE tool = 'v1_to_v2_migration'",
+                )
+                stats["facts_removed"] = facts_count
+                stats["entities_removed"] = ent_count
+                stats["runs_removed"] = runs_count
+                logger.info(
+                    "Dry run: would remove %d facts, %d entities, %d runs",
+                    facts_count,
+                    ent_count,
+                    runs_count,
+                )
+                return stats
+
+            # Execute cleanup
+            cur = await conn.execute(
+                "DELETE FROM meta_facts WHERE namespace = 'legacy'"
+            )
+            stats["facts_removed"] = cur.rowcount
+
+            cur = await conn.execute(
+                "DELETE FROM meta_entities "
+                "WHERE natural_key LIKE 'chunk://legacy/%' "
+                "OR natural_key LIKE 'repo://legacy/%' "
+                "OR natural_key LIKE 'file://legacy/%'"
+            )
+            stats["entities_removed"] = cur.rowcount
+
+            cur = await conn.execute(
+                "DELETE FROM meta_runs WHERE tool = 'v1_to_v2_migration'"
+            )
+            stats["runs_removed"] = cur.rowcount
+
+            await conn.commit()
+        else:
+            # PostgreSQL path (asyncpg pool)
+            pool = meta_store._pool
+            async with pool.acquire() as conn:
+                if dry_run:
+                    stats["facts_removed"] = await conn.fetchval(
+                        "SELECT COUNT(*) FROM meta_facts WHERE namespace = 'legacy'"
+                    )
+                    stats["entities_removed"] = await conn.fetchval(
+                        "SELECT COUNT(*) FROM meta_entities "
+                        "WHERE natural_key LIKE 'chunk://legacy/%' "
+                        "OR natural_key LIKE 'repo://legacy/%' "
+                        "OR natural_key LIKE 'file://legacy/%'"
+                    )
+                    stats["runs_removed"] = await conn.fetchval(
+                        "SELECT COUNT(*) FROM meta_runs WHERE tool = 'v1_to_v2_migration'"
+                    )
+                    logger.info(
+                        "Dry run: would remove %d facts, %d entities, %d runs",
+                        stats["facts_removed"],
+                        stats["entities_removed"],
+                        stats["runs_removed"],
+                    )
+                    return stats
+
+                async with conn.transaction():
+                    stats["facts_removed"] = int(
+                        (await conn.execute(
+                            "DELETE FROM meta_facts WHERE namespace = 'legacy'"
+                        )).split()[-1]
+                    )
+                    stats["entities_removed"] = int(
+                        (await conn.execute(
+                            "DELETE FROM meta_entities "
+                            "WHERE natural_key LIKE 'chunk://legacy/%' "
+                            "OR natural_key LIKE 'repo://legacy/%' "
+                            "OR natural_key LIKE 'file://legacy/%'"
+                        )).split()[-1]
+                    )
+                    stats["runs_removed"] = int(
+                        (await conn.execute(
+                            "DELETE FROM meta_runs WHERE tool = 'v1_to_v2_migration'"
+                        )).split()[-1]
+                    )
+    else:
+        raise RuntimeError(
+            "rollback_v2_to_v1 requires direct database access via "
+            "_conn (SQLite) or _pool (PostgreSQL)"
+        )
+
+    logger.info(
+        "Rollback complete: removed %d facts, %d entities, %d runs",
+        stats["facts_removed"],
+        stats["entities_removed"],
+        stats["runs_removed"],
+    )
+    return stats
+
+
+async def _fetch_scalar(conn: Any, sql: str) -> int:
+    """Execute a scalar SELECT and return the integer result."""
+    cursor = await conn.execute(sql)
+    row = await cursor.fetchone()
+    return row[0] if row else 0
+
+
 async def migrate_v1_to_v2(
     legacy_db_path: str | Path,
     meta_store: Any,

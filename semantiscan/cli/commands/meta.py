@@ -37,6 +37,8 @@ import click
 
 logger = logging.getLogger(__name__)
 
+from semantiscan.cli.error_handler import exit_code_for_exception
+
 # =============================================================================
 # HELPERS
 # =============================================================================
@@ -198,7 +200,7 @@ async def _meta_stats(ctx):
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
 
 
 # =============================================================================
@@ -239,7 +241,7 @@ async def _meta_entity(ctx, entity_key):
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
 
 
 # =============================================================================
@@ -322,7 +324,7 @@ async def _meta_facts(ctx, entity_key, all_namespaces, history, namespace, fact_
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
 
 
 # =============================================================================
@@ -383,7 +385,7 @@ async def _meta_edges(ctx, entity_key, incoming, rel_type):
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
 
 
 # =============================================================================
@@ -452,7 +454,7 @@ async def _meta_traverse(ctx, entity_key, depth, rel_type, direction, limit):
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
 
 
 # =============================================================================
@@ -520,7 +522,7 @@ async def _meta_apply_patch(ctx, patch_file, dry_run):
         raise SystemExit(1)
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
 
 
 # =============================================================================
@@ -559,7 +561,7 @@ async def _meta_export_patch(ctx, run_id, output):
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
 
 
 # =============================================================================
@@ -614,7 +616,7 @@ async def _meta_aliases(ctx, entity_key):
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
 
 
 # =============================================================================
@@ -715,7 +717,7 @@ async def _enrichment_status(ctx):
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
     finally:
         if store:
             await store.close()
@@ -788,7 +790,7 @@ async def _enrichment_replay(ctx, enricher_name, since_event_id, batch_size):
         raise SystemExit(1)
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
     finally:
         if store:
             await store.close()
@@ -856,7 +858,7 @@ async def _enrichment_dead_letters(ctx, enricher_name, clear):
         raise SystemExit(1)
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
     finally:
         if store:
             await store.close()
@@ -909,7 +911,7 @@ async def _enrichment_run_once(ctx, enricher_name):
         raise SystemExit(1)
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
     finally:
         if store:
             await store.close()
@@ -968,7 +970,7 @@ async def _enrichment_watch(ctx, poll_interval):
         console.print("\n[yellow]Cancelled — shutting down.[/yellow]")
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(1)
+        raise SystemExit(exit_code_for_exception(e))
     finally:
         if manager:
             try:

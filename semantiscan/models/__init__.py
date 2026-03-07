@@ -20,8 +20,6 @@ former ``retrieval.py`` (deleted in v0.32).  The ``Chunk`` and
 
 from __future__ import annotations
 
-from typing import List
-
 # =========================================================================
 # Phase 1 models — always available
 # =========================================================================

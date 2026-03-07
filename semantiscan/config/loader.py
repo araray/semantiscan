@@ -316,6 +316,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     # SOTA retrieval pipeline configuration (§40.3, Phase 13)
     "sota": {
+        "enabled": False,  # Feature flag for SOTA pipeline (§195.2)
         "base_strategy": "hybrid",  # Base retrieval strategy
         "initial_k_multiplier": 3,  # Fetch K*multiplier, then filter
         "temporal_enabled": True,  # Enable T-axis temporal filtering

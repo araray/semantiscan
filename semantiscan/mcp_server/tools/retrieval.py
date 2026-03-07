@@ -11,6 +11,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from ..errors import MCPToolError, collection_not_found
+from ..pagination import paginate
 
 if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
@@ -36,7 +37,9 @@ def register_retrieval_tools(
         top_k: int = 10,
         strategy: str = "hybrid",
         filters: dict | None = None,
-    ) -> list[dict]:
+        cursor: str | None = None,
+        page_size: int | None = None,
+    ) -> dict:
         """Search indexed documents using hybrid retrieval.
 
         Combines vector similarity and keyword matching to find
@@ -49,11 +52,14 @@ def register_retrieval_tools(
             strategy: Retrieval strategy — "vector", "hybrid",
                 "hyde", or "multi_query".
             filters: Optional metadata filters.
+            cursor: Pagination cursor from a previous response.
+            page_size: Results per page (default: max_results_per_tool).
 
         Returns:
-            List of result objects with source, content preview, and score.
+            Object with items (result list), next_cursor, and total.
         """
         top_k = min(top_k, max_results)
+        effective_page_size = min(page_size or max_results, max_results)
         try:
             batch = await api.retrieve(
                 query,
@@ -64,10 +70,10 @@ def register_retrieval_tools(
             )
         except Exception as exc:
             if "not found" in str(exc).lower():
-                return [collection_not_found(collection).to_dict()]
+                return collection_not_found(collection).to_dict()
             raise
 
-        return [
+        all_results = [
             {
                 "source": r.source_file or "",
                 "content": (r.content or "")[:500],
@@ -77,6 +83,8 @@ def register_retrieval_tools(
             }
             for r in batch.results
         ]
+
+        return paginate(all_results, page_size=effective_page_size, cursor=cursor)
 
     @mcp.tool()
     async def ask(

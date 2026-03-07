@@ -864,6 +864,10 @@ skip_on_persistent_failure = true
 # Standalone dataclass: semantiscan.retrieval.sota.SOTAConfig
 [sota]
 
+# Feature flag for SOTA multi-axis retrieval pipeline (§195.2).
+# When false, retrieval uses only the base strategy (S axis).
+enabled = false
+
 # Base retrieval strategy used for the S axis.
 # One of: "dense", "sparse", "hybrid", "hyde", "multi_query"
 base_strategy = "hybrid"

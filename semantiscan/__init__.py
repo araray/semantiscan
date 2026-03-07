@@ -65,8 +65,6 @@ Usage (legacy — pipeline-based):
 
 from __future__ import annotations
 
-from typing import List
-
 # Async API entry points
 from semantiscan.api import (
     ask,
@@ -147,7 +145,7 @@ try:
 
     __version__ = _pkg_version("semantiscan")
 except Exception:  # PackageNotFoundError or any lookup failure
-    __version__ = "0.39.15"
+    __version__ = "0.39.17"
 
 # Public API — Phase 1 core (always present)
 __all__: list[str] = [
