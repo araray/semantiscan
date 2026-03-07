@@ -206,9 +206,32 @@ if CLI_AVAILABLE:
 
 
 def main():
-    """Main entry point (called by ``semantiscan`` console script)."""
+    """Main entry point (called by ``semantiscan`` console script).
+
+    Wraps the Click CLI group with a top-level error handler that
+    maps :class:`~semantiscan.exceptions.SemantiscanError` subclasses
+    to specific exit codes per §212.5.
+    """
     _check_cli_deps()
-    cli()
+    try:
+        cli(standalone_mode=False)
+    except click.exceptions.Abort:
+        sys.exit(130)
+    except click.exceptions.UsageError as exc:
+        exc.show()
+        sys.exit(2)
+    except click.ClickException as exc:
+        exc.show()
+        sys.exit(exc.exit_code)
+    except SystemExit as exc:
+        sys.exit(exc.code)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except Exception as exc:
+        from semantiscan.cli.error_handler import handle_cli_exception
+
+        code = handle_cli_exception(exc)
+        sys.exit(code)
 
 
 if __name__ == "__main__":

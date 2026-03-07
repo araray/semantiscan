@@ -787,6 +787,73 @@ class ObservabilityConfig(BaseModel):
     )
 
 
+class MCPConfig(BaseModel):
+    """MCP server configuration (§8.14, Phase 8).
+
+    Controls the Model Context Protocol server for agent integration.
+    """
+
+    enabled: bool = Field(default=False, description="Enable MCP server.")
+    transport: str = Field(default="stdio", description="Transport: 'stdio' or 'sse'.")
+    port: int = Field(default=8765, description="SSE transport bind port.")
+    name: str = Field(default="semantiscan", description="Server name in MCP handshake.")
+    version: str = Field(default="1.0.0", description="Server version in MCP handshake.")
+    max_results_per_tool: int = Field(default=20, description="Default pagination limit.")
+    enable_memory_tools: bool = Field(default=True, description="Expose memory tools.")
+
+
+class EvaluationConfig(BaseModel):
+    """Evaluation and benchmarking configuration (§8.15, Phase 5)."""
+
+    enabled: bool = Field(default=True, description="Enable evaluation subsystem.")
+    collection: str = Field(default="default", description="Collection to evaluate.")
+    run_benchmarks: bool = Field(default=True, description="Include IR benchmarks.")
+    run_ragas: bool = Field(default=True, description="Include RAGAS evaluation.")
+    run_chunk_quality: bool = Field(default=True, description="Include chunk quality assessment.")
+    chunk_sample_size: int = Field(default=50, description="Number of chunks to sample.")
+    chunk_quality_min: float = Field(default=0.4, description="Minimum chunk quality score.")
+    ragas_faithfulness_min: float = Field(default=0.5, description="RAGAS faithfulness threshold.")
+    ragas_relevance_min: float = Field(default=0.5, description="RAGAS relevance threshold.")
+
+
+class EnrichmentAppConfig(BaseModel):
+    """Enrichment pipeline configuration (§70.5, Phase 10).
+
+    Note: Named ``EnrichmentAppConfig`` to avoid collision with the
+    standalone ``EnrichmentConfig`` dataclass in the enrichment module.
+    Both serve the same purpose; this Pydantic model integrates
+    enrichment settings into the centralized ``AppConfig``.
+    """
+
+    enabled: bool = Field(default=True, description="Enable enrichment framework.")
+    poll_interval_seconds: float = Field(default=5.0, description="Background polling interval.")
+    batch_size: int = Field(default=50, description="Entities per enrichment batch.")
+    max_retries: int = Field(default=3, description="Retries per enrichment item.")
+    retry_delay_seconds: float = Field(default=1.0, description="Delay between retries.")
+    skip_on_persistent_failure: bool = Field(
+        default=True, description="Skip items that persistently fail."
+    )
+    llm_provider_key: str | None = Field(
+        default=None, description="LLM provider for LLM-based enrichers."
+    )
+    llm_model: str | None = Field(default=None, description="LLM model for LLM-based enrichers.")
+
+
+class SOTAPipelineConfig(BaseModel):
+    """SOTA retrieval pipeline configuration (§40.3, Phase 13).
+
+    Note: Named ``SOTAPipelineConfig`` to avoid collision with the
+    standalone ``SOTAConfig`` dataclass in ``retrieval/sota.py``.
+    """
+
+    base_strategy: str = Field(default="hybrid", description="Base retrieval strategy.")
+    initial_k_multiplier: int = Field(default=3, description="Fetch K*multiplier, then filter.")
+    temporal_enabled: bool = Field(default=True, description="Enable T-axis temporal filtering.")
+    auth_enabled: bool = Field(default=True, description="Enable A-axis auth filtering.")
+    rerank: bool = Field(default=False, description="Enable post-SOTA reranking.")
+    rerank_model: str | None = Field(default=None, description="Reranker model name.")
+
+
 class AppConfig(BaseModel):
     """
     Root configuration model for semantiscan.
@@ -802,6 +869,10 @@ class AppConfig(BaseModel):
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     graph: GraphConfig = Field(default_factory=GraphConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+    mcp: MCPConfig = Field(default_factory=MCPConfig)
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
+    enrichment: EnrichmentAppConfig = Field(default_factory=EnrichmentAppConfig)
+    sota: SOTAPipelineConfig = Field(default_factory=SOTAPipelineConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)

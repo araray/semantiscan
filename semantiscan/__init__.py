@@ -87,14 +87,29 @@ from semantiscan.events import Event, EventType, emit, event_bus, on_event
 # Exception hierarchy
 from semantiscan.exceptions import (
     ChunkingError,
+    CognitiveMemoryError,
     CollectionExistsError,
     CollectionNotFoundError,
     ConfigurationError,
+    ConsolidationError,
+    CyclicDependencyError,
     DimensionMismatchError,
     EmbeddingError,
+    EntityNotFoundError,
+    EvaluationError,
+    GitIngestionError,
+    GraphConnectionError,
+    GraphError,
     IncrementalStateError,
     IndexingError,
     LLMError,
+    MCPError,
+    MCPToolExecutionError,
+    MCPTransportError,
+    MemoryCapacityError,
+    MetadataStoreError,
+    MigrationError,
+    NamespaceConflictError,
     NoResultsError,
     RetrievalError,
     SemantiscanError,
@@ -132,7 +147,7 @@ try:
 
     __version__ = _pkg_version("semantiscan")
 except Exception:  # PackageNotFoundError or any lookup failure
-    __version__ = "0.32.0"
+    __version__ = "0.39.15"
 
 # Public API — Phase 1 core (always present)
 __all__: list[str] = [
@@ -158,6 +173,21 @@ __all__: list[str] = [
     "IndexingError",
     "IncrementalStateError",
     "TemplateError",
+    "MetadataStoreError",
+    "EntityNotFoundError",
+    "NamespaceConflictError",
+    "MigrationError",
+    "CognitiveMemoryError",
+    "MemoryCapacityError",
+    "ConsolidationError",
+    "GraphError",
+    "GraphConnectionError",
+    "CyclicDependencyError",
+    "MCPError",
+    "MCPToolExecutionError",
+    "MCPTransportError",
+    "EvaluationError",
+    "GitIngestionError",
     # Data models (Phase 1)
     "RetrievalMethod",
     "RetrievalResult",

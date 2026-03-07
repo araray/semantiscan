@@ -546,6 +546,344 @@ enable_commit_llm_analysis = false
 # exclude_patterns = []
 
 
+# -----------------------------------------------------------------------------
+# [metastore]  —  MetaStore v2 configuration (Phase 7A+)
+# -----------------------------------------------------------------------------
+# Controls the knowledge-graph metadata backend used for entity/fact/edge
+# storage, namespace resolution, PID generation, and graph-enhanced retrieval.
+#
+# MetaStore v2 replaces the legacy [metadata_store] for new installations.
+# Both can coexist during migration (see v1_to_v2.py migration script).
+#
+# Pydantic model: MetaStoreV2Config
+[metastore]
+
+# Master switch for MetaStore v2.
+enabled = true
+
+# Backend type: "sqlite" (default) or "postgres".
+# Both backends provide identical public APIs (§62 parity tests).
+backend = "sqlite"
+
+# Path to SQLite database file (used when backend = "sqlite").
+# Supports ~ expansion and relative paths.
+sqlite_path = "~/.llmcore/metastore.db"
+
+# PostgreSQL connection URL (used when backend = "postgres").
+# Format: postgresql://user:pass@host:port/dbname
+# postgres_url =
+
+# Emit lifecycle events to the meta_events table.
+# Enables observability for entity/fact CRUD operations.
+emit_events = true
+
+# Automatically compute persistent identifiers (PIDs) for entities.
+# PIDs survive file renames by hashing content signatures.
+auto_pid = true
+
+
+# -----------------------------------------------------------------------------
+# [graph]  —  Knowledge graph configuration (§8.13, Phase 9)
+# -----------------------------------------------------------------------------
+# Controls graph-enhanced retrieval features.  The graph is opt-in
+# (disabled by default).  When enabled, the default backend is the
+# MetaStore's edge tables (no external database required).
+#
+# For production-scale graph queries with multi-hop traversal, the
+# ArangoDB backend is available (Phase 9 deferred to post-v1.0).
+#
+# Pydantic model: GraphConfig
+[graph]
+
+# Master switch — enable graph-enhanced retrieval.
+enabled = false
+
+# Graph backend: "metadata_store" (built-in) or "arangodb" (external).
+backend = "metadata_store"
+
+# ArangoDB server URL (required when backend = "arangodb").
+# arangodb_url = "http://localhost:8529"
+
+# ArangoDB database name.
+arangodb_database = "semantiscan"
+
+
+# --- Graph traversal parameters ---
+# Controls how far the graph is traversed when expanding retrieval results
+# via the O axis (ontological expansion) in SOTA retrieval.
+#
+# Pydantic model: GraphTraversalConfig
+[graph.traversal]
+
+# Maximum traversal depth (hops from seed node).
+max_depth = 2
+
+# Maximum number of nodes expanded per traversal.
+expansion_limit = 50
+
+# Minimum edge confidence to traverse (0.0 = traverse all edges).
+min_confidence = 0.0
+
+
+# --- Community detection ---
+# Detects topological communities in the knowledge graph for
+# cluster-based retrieval and summarization.
+#
+# Pydantic model: GraphCommunityConfig
+[graph.communities]
+
+# Enable community detection.
+enabled = false
+
+# Algorithm: "leiden" (default, better modularity) or "louvain".
+algorithm = "leiden"
+
+# Resolution parameter (higher = more, smaller communities).
+resolution = 1.0
+
+# Minimum number of nodes to form a community.
+min_community_size = 3
+
+# Generate LLM-powered community summaries.
+summarize = true
+
+# LLM provider key for community summarization (from [llm.providers]).
+# summary_provider_key =
+
+# Re-detect communities every N hours.
+refresh_interval_hours = 168
+
+
+# --- Graph sync enricher ---
+# Controls how the MetaStore edge graph stays synchronized with
+# entity/fact changes.
+#
+# Pydantic model: GraphSyncConfig
+[graph.sync]
+
+# Sync mode: "event_driven" (react to CRUD events) or "polling".
+mode = "event_driven"
+
+# Poll interval in seconds (used when mode = "polling").
+poll_interval_seconds = 5.0
+
+# Maximum edges processed per sync batch.
+max_batch_size = 100
+
+# Maximum event lag before a forced full sync is triggered.
+max_lag_events = 1000
+
+
+# -----------------------------------------------------------------------------
+# [memory]  —  Cognitive memory configuration (§8.12, Phase 7C)
+# -----------------------------------------------------------------------------
+# Controls the four-tier cognitive memory system:
+#   working → core → episodic → semantic
+#
+# Memory is opt-in (disabled by default).  Requires [metadata_store] to
+# be enabled for persistent entity storage (validated by V-CFG-10).
+#
+# Pydantic model: MemoryConfig
+[memory]
+
+# Master switch — enable cognitive memory.
+enabled = false
+
+# Maximum items in working memory (FIFO eviction when exceeded).
+working_memory_size = 50
+
+# Minimum importance score to persist a memory item (0.0–1.0).
+# Items below this threshold stay in working memory and decay.
+importance_threshold = 0.3
+
+# Temporal decay rate for memory items.
+# Higher values cause faster forgetting.  0.0 = no decay.
+decay_rate = 0.01
+
+# Seconds between consolidation sweeps.
+# Default: 86400 (24 hours).  Set to 0 to disable automatic consolidation.
+consolidation_interval = 86400
+
+# Vector collection prefix for memory tier collections.
+# Each tier gets its own collection: {prefix}working, {prefix}core, etc.
+collection_prefix = "mem_"
+
+# Default tenant for memory operations (multi-tenant isolation).
+default_tenant = "default"
+
+# Default workspace for memory operations.
+default_workspace = "default"
+
+
+# -----------------------------------------------------------------------------
+# [mcp]  —  MCP server configuration (§8.14, Phase 8)
+# -----------------------------------------------------------------------------
+# Controls the Model Context Protocol server for agent integration.
+# The MCP server exposes semantiscan's retrieval, indexing, memory,
+# and graph capabilities as tools callable by LLM agents.
+#
+# Pydantic model: MCPConfig
+[mcp]
+
+# Master switch — enable MCP server.
+enabled = false
+
+# Transport mechanism: "stdio" (default, for piped communication) or
+# "sse" (Server-Sent Events over HTTP).
+transport = "stdio"
+
+# HTTP port for SSE transport (used when transport = "sse").
+port = 8765
+
+# Server name reported in MCP handshake.
+name = "semantiscan"
+
+# Server version reported in MCP handshake.
+version = "1.0.0"
+
+# Default pagination limit for tool results.
+max_results_per_tool = 20
+
+# Expose memory tools (remember, recall, forget) via MCP.
+# Set to false to restrict MCP to retrieval/indexing tools only.
+enable_memory_tools = true
+
+
+# -----------------------------------------------------------------------------
+# [evaluation]  —  Evaluation and benchmarking (§8.15, Phase 5)
+# -----------------------------------------------------------------------------
+# Controls the evaluation subsystem: IR benchmarks, RAGAS evaluation,
+# and chunk quality assessment.
+#
+# Pydantic model: EvaluationConfig
+[evaluation]
+
+# Master switch — enable evaluation subsystem.
+enabled = true
+
+# Default collection to evaluate.
+collection = "default"
+
+# Include IR benchmark metrics (MRR, NDCG, P@k, HR@k).
+run_benchmarks = true
+
+# Include RAGAS evaluation (faithfulness, relevance, answer similarity).
+# Requires an LLM API key for the judge model.
+run_ragas = true
+
+# Include chunk quality assessment (density, boundary, coherence, size).
+run_chunk_quality = true
+
+# Number of chunks to sample for chunk quality assessment.
+chunk_sample_size = 50
+
+# Minimum acceptable chunk quality score (0.0–1.0).
+chunk_quality_min = 0.4
+
+# RAGAS faithfulness threshold (0.0–1.0).
+ragas_faithfulness_min = 0.5
+
+# RAGAS relevance threshold (0.0–1.0).
+ragas_relevance_min = 0.5
+
+
+# -----------------------------------------------------------------------------
+# [observability]  —  Observability configuration (§188.8, Phase 9A)
+# -----------------------------------------------------------------------------
+# Controls metrics collection and tracing exports.
+#
+# Pydantic model: ObservabilityConfig
+[observability]
+
+# Enable OpenTelemetry export (Phase 9 hook — deferred to post-v1.0).
+# When true, spans and metrics are exported to an OTEL-compatible backend.
+otel_export_enabled = false
+
+# Enable internal metrics collection (MetricsCollector).
+# Metrics are available via the event bus and SemantiscanAPI.get_metrics().
+metrics_enabled = true
+
+
+# -----------------------------------------------------------------------------
+# [enrichment]  —  Enrichment pipeline configuration (§70.5, Phase 10)
+# -----------------------------------------------------------------------------
+# Controls the background enrichment framework that annotates MetaStore
+# entities with parser-derived, git-derived, and LLM-derived facts.
+#
+# Enrichers run in a background loop (or on-demand via CLI) and process
+# entities in batches.
+#
+# Pydantic model: EnrichmentAppConfig
+# Standalone dataclass: semantiscan.metastore.enrichment.config.EnrichmentConfig
+[enrichment]
+
+# Master switch — enable enrichment framework.
+enabled = true
+
+# Background polling interval in seconds.
+# The enrichment loop checks for un-enriched entities every N seconds.
+poll_interval_seconds = 5.0
+
+# Number of entities to process per enrichment batch.
+batch_size = 50
+
+# Maximum retries per enrichment item before marking as failed.
+max_retries = 3
+
+# Delay between retries in seconds.
+retry_delay_seconds = 1.0
+
+# Skip items that persistently fail after max_retries.
+# If false, failed items are retried indefinitely.
+skip_on_persistent_failure = true
+
+# LLM provider key (from [llm.providers]) for LLM-based enrichers
+# (e.g., LLMSummarizerEnricher).
+# llm_provider_key =
+
+# LLM model name for LLM-based enrichers.
+# llm_model =
+
+
+# -----------------------------------------------------------------------------
+# [sota]  —  SOTA retrieval pipeline configuration (§40.3, Phase 13)
+# -----------------------------------------------------------------------------
+# Controls the SOTA (State-Of-The-Art) retrieval pipeline that combines
+# four axes of filtering/expansion:
+#   S — Semantic (base retrieval strategy)
+#   O — Ontological (graph expansion)
+#   T — Temporal (as_of time-gated filtering)
+#   A — Authorization (actor-based ACL filtering)
+#
+# Pydantic model: SOTAPipelineConfig
+# Standalone dataclass: semantiscan.retrieval.sota.SOTAConfig
+[sota]
+
+# Base retrieval strategy used for the S axis.
+# One of: "dense", "sparse", "hybrid", "hyde", "multi_query"
+base_strategy = "hybrid"
+
+# Over-fetch multiplier.  Fetch top_k * multiplier results from the
+# base strategy, then filter down to top_k after O/T/A axes.
+initial_k_multiplier = 3
+
+# Enable T axis — temporal filtering via MetaStore facts.
+# When true, results are filtered against the as_of timestamp.
+temporal_enabled = true
+
+# Enable A axis — authorization filtering via MetaStore ACLs.
+# When true, results are filtered by the actor_id's permissions.
+auth_enabled = true
+
+# Enable post-SOTA reranking.
+# When true, filtered results are reranked before returning.
+rerank = false
+
+# Reranker model name (e.g., "cohere-rerank-v3").
+# Required when rerank = true.
+# rerank_model =
+
+
 # =============================================================================
 # Environment variable overrides
 # =============================================================================

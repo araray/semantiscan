@@ -1,6 +1,6 @@
 # semantiscan/exceptions.py
 """
-Custom exception hierarchy for semantiscan.
+Custom exception hierarchy for semantiscan (§212.1-212.3).
 
 All semantiscan-specific exceptions inherit from SemantiscanError,
 which itself inherits from Exception. This allows callers to catch
@@ -23,10 +23,27 @@ Exception hierarchy:
     ├── LLMError                 -- LLM call failures
     ├── IndexingError            -- Indexing pipeline failures
     │   └── IncrementalStateError
-    └── TemplateError            -- Prompt template failures
+    ├── TemplateError            -- Prompt template failures
+    ├── MetadataStoreError       -- MetaStore v2 operation failures
+    │   ├── EntityNotFoundError
+    │   ├── NamespaceConflictError
+    │   └── MigrationError
+    ├── CognitiveMemoryError     -- Cognitive memory failures (alias: MemoryError_)
+    │   ├── MemoryCapacityError
+    │   └── ConsolidationError
+    ├── GraphError               -- Graph operation failures
+    │   ├── GraphConnectionError
+    │   └── CyclicDependencyError
+    ├── MCPError                 -- MCP server/tool failures
+    │   ├── MCPToolExecutionError
+    │   └── MCPTransportError
+    ├── EvaluationError          -- Evaluation/benchmark failures
+    └── GitIngestionError        -- Git-specific ingestion failures
 
 References:
-    - SEMANTISCAN_SPECIFICATION.md Section 4 (Module Structure)
+    - §212.1 Exception Tree
+    - §212.2 Error Code Registry
+    - §212.3 v1.0 Exception Additions
 """
 
 from __future__ import annotations
@@ -357,3 +374,307 @@ class TemplateError(SemantiscanError):
     """
 
     pass
+
+
+# =============================================================================
+# METADATA STORE ERRORS (§212.1, Phase 7A+)
+# =============================================================================
+
+
+class MetadataStoreError(SemantiscanError):
+    """Raised when MetaStore v2 operations fail.
+
+    Covers CRUD, migration, and namespace resolution failures
+    in the MetaStore subsystem.
+
+    Default code: ``METASTORE_ERROR``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "METASTORE_ERROR")
+        super().__init__(message, **kwargs)
+
+
+class EntityNotFoundError(MetadataStoreError):
+    """Raised when an entity lookup returns no results.
+
+    Args:
+        entity_id: The entity ID that was not found.
+
+    Default code: ``ENTITY_NOT_FOUND``
+    """
+
+    def __init__(self, entity_id: str, **kwargs: Any) -> None:
+        super().__init__(
+            f"Entity not found: {entity_id!r}",
+            code="ENTITY_NOT_FOUND",
+            details={"entity_id": entity_id, **(kwargs.pop("details", None) or {})},
+            **kwargs,
+        )
+        self.entity_id = entity_id
+
+
+class NamespaceConflictError(MetadataStoreError):
+    """Raised when namespace resolution encounters conflicting facts.
+
+    Args:
+        entity_id: The entity with conflicting facts.
+        key: The fact key that conflicts.
+        namespaces: The namespaces that conflict.
+
+    Default code: ``NAMESPACE_CONFLICT``
+    """
+
+    def __init__(
+        self,
+        entity_id: str,
+        key: str | None = None,
+        namespaces: list[str] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        parts = [f"Namespace conflict for entity {entity_id!r}"]
+        if key:
+            parts.append(f"key={key!r}")
+        if namespaces:
+            parts.append(f"namespaces={namespaces!r}")
+        super().__init__(
+            ", ".join(parts),
+            code="NAMESPACE_CONFLICT",
+            details={
+                "entity_id": entity_id,
+                "key": key,
+                "namespaces": namespaces,
+                **(kwargs.pop("details", None) or {}),
+            },
+            **kwargs,
+        )
+        self.entity_id = entity_id
+        self.key = key
+        self.namespaces = namespaces
+
+
+class MigrationError(MetadataStoreError):
+    """Raised when a MetaStore schema migration fails.
+
+    Args:
+        migration_id: Identifier of the failed migration (e.g., ``"0001_init"``).
+
+    Default code: ``MIGRATION_ERROR``
+    """
+
+    def __init__(self, migration_id: str, **kwargs: Any) -> None:
+        super().__init__(
+            f"Migration failed: {migration_id!r}",
+            code="MIGRATION_ERROR",
+            details={"migration_id": migration_id, **(kwargs.pop("details", None) or {})},
+            **kwargs,
+        )
+        self.migration_id = migration_id
+
+
+# =============================================================================
+# COGNITIVE MEMORY ERRORS (§212.1, Phase 7C)
+# =============================================================================
+
+
+class CognitiveMemoryError(SemantiscanError):
+    """Raised when cognitive memory operations fail.
+
+    Covers working/core/episodic/semantic tier failures,
+    consolidation errors, and memory service lifecycle issues.
+
+    Default code: ``MEMORY_ERROR``
+
+    Note:
+        Named ``CognitiveMemoryError`` to avoid shadowing Python's
+        built-in ``MemoryError``.  Aliased as ``MemoryError`` in
+        this module's namespace for spec compliance (§212.1).
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "MEMORY_ERROR")
+        super().__init__(message, **kwargs)
+
+
+# Spec §212.1 alias — callers can use either name.
+MemoryError_ = CognitiveMemoryError  # noqa: N818  (intentional alias)
+
+
+class MemoryCapacityError(CognitiveMemoryError):
+    """Raised when a memory tier exceeds its capacity.
+
+    Args:
+        tier: The tier that overflowed (e.g., ``"working"``, ``"core"``).
+        current: Current item count.
+        limit: Maximum allowed item count.
+
+    Default code: ``MEMORY_CAPACITY``
+    """
+
+    def __init__(
+        self,
+        tier: str,
+        current: int | None = None,
+        limit: int | None = None,
+        **kwargs: Any,
+    ) -> None:
+        parts = [f"Memory tier {tier!r} capacity exceeded"]
+        if current is not None and limit is not None:
+            parts.append(f"({current}/{limit})")
+        super().__init__(
+            " ".join(parts),
+            code="MEMORY_CAPACITY",
+            details={
+                "tier": tier,
+                "current": current,
+                "limit": limit,
+                **(kwargs.pop("details", None) or {}),
+            },
+            **kwargs,
+        )
+        self.tier = tier
+
+
+class ConsolidationError(CognitiveMemoryError):
+    """Raised when the memory consolidation pipeline fails.
+
+    Default code: ``CONSOLIDATION_ERROR``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "CONSOLIDATION_ERROR")
+        super().__init__(message, **kwargs)
+
+
+# =============================================================================
+# GRAPH ERRORS (§212.1, Phase 9A)
+# =============================================================================
+
+
+class GraphError(SemantiscanError):
+    """Raised when graph operations fail.
+
+    Covers ArangoDB adapter failures, traversal errors, and
+    graph construction issues.
+
+    Default code: ``GRAPH_ERROR``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "GRAPH_ERROR")
+        super().__init__(message, **kwargs)
+
+
+class GraphConnectionError(GraphError):
+    """Raised when the graph backend (ArangoDB) is unreachable.
+
+    Default code: ``GRAPH_CONNECTION``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "GRAPH_CONNECTION")
+        super().__init__(message, **kwargs)
+
+
+class CyclicDependencyError(GraphError):
+    """Raised when an illegal cycle is detected in the dependency graph.
+
+    Args:
+        cycle: The detected cycle as a list of node IDs.
+
+    Default code: ``CYCLIC_DEPENDENCY``
+    """
+
+    def __init__(
+        self,
+        cycle: list[str] | None = None,
+        message: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        msg = message or "Cyclic dependency detected"
+        if cycle:
+            msg += f": {' -> '.join(cycle)}"
+        super().__init__(
+            msg,
+            code="CYCLIC_DEPENDENCY",
+            details={"cycle": cycle, **(kwargs.pop("details", None) or {})},
+            **kwargs,
+        )
+        self.cycle = cycle
+
+
+# =============================================================================
+# MCP ERRORS (§212.1, Phase 8)
+# =============================================================================
+
+
+class MCPError(SemantiscanError):
+    """Raised when MCP server or tool operations fail.
+
+    Default code: ``MCP_ERROR``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "MCP_ERROR")
+        super().__init__(message, **kwargs)
+
+
+class MCPToolExecutionError(MCPError):
+    """Raised when an MCP tool execution fails.
+
+    Not to be confused with ``mcp_server.errors.MCPToolError`` which is
+    a frozen dataclass for MCP-protocol error payloads.  This is the
+    *exception* form for internal raise/catch patterns.
+
+    Default code: ``MCP_TOOL_ERROR``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "MCP_TOOL_ERROR")
+        super().__init__(message, **kwargs)
+
+
+class MCPTransportError(MCPError):
+    """Raised when MCP transport (stdio/SSE) fails.
+
+    Default code: ``MCP_TRANSPORT_ERROR``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "MCP_TRANSPORT_ERROR")
+        super().__init__(message, **kwargs)
+
+
+# =============================================================================
+# EVALUATION ERRORS (§212.1, Phase 5)
+# =============================================================================
+
+
+class EvaluationError(SemantiscanError):
+    """Raised when evaluation or benchmark operations fail.
+
+    Default code: ``EVALUATION_ERROR``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "EVALUATION_ERROR")
+        super().__init__(message, **kwargs)
+
+
+# =============================================================================
+# GIT INGESTION ERRORS (§212.1)
+# =============================================================================
+
+
+class GitIngestionError(SemantiscanError):
+    """Raised when git-specific ingestion operations fail.
+
+    Covers git clone/fetch failures, commit parsing errors, and
+    git-annotated metadata extraction issues.
+
+    Default code: ``GIT_INGESTION_ERROR``
+    """
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        kwargs.setdefault("code", "GIT_INGESTION_ERROR")
+        super().__init__(message, **kwargs)

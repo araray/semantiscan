@@ -112,6 +112,12 @@ class TestDefaultConfig:
             "graph",
             "ingestion",
             "output",
+            "memory",
+            "mcp",
+            "evaluation",
+            "observability",
+            "enrichment",
+            "sota",
         }
         assert expected_sections == set(default_config.keys())
 

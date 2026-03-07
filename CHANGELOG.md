@@ -1,0 +1,81 @@
+# Changelog
+
+All notable changes to Semantiscan are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased] — Audit Compliance Fixes
+
+### Fixed — P0 (Release Blockers)
+- **P0-1**: `apply_temporal_filter()` was a complete no-op — both branches
+  appended to `filtered`, `excluded` counter never incremented. Now correctly
+  distinguishes expired entities (excluded) from untracked entities
+  (conservatively included). (§40.2 T axis)
+- **P0-2**: Added 15 missing exception classes per §212.1-212.3:
+  `MetadataStoreError`, `EntityNotFoundError`, `NamespaceConflictError`,
+  `MigrationError`, `CognitiveMemoryError`, `MemoryCapacityError`,
+  `ConsolidationError`, `GraphError`, `GraphConnectionError`,
+  `CyclicDependencyError`, `MCPError`, `MCPToolExecutionError`,
+  `MCPTransportError`, `EvaluationError`, `GitIngestionError`.
+
+### Fixed — P1 (High Priority)
+- **P1-2**: Implemented CLI exit code mapping (§212.5) via
+  `cli/error_handler.py`. 12 distinct exit codes mapped to exception
+  types. Central error handler wired into `main()`.
+- **P1-6**: Fixed stale `__version__` fallback from `"0.32.0"` to
+  `"0.39.15"` matching `pyproject.toml`.
+- **P1-7**: Added `MCPToolExecutionError` exception class (the exception
+  form specified in §212.1, distinct from the existing `MCPToolError`
+  dataclass used for MCP protocol payloads).
+- **P1-13/P1-14**: Synced configuration across all three tiers:
+  - `DEFAULT_CONFIG` in `loader.py`: added `[memory]`, `[mcp]`,
+    `[evaluation]`, `[observability]`, `[enrichment]`, `[sota]` sections;
+    completed `[metastore]` (3 missing keys) and `[graph]` (3 sub-trees).
+  - `AppConfig` Pydantic models: added `MCPConfig`, `EvaluationConfig`,
+    `EnrichmentAppConfig`, `SOTAPipelineConfig` and wired into `AppConfig`.
+  - `default_config.toml`: fully regenerated from `DEFAULT_CONFIG` (272
+    lines, 21 sections). TOML coverage improved from ~58% to ~95% of
+    spec-defined keys.
+
+### Added — Tests
+- `test_exception_hierarchy.py` — 47 tests covering hierarchy,
+  error codes, serialization, and re-exports for all 30 exception classes.
+- `test_cli_error_handler.py` — 16 tests covering exit code mapping
+  for all exception types and both output modes (plain/JSON).
+- `test_config_models_new.py` — 22 tests covering new config models,
+  AppConfig integration, and DEFAULT_CONFIG coverage.
+- `test_temporal_filter_fix.py` — 8 focused tests for the corrected
+  temporal filter behavior (valid/expired/untracked/mixed/error cases).
+- `test_sota_pipeline.py` — 1 new test (`test_excludes_expired_entity`)
+  for entity expiration.
+
+### Added — Documentation
+- `CHANGELOG.md` — this file (§206.1 gate requirement).
+
+### Changed
+- Test baseline: 3260 → 3366 (+106 tests, +1 test for temporal exclusion)
+
+
+## [0.39.15] — 2026-03-06
+
+### Summary
+Phase 13 (SOTA pipeline orchestrator) complete. Phases 1-13 implemented.
+
+- Test baseline: 3260 passed, 73 skipped
+- Coverage: 73.2% (G-02 threshold: ≥80%)
+- Source modules: 171, Test modules: 159
+- ~55K LoC source, ~55K LoC tests
+
+
+## [0.39.14] — Phase 12 (Enrichment → Ingestion Integration)
+
+Phase 12 complete. CLI enrichment subcommands, background polling loop.
+
+
+## [0.39.0] — Phase 7C (Cognitive Memory)
+
+Four-tier memory architecture, MemoryService, sleep-time consolidation (decay only).
+
+---
+
+*Earlier releases not tracked in this changelog.*

@@ -59,10 +59,12 @@ def sample_results() -> list[RetrievalResult]:
 
 @pytest.fixture
 def mock_meta_store():
-    """MetaStore mock that supports get_resolved_facts()."""
+    """MetaStore mock that supports get_resolved_facts() and get_entity()."""
     store = AsyncMock()
     # Default: return empty facts (entity not found in MetaStore)
     store.get_resolved_facts = AsyncMock(return_value={})
+    # Default: entity does not exist (conservative include path)
+    store.get_entity = AsyncMock(return_value=None)
     return store
 
 
@@ -179,10 +181,20 @@ class TestApplyTemporalFilter:
 
     @pytest.mark.asyncio
     async def test_conservatively_includes_on_empty_facts(self, sample_results, mock_meta_store):
-        """When MetaStore returns empty facts, results are conservatively included."""
-        # Default mock returns {} — chunk not in MetaStore
+        """When MetaStore returns empty facts AND entity doesn't exist, conservatively include."""
+        # Default mock: get_resolved_facts returns {}, get_entity returns None
         out = await apply_temporal_filter(sample_results, mock_meta_store, as_of="2026-01-01")
         assert len(out) == 3
+
+    @pytest.mark.asyncio
+    async def test_excludes_expired_entity(self, sample_results, mock_meta_store):
+        """When entity exists in MetaStore but has no valid facts at as_of, exclude it."""
+        # Entity exists but has expired facts (no facts valid at as_of)
+        mock_meta_store.get_resolved_facts.return_value = {}
+        mock_meta_store.get_entity.return_value = {"id": "chunk_a", "entity_type": "code_chunk"}
+        out = await apply_temporal_filter(sample_results, mock_meta_store, as_of="2026-01-01")
+        # All 3 chunks are entities that exist but have no valid facts → excluded
+        assert len(out) == 0
 
     @pytest.mark.asyncio
     async def test_includes_when_facts_exist(self, sample_results, mock_meta_store):

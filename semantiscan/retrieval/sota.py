@@ -162,8 +162,27 @@ async def apply_temporal_filter(
                 if facts.get(result.chunk_id):
                     filtered.append(result)
                 else:
-                    # Entity may not exist in MetaStore; conservatively include
-                    filtered.append(result)
+                    # No facts at as_of.  Distinguish two cases:
+                    #   (a) Entity exists but has no valid facts at as_of
+                    #       → temporally expired → EXCLUDE
+                    #   (b) Entity does not exist in MetaStore at all
+                    #       → not tracked → conservatively INCLUDE
+                    entity_exists = False
+                    if hasattr(meta_store, "get_entity"):
+                        entity = await meta_store.get_entity(result.chunk_id)
+                        entity_exists = entity is not None
+
+                    if entity_exists:
+                        # Entity tracked but expired at as_of — exclude
+                        excluded += 1
+                        logger.debug(
+                            "Temporal filter: excluding %s (no valid facts at as_of=%s)",
+                            result.chunk_id,
+                            as_of,
+                        )
+                    else:
+                        # Entity not tracked in MetaStore — conservatively include
+                        filtered.append(result)
             else:
                 # MetaStore doesn't support resolved facts — include all
                 filtered.append(result)
@@ -179,7 +198,6 @@ async def apply_temporal_filter(
                 e,
             )
             filtered.append(result)
-            excluded = 0  # Reset — we included it
 
     if excluded > 0:
         logger.info(

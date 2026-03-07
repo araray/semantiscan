@@ -224,9 +224,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Controls the knowledge-graph metadata backend used for entity/fact/edge
     # storage and graph-enhanced retrieval.
     "metastore": {
+        "enabled": True,  # Master switch for MetaStore v2
         "backend": "sqlite",  # sqlite | postgres
         "sqlite_path": "~/.llmcore/metastore.db",  # SQLite DB path
         "postgres_url": None,  # PostgreSQL connection URL
+        "emit_events": True,  # Emit events to meta_events table
+        "auto_pid": True,  # Auto-compute persistent identifiers
     },
     # Knowledge graph configuration (§8.13, Phase 9 hooks)
     # Controls graph-enhanced retrieval features.  Graph is opt-in
@@ -236,6 +239,89 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "backend": "metadata_store",  # metadata_store | arangodb
         "arangodb_url": "",  # ArangoDB server URL (required if backend='arangodb')
         "arangodb_database": "semantiscan",  # ArangoDB database name
+        # Graph traversal parameters (§8.13)
+        "traversal": {
+            "max_depth": 2,  # Maximum traversal depth
+            "expansion_limit": 50,  # Maximum nodes expanded per traversal
+            "min_confidence": 0.0,  # Minimum edge confidence to traverse
+        },
+        # Community detection (§8.13)
+        "communities": {
+            "enabled": False,  # Enable community detection
+            "algorithm": "leiden",  # leiden | louvain
+            "resolution": 1.0,  # Resolution parameter for community detection
+            "min_community_size": 3,  # Minimum nodes per community
+            "summarize": True,  # Generate community summaries
+            "summary_provider_key": "",  # LLM provider for summaries
+            "refresh_interval_hours": 168,  # Re-detect communities every N hours
+        },
+        # Graph sync enricher (§8.13)
+        "sync": {
+            "mode": "event_driven",  # event_driven | polling
+            "poll_interval_seconds": 5.0,  # Poll interval if mode=polling
+            "max_batch_size": 100,  # Max edges per sync batch
+            "max_lag_events": 1000,  # Max event lag before forced sync
+        },
+    },
+    # Cognitive memory configuration (§8.12, Phase 7C)
+    # Controls the four-tier memory system: working → core → episodic → semantic.
+    "memory": {
+        "enabled": False,  # Master switch for cognitive memory
+        "working_memory_size": 50,  # Max items in working memory
+        "importance_threshold": 0.3,  # Min importance score to persist
+        "decay_rate": 0.01,  # Temporal decay rate for memory items
+        "consolidation_interval": 86400,  # Seconds between consolidation sweeps
+        "collection_prefix": "mem_",  # Vector collection prefix for memory tiers
+        "default_tenant": "default",  # Default tenant for memory operations
+        "default_workspace": "default",  # Default workspace
+    },
+    # MCP server configuration (§8.14, Phase 8)
+    # Controls the Model Context Protocol server for agent integration.
+    "mcp": {
+        "enabled": False,  # Enable MCP server
+        "transport": "stdio",  # stdio | sse
+        "port": 8765,  # SSE transport bind port
+        "name": "semantiscan",  # Server name in MCP handshake
+        "version": "1.0.0",  # Server version reported in handshake
+        "max_results_per_tool": 20,  # Default pagination limit
+        "enable_memory_tools": True,  # Expose memory tools
+    },
+    # Evaluation and benchmarking configuration (§8.15, Phase 5)
+    "evaluation": {
+        "enabled": True,  # Enable evaluation subsystem
+        "collection": "default",  # Collection to evaluate
+        "run_benchmarks": True,  # Include IR benchmarks
+        "run_ragas": True,  # Include RAGAS evaluation
+        "run_chunk_quality": True,  # Include chunk quality assessment
+        "chunk_sample_size": 50,  # Number of chunks to sample
+        "chunk_quality_min": 0.4,  # Minimum chunk quality score
+        "ragas_faithfulness_min": 0.5,  # RAGAS faithfulness threshold
+        "ragas_relevance_min": 0.5,  # RAGAS relevance threshold
+    },
+    # Observability configuration (§188.8, Phase 9A)
+    "observability": {
+        "otel_export_enabled": False,  # Enable OpenTelemetry export (deferred)
+        "metrics_enabled": True,  # Enable internal metrics collection
+    },
+    # Enrichment pipeline configuration (§70.5, Phase 10)
+    "enrichment": {
+        "enabled": True,  # Enable enrichment framework
+        "poll_interval_seconds": 5.0,  # Background polling interval
+        "batch_size": 50,  # Entities per enrichment batch
+        "max_retries": 3,  # Retries per enrichment item
+        "retry_delay_seconds": 1.0,  # Delay between retries
+        "skip_on_persistent_failure": True,  # Skip items that persistently fail
+        "llm_provider_key": None,  # LLM provider for LLM-based enrichers
+        "llm_model": None,  # LLM model for LLM-based enrichers
+    },
+    # SOTA retrieval pipeline configuration (§40.3, Phase 13)
+    "sota": {
+        "base_strategy": "hybrid",  # Base retrieval strategy
+        "initial_k_multiplier": 3,  # Fetch K*multiplier, then filter
+        "temporal_enabled": True,  # Enable T-axis temporal filtering
+        "auth_enabled": True,  # Enable A-axis auth filtering
+        "rerank": False,  # Enable post-SOTA reranking
+        "rerank_model": None,  # Reranker model name
     },
 }
 
