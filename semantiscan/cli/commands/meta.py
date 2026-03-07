@@ -29,11 +29,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
+import logging
 from pathlib import Path
 from typing import Any
 
 import click
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # HELPERS
@@ -971,10 +973,10 @@ async def _enrichment_watch(ctx, poll_interval):
         if manager:
             try:
                 await manager.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Error closing enrichment manager: %s", exc)
         if store:
             try:
                 await store.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Error closing store: %s", exc)

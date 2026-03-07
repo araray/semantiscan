@@ -115,7 +115,9 @@ rerank = false
 
 # Enable hybrid (vector + BM25 keyword) search.
 # AppConfig alias: enable_hybrid_search
-hybrid_search = true
+# NOTE: Must be consistent with `strategy` below.
+# Set to true when strategy = "hybrid".
+hybrid_search = false
 
 # Weight for BM25 keyword component in hybrid search [0.0–1.0].
 bm25_weight = 0.3
@@ -278,13 +280,16 @@ retry_delay = 1.0
 # AppConfig alias: type
 backend = "chromadb"
 
-# Directory for persistent vector storage (null = ephemeral).
-persist_directory = ""
+# Directory for persistent vector storage.
+# Uncomment and set a path for persistence; omit or leave commented for ephemeral.
+# persist_directory = "/path/to/data"
 
 # Default collection name for storing chunks.
 collection_name = "semantiscan"
 
 # Use in-memory storage (no disk persistence).
+# WARNING: Data is lost on restart. Set to false and configure
+# persist_directory above for production deployments.
 in_memory = true
 
 # --- AppConfig-only storage/database fields ---

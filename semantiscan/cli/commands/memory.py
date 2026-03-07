@@ -30,11 +30,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Any
 
 import click
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # HELPERS
@@ -373,8 +376,8 @@ def memory_show(ctx, entity_id, history, links, as_json):
                     edges = await svc._meta_store.get_edges(src_entity_id=item.entity_id)
                     incoming = await svc._meta_store.get_edges(dst_entity_id=item.entity_id)
                     edge_data = list(edges) + list(incoming)
-                except Exception:
-                    pass  # edges optional
+                except Exception as exc:
+                    logger.debug("Edge retrieval failed (optional): %s", exc)
             return item, edge_data
         finally:
             if hasattr(svc, "_meta_store"):

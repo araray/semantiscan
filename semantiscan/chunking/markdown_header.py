@@ -33,7 +33,6 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass
-from typing import Optional
 
 from ..models.chunks import ChunkMetadata, ProcessedChunk
 

@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from ..errors import entity_not_found
 
 if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
@@ -69,7 +68,7 @@ def register_graph_tools(
                     depth=depth,
                     limit=limit,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("metadata_traverse failed for %s: %s", entity_uri, exc)
 
         return results

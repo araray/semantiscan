@@ -124,7 +124,7 @@ class TestMemoryAdd:
         item = MemoryItem(text="Test event emission")
         await memory_service.add(item)
 
-        events = await meta_store.get_events(event_type="MEMORY_ADDED")
+        events = await meta_store.get_events(event_type="memory_added")
         assert len(events) >= 1
         payload = events[-1]["payload"]
         assert payload["tier"] == "episodic"
@@ -230,7 +230,7 @@ class TestMemorySearch:
         await memory_service.add(MemoryItem(text="Searchable"))
         await memory_service.search(MemoryQuery(text="memory_item"))
 
-        events = await meta_store.get_events(event_type="MEMORY_SEARCHED")
+        events = await meta_store.get_events(event_type="memory_searched")
         assert len(events) >= 1
 
     @pytest.mark.asyncio
@@ -281,7 +281,7 @@ class TestMemoryForget:
         result = await memory_service.add(item)
         await memory_service.forget(result.entity_id)
 
-        events = await meta_store.get_events(event_type="MEMORY_FORGOTTEN")
+        events = await meta_store.get_events(event_type="memory_forgotten")
         assert len(events) >= 1
 
     @pytest.mark.asyncio
@@ -393,7 +393,7 @@ class TestMemoryImportance:
         )
         await memory_service.update_importance(item.entity_id, 0.8)
 
-        events = await meta_store.get_events(event_type="MEMORY_IMPORTANCE_UPDATED")
+        events = await meta_store.get_events(event_type="memory_importance_updated")
         assert len(events) >= 1
 
 
@@ -415,7 +415,7 @@ class TestMemoryConsolidate:
         await memory_service.add(MemoryItem(text="Consolidatable"))
         await memory_service.consolidate()
 
-        events = await meta_store.get_events(event_type="MEMORY_CONSOLIDATED")
+        events = await meta_store.get_events(event_type="memory_consolidated")
         assert len(events) >= 1
 
 

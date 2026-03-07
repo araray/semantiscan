@@ -281,12 +281,14 @@ async def apply_auth_filter(
             filtered.append(result)
 
         except Exception as e:
-            logger.debug(
-                "Auth filter check failed for %s: %s",
+            logger.warning(
+                "Auth filter check failed for %s (fail-open): %s",
                 result.chunk_id,
                 e,
             )
-            # On error, conservatively include (fail-open for retrieval)
+            # On error, conservatively include (fail-open for retrieval).
+            # NOTE: For strict-security deployments, callers should
+            # catch errors at the pipeline level and fail-closed.
             filtered.append(result)
 
     if excluded > 0:

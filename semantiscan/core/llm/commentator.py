@@ -38,11 +38,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ...events import EventType, emit
-from ...exceptions import LLMError
 
 if TYPE_CHECKING:
     from ...protocols import LLMProtocol

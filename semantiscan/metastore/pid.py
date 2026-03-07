@@ -43,7 +43,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 

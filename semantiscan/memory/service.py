@@ -35,15 +35,14 @@ References:
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import time
 from datetime import datetime, timezone
 from typing import Any, Protocol, runtime_checkable
 
+from ..events import EventType
 from .models import (
     ConsolidationResult,
-    DecayUpdate,
     MemoryItem,
     MemoryKind,
     MemoryLink,
@@ -52,7 +51,6 @@ from .models import (
     MemorySearchResult,
     MemorySource,
     MemoryTier,
-    normalize_memory_text,
 )
 from .working import WorkingMemoryBuffer
 
@@ -315,7 +313,7 @@ class MemoryService:
                         ]
                     )
                     await self._meta.emit_event(
-                        "MEMORY_VECTOR_DESYNC",
+                        EventType.MEMORY_VECTOR_DESYNC,
                         {"entity_id": entity_id, "error": str(e)},
                         run_id=run_id,
                     )
@@ -327,7 +325,7 @@ class MemoryService:
             # Step 7: Event emission (§92.1)
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             await self._meta.emit_event(
-                "MEMORY_ADDED",
+                EventType.MEMORY_ADDED,
                 {
                     "entity_id": entity_id,
                     "kind": item.kind.value,
@@ -346,8 +344,8 @@ class MemoryService:
             # Best-effort finish run even on error
             try:
                 await self._meta.finish_run(run_id, notes="error during add")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to finish run %s on error: %s", run_id, exc)
             raise
 
         return item
@@ -501,14 +499,16 @@ class MemoryService:
             if r.item.entity_id:
                 try:
                     await self._bump_access(r.item.entity_id)
-                except Exception:
-                    pass  # Non-critical
+                except Exception as exc:
+                    logger.debug(
+                        "Non-critical: bump_access failed for %s: %s", r.item.entity_id, exc
+                    )
 
         elapsed_ms = int((time.monotonic() - t0) * 1000)
 
         # Emit search event (§92.1)
         await self._meta.emit_event(
-            "MEMORY_SEARCHED",
+            EventType.MEMORY_SEARCHED,
             {
                 "query_text": query.text[:100],
                 "strategy": strategy,
@@ -634,7 +634,7 @@ class MemoryService:
                         logger.warning("Vector delete failed for %s: %s", eid, e)
 
             await self._meta.emit_event(
-                "MEMORY_FORGOTTEN",
+                EventType.MEMORY_FORGOTTEN,
                 {
                     "entity_id": eid,
                     "hard": hard,
@@ -648,8 +648,8 @@ class MemoryService:
         except Exception:
             try:
                 await self._meta.finish_run(run_id, notes="error during forget")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to finish run %s on forget error: %s", run_id, exc)
             raise
 
     # ------------------------------------------------------------------
@@ -713,7 +713,7 @@ class MemoryService:
         )
 
         await self._meta.emit_event(
-            "MEMORY_IMPORTANCE_UPDATED",
+            EventType.MEMORY_IMPORTANCE_UPDATED,
             {
                 "entity_id": eid,
                 "old": old_importance,
@@ -839,7 +839,7 @@ class MemoryService:
             result.finished_at = datetime.now(timezone.utc)
 
             await self._meta.emit_event(
-                "MEMORY_CONSOLIDATED",
+                EventType.MEMORY_CONSOLIDATED,
                 {
                     "run_id": run_id,
                     "items_scanned": result.items_scanned,
@@ -856,8 +856,8 @@ class MemoryService:
             result.finished_at = datetime.now(timezone.utc)
             try:
                 await self._meta.finish_run(run_id, notes=f"error: {e}")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to finish consolidation run %s: %s", run_id, exc)
 
         return result
 

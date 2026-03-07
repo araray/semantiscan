@@ -9,6 +9,7 @@ Note: semantiscan no longer loads its own configuration files. Configuration
 is provided by the parent application (llmchat) via llmcore's unified config.
 """
 
+import logging
 import os
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -20,6 +21,8 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+_logger = logging.getLogger(__name__)
 
 
 # --- Helper to get default worker count ---
@@ -33,9 +36,9 @@ def get_default_worker_count() -> int:
         if cpu_count:
             # Default to slightly less than total cores, minimum 1
             return max(1, cpu_count - 1)
-    except Exception:
+    except Exception as exc:
         # Fallback if cpuinfo fails or os.cpu_count() is None
-        pass
+        _logger.debug("cpuinfo unavailable, using fallback worker count: %s", exc)
     return 2  # Sensible fallback default
 
 

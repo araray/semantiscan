@@ -35,11 +35,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable, Union
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -105,13 +104,28 @@ class EventType(str, Enum):
 
     # -- Memory events (§87, §204.3) ---
     MEMORY_ADDED = "memory_added"
+    MEMORY_SEARCHED = "memory_searched"
     MEMORY_FORGOTTEN = "memory_forgotten"
     MEMORY_CONSOLIDATED = "memory_consolidated"
+    MEMORY_IMPORTANCE_UPDATED = "memory_importance_updated"
+    MEMORY_VECTOR_DESYNC = "memory_vector_desync"
 
     # -- Consolidation events (§96, §204.3 — hooks for Phase 9) ---
     CONSOLIDATION_STARTED = "consolidation_started"
     CONSOLIDATION_COMPLETED = "consolidation_completed"
     CONSOLIDATION_FAILED = "consolidation_failed"
+
+    # -- MetaStore events (§212.3) ---
+    ENTITY_CREATED = "entity_created"
+    ENTITY_UPDATED = "entity_updated"
+    FACT_UPSERTED = "fact_upserted"
+    PATCH_APPLIED = "patch_applied"
+    MIGRATION_COMPLETED = "migration_completed"
+
+    # -- Enrichment events (Phase 10) ---
+    ENRICHMENT_STARTED = "enrichment_started"
+    ENRICHMENT_COMPLETED = "enrichment_completed"
+    ENRICHMENT_FAILED = "enrichment_failed"
 
     # -- Graph events (§104, §204.3 — hooks for Phase 9) ---
     GRAPH_TRAVERSE_COMPLETED = "graph_traverse_completed"

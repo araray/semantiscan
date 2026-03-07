@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from ..models.chunks import ProcessedChunk
 
 if TYPE_CHECKING:
-    from .base import ChunkerProtocol
+    pass
 
 logger = logging.getLogger(__name__)
 

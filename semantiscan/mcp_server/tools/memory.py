@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from ..errors import MCPToolError, entity_not_found
+from ..errors import MCPToolError
 
 if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP

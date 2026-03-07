@@ -734,8 +734,8 @@ class ArangoDBAdapter:
             )
             for row in cursor:
                 v_types[row["type"]] = row["cnt"]
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to query vertex type stats: %s", exc)
 
         # Count edges by rel_type
         e_types: dict[str, int] = {}
@@ -749,8 +749,8 @@ class ArangoDBAdapter:
             )
             for row in cursor:
                 e_types[row["type"]] = row["cnt"]
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to query edge type stats: %s", exc)
 
         return {
             "vertex_count": v_count,

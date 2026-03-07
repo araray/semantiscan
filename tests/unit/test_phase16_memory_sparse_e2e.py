@@ -644,7 +644,7 @@ class TestMemoryServiceSearchFiltering:
         # Verify event was emitted
         events = await meta_store.get_events(limit=10)
         event_types = [e.get("event_type", e.get("kind", "")) for e in events]
-        assert "MEMORY_SEARCHED" in event_types
+        assert "memory_searched" in event_types
 
 
 class TestMemoryServiceSearchWithVector:

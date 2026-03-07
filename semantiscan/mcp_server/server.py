@@ -127,8 +127,8 @@ class SemantiScanMCP:
                     "transport": self._config.get("transport", "stdio"),
                 },
             )
-        except Exception:
-            pass  # Event emission is fire-and-forget
+        except Exception as exc:
+            logger.debug("Event emission failed (fire-and-forget): %s", exc)
 
         logger.info(
             "SemantiScanMCP built: %d tools registered",

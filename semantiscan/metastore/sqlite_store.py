@@ -30,7 +30,7 @@ except ImportError:
 
 from .dialect import SqlDialect, decode_json, encode_json
 from .migrator import MetaStoreMigrator
-from .models import NAMESPACE_PRIORITY, namespace_priority
+from .models import namespace_priority
 from .protocol import MetaStoreProtocol
 
 logger = logging.getLogger(__name__)
@@ -683,8 +683,8 @@ class SqliteMetaStore(MetaStoreProtocol):
                 )
                 nk_to_id[nk_or_id] = eid
                 return eid
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Entity resolution by natural_key failed for '%s': %s", nk_or_id, exc)
             raise ValueError(f"Cannot resolve entity: {nk_or_id}")
 
         # 3. Insert facts
@@ -1013,8 +1013,8 @@ class SqliteMetaStore(MetaStoreProtocol):
                             }
                         ]
                     )
-                except Exception:
-                    pass  # Edge is informational; do not block resolution
+                except Exception as exc:
+                    logger.debug("Informational edge creation failed (non-blocking): %s", exc)
                 return matched_id
 
         # 4. Create new entity
