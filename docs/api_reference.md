@@ -1,6 +1,6 @@
 # SemantiscanAPI Reference
 
-> **Version:** 0.39.19 | **Spec:** §152–167
+> **Version:** 0.39.20 | **Spec:** §152–167
 
 The `SemantiscanAPI` class is the primary programmatic entry point to Semantiscan. It wraps all retrieval, indexing, memory, metadata, and graph operations behind a unified async interface.
 

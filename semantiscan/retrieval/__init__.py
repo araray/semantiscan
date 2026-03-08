@@ -27,7 +27,7 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 
 from ..protocols import EmbedderProtocol, LLMProtocol, VectorStoreProtocol
 from .base import RetrieverProtocol

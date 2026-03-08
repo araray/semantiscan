@@ -55,6 +55,46 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Changed
 - Test baseline: 3260 → 3366 (+106 tests, +1 test for temporal exclusion)
 
+### Fixed — P2 (Audit Session 6)
+- **P2-7**: `apply_auth_filter` now supports configurable fail-open/fail-closed
+  mode via `fail_closed` parameter. Fail-closed mode excludes results when ACL
+  checks error (strict security). Emits observability event on ACL errors.
+  Wired through `SOTAConfig.auth_fail_closed` and `SOTAPipelineConfig`.
+- **P2-1**: Standardized CLI error handling in `memory.py` — replaced
+  `sys.exit(1)` with `raise SystemExit(1)` (consistent with `meta.py`).
+  Removed unused `import sys`.
+- **P2-2**: Removed unused legacy `typing.Dict` and `typing.Optional` imports
+  from `retrieval/__init__.py`.
+- **P2-14**: Feature flags verified — all Phase 7+ capabilities have
+  `enabled=False` defaults: `graph.enabled`, `sota.enabled`, `mcp.enabled`,
+  `memory.enabled`, `graph.communities.enabled`, `observability.otel_export_enabled`.
+
+### Added — Config (Audit Session 6)
+- `GraphExpansionAppConfig` Pydantic model (§74.3) — mirrors standalone
+  `GraphExpansionConfig` dataclass. Nested under `GraphConfig.expansion`.
+- `graph.expansion` section in `DEFAULT_CONFIG` (7 keys: `max_seed_chunks`,
+  `max_depth`, `max_graph_results`, `edge_types`, `direction`,
+  `graph_score_decay`, `min_confidence`).
+- `[graph.expansion]` section in `config/default_config.toml`.
+- `sota.auth_fail_closed` in `DEFAULT_CONFIG`, `SOTAPipelineConfig`,
+  and `config/default_config.toml`.
+
+### Added — CI (Audit Session 6)
+- `.github/workflows/ci.yml` — per-PR pipeline: lint, security scan,
+  test + coverage (§209.2).
+- `.github/workflows/nightly.yml` — nightly full test matrix including
+  PostgreSQL/pgvector backend parity + phase gate check (§209.3).
+
+### Added — Tests (Audit Session 6)
+- `test_audit_session6.py` — 41 tests covering all S6 fixes:
+  fail-closed auth filter (8), SOTAConfig wiring (5),
+  GraphExpansionAppConfig (5), DEFAULT_CONFIG completeness (4),
+  feature flags (7), CLI standardization (3), typing imports (1),
+  CI definitions (5), reference TOML (3).
+
+Test baseline: 3841 → 3882 (+41 tests)
+Coverage: 80.0% (G-02 maintained)
+
 
 ## [0.39.15] — 2026-03-06
 

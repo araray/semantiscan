@@ -31,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -387,7 +386,7 @@ def memory_show(ctx, entity_id, history, links, as_json):
 
     if item is None:
         _echo_error(f"Memory not found: {entity_id}")
-        sys.exit(1)
+        raise SystemExit(1)
 
     if as_json:
         out = {
@@ -514,7 +513,7 @@ def memory_tag(ctx, entity_id, tags, as_json):
 
     if item is None:
         _echo_error(f"Memory not found: {entity_id}")
-        sys.exit(1)
+        raise SystemExit(1)
 
     if as_json:
         _echo_json({"entity_id": entity_id, "tags": new_tags})
@@ -656,7 +655,7 @@ def memory_forget(ctx, entity_id, reason, yes, as_json):
                 click.echo(f"  Reason: {reason}")
         else:
             _echo_error(f"Failed to forget memory: {entity_id}")
-            sys.exit(1)
+            raise SystemExit(1)
 
 
 # =============================================================================
@@ -803,7 +802,7 @@ def memory_import(ctx, file, workspace, dry_run, yes, as_json):
         for e in errors:
             _echo_error(e)
         if not items:
-            sys.exit(1)
+            raise SystemExit(1)
 
     if dry_run:
         click.echo(f"Dry run: {len(items)} valid items, {len(errors)} errors.")

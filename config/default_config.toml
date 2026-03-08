@@ -679,6 +679,30 @@ max_batch_size = 100
 max_lag_events = 1000
 
 
+[graph.expansion]
+
+# Maximum number of seed results to graph-expand.
+max_seed_chunks = 5
+
+# Graph traversal depth per seed chunk (1 = direct neighbors only).
+max_depth = 2
+
+# Cap on graph-expanded results appended to the result set.
+max_graph_results = 10
+
+# Edge types to follow during traversal.
+edge_types = ["DEFINES", "CALLS", "IMPORTS", "CONTAINS"]
+
+# Traversal direction: "outgoing" | "incoming" | "both".
+direction = "both"
+
+# Score multiplier per hop: expanded_score = seed.score × decay^depth.
+graph_score_decay = 0.7
+
+# Minimum edge confidence threshold to traverse.
+min_confidence = 0.5
+
+
 # -----------------------------------------------------------------------------
 # [memory]  —  Cognitive memory configuration (§8.12, Phase 7C)
 # -----------------------------------------------------------------------------
@@ -883,6 +907,11 @@ temporal_enabled = true
 # Enable A axis — authorization filtering via MetaStore ACLs.
 # When true, results are filtered by the actor_id's permissions.
 auth_enabled = true
+
+# Fail-closed mode for A-axis ACL checks (strict security).
+# When true, results are EXCLUDED if their ACL check errors.
+# When false (default), results are INCLUDED on error (fail-open).
+auth_fail_closed = false
 
 # Enable post-SOTA reranking.
 # When true, filtered results are reranked before returning.

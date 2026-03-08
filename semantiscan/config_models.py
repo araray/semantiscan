@@ -737,6 +737,54 @@ class GraphSyncConfig(BaseModel):
     )
 
 
+class GraphExpansionAppConfig(BaseModel):
+    """Graph expansion parameters (§74.3 [semantiscan.graph.expansion]).
+
+    Mirrors the standalone ``GraphExpansionConfig`` dataclass in
+    ``retrieval/graph_expansion.py`` to allow TOML-based configuration
+    through the centralized ``AppConfig``.
+    """
+
+    max_seed_chunks: int = Field(
+        default=5,
+        ge=1,
+        le=50,
+        description="Maximum seed results to graph-expand.",
+    )
+    max_depth: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description="Graph traversal depth per seed chunk.",
+    )
+    max_graph_results: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+        description="Cap on graph-expanded results appended.",
+    )
+    edge_types: list[str] = Field(
+        default_factory=lambda: ["DEFINES", "CALLS", "IMPORTS", "CONTAINS"],
+        description="Edge types to follow during traversal.",
+    )
+    direction: str = Field(
+        default="both",
+        description="Traversal direction: 'outgoing' | 'incoming' | 'both'.",
+    )
+    graph_score_decay: float = Field(
+        default=0.7,
+        ge=0.0,
+        le=1.0,
+        description="Score multiplier per hop (seed.score * decay^depth).",
+    )
+    min_confidence: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="Minimum edge confidence threshold.",
+    )
+
+
 class GraphConfig(BaseModel):
     """Knowledge graph configuration (§8.13, Phase 9).
 
@@ -767,6 +815,7 @@ class GraphConfig(BaseModel):
     traversal: GraphTraversalConfig = Field(default_factory=GraphTraversalConfig)
     communities: GraphCommunityConfig = Field(default_factory=GraphCommunityConfig)
     sync: GraphSyncConfig = Field(default_factory=GraphSyncConfig)
+    expansion: GraphExpansionAppConfig = Field(default_factory=GraphExpansionAppConfig)
 
 
 # --- Observability Config (§188.8, Phase 9 hook) ---
@@ -872,6 +921,13 @@ class SOTAPipelineConfig(BaseModel):
     initial_k_multiplier: int = Field(default=3, description="Fetch K*multiplier, then filter.")
     temporal_enabled: bool = Field(default=True, description="Enable T-axis temporal filtering.")
     auth_enabled: bool = Field(default=True, description="Enable A-axis auth filtering.")
+    auth_fail_closed: bool = Field(
+        default=False,
+        description=(
+            "If True, exclude results when ACL check errors (strict security). "
+            "If False (default), include results on error (fail-open)."
+        ),
+    )
     rerank: bool = Field(default=False, description="Enable post-SOTA reranking.")
     rerank_model: str | None = Field(default=None, description="Reranker model name.")
 

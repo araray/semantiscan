@@ -1,65 +1,137 @@
-# .github/workflows/nightly.yml
-# Nightly Pipeline — target: < 45 minutes
-# Spec ref: §209.2.2
+# =============================================================================
+# Semantiscan — Nightly Full Test Matrix (§209.3)
+# =============================================================================
+# Runs nightly with extended test matrix including PostgreSQL backend.
+#
+# References:
+#   - Spec §209: Roadmap Test Strategy
+#   - Spec §198: Backend Parity
+# =============================================================================
+
 name: Nightly
 
 on:
   schedule:
-    - cron: "30 3 * * *" # 03:30 UTC daily
-  workflow_dispatch: # Allow manual trigger
+    # 03:00 UTC daily
+    - cron: "0 3 * * *"
+  workflow_dispatch: {}
+
+env:
+  PYTHON_VERSION: "3.12"
 
 jobs:
-  full-suite:
+  test-sqlite:
+    name: Test (SQLite/ChromaDB)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev,mcp,arangodb]"
+          pip install aiosqlite chromadb
+      - name: Run full test suite
+        run: |
+          python -m pytest tests/ \
+            --cov=semantiscan \
+            --cov-report=json:coverage-sqlite.json \
+            -q --tb=short
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-sqlite
+          path: coverage-sqlite.json
+
+  test-postgres:
+    name: Test (PostgreSQL/pgvector)
     runs-on: ubuntu-latest
     services:
       postgres:
         image: pgvector/pgvector:pg16
         env:
-          POSTGRES_USER: semantiscan
-          POSTGRES_PASSWORD: testpass
           POSTGRES_DB: semantiscan_test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd="pg_isready -U test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      SEMANTISCAN_PG_URL: "postgresql://test:test@localhost:5432/semantiscan_test"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-          cache: pip
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Install dependencies
         run: |
           pip install -e ".[dev,mcp,arangodb]"
-          pip install aiosqlite asyncpg bandit
-
-      - name: Full test suite
-        run: pytest tests/ -x --timeout=600 -q
-
-      - name: Benchmark tests
-        run: pytest tests/ -k benchmark --timeout=1800 -q
-
-      - name: Coverage report
+          pip install asyncpg psycopg[binary]
+      - name: Run backend parity tests
         run: |
-          pytest tests/ -q --tb=no \
-            --cov=semantiscan --cov-report=json --cov-report=html \
-            --cov-fail-under=80
-      - name: Upload coverage
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: coverage-report
-          path: htmlcov/
+          python -m pytest tests/integration/test_backend_parity.py \
+            tests/integration/ \
+            -q --tb=short -v
 
-      - name: Security scan (bandit)
-        run: |
-          bandit -r semantiscan/ -c pyproject.toml -f json -o bandit-report.json
-      - name: Upload bandit report
-        uses: actions/upload-artifact@v4
-        if: always()
+  phase-gate:
+    name: Release Gate Check
+    needs: [test-sqlite, test-postgres]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          name: bandit-report
-          path: bandit-report.json
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev,mcp]"
+          pip install aiosqlite chromadb bandit[toml]
+      - name: Run tests with coverage
+        run: |
+          python -m pytest tests/ \
+            --cov=semantiscan \
+            --cov-report=json:coverage.json \
+            -q --tb=short 2>&1 | tee test-output.txt
+      - name: Gate validation
+        run: |
+          python -c "
+          import json, re, sys
+
+          # G-02: Coverage ≥ 80%
+          with open('coverage.json') as f:
+              cov = json.load(f)['totals']['percent_covered']
+
+          # G-01: Parse pass rate from test output
+          with open('test-output.txt') as f:
+              output = f.read()
+          m = re.search(r'(\d+) passed', output)
+          passed = int(m.group(1)) if m else 0
+          m = re.search(r'(\d+) failed', output)
+          failed = int(m.group(1)) if m else 0
+          total = passed + failed
+          rate = (passed / total * 100) if total else 0
+
+          print(f'G-01 Tests:    {rate:.1f}% pass rate ({passed}/{total})')
+          print(f'G-02 Coverage: {cov:.1f}%')
+
+          gates_passed = 0
+          gates_total = 2
+          if rate >= 95:
+              gates_passed += 1
+              print('  G-01: PASS')
+          else:
+              print(f'  G-01: FAIL ({rate:.1f}% < 95%)')
+          if cov >= 80:
+              gates_passed += 1
+              print('  G-02: PASS')
+          else:
+              print(f'  G-02: FAIL ({cov:.1f}% < 80%)')
+
+          print(f'\nGates: {gates_passed}/{gates_total} passed')
+          sys.exit(0 if gates_passed == gates_total else 1)
+          "

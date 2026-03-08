@@ -262,6 +262,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "max_batch_size": 100,  # Max edges per sync batch
             "max_lag_events": 1000,  # Max event lag before forced sync
         },
+        # Graph expansion for retrieval (§74.3)
+        "expansion": {
+            "max_seed_chunks": 5,  # Maximum seed results to graph-expand
+            "max_depth": 2,  # Graph traversal depth per seed chunk
+            "max_graph_results": 10,  # Cap on graph-expanded results
+            "edge_types": ["DEFINES", "CALLS", "IMPORTS", "CONTAINS"],
+            "direction": "both",  # outgoing | incoming | both
+            "graph_score_decay": 0.7,  # Score multiplier per hop
+            "min_confidence": 0.5,  # Minimum edge confidence threshold
+        },
     },
     # Cognitive memory configuration (§8.12, Phase 7C)
     # Controls the four-tier memory system: working → core → episodic → semantic.
@@ -321,6 +331,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "initial_k_multiplier": 3,  # Fetch K*multiplier, then filter
         "temporal_enabled": True,  # Enable T-axis temporal filtering
         "auth_enabled": True,  # Enable A-axis auth filtering
+        "auth_fail_closed": False,  # Fail-closed on ACL errors (strict security)
         "rerank": False,  # Enable post-SOTA reranking
         "rerank_model": None,  # Reranker model name
     },

@@ -81,6 +81,7 @@ class SOTAConfig:
     graph_expansion: GraphExpansionConfig = field(default_factory=GraphExpansionConfig)
     temporal_enabled: bool = True
     auth_enabled: bool = True
+    auth_fail_closed: bool = False
     rerank: bool = False
     rerank_model: str | None = None
 
@@ -107,6 +108,7 @@ class SOTAConfig:
             else GraphExpansionConfig(),
             temporal_enabled=cfg.get("temporal_enabled", True),
             auth_enabled=cfg.get("auth_enabled", True),
+            auth_fail_closed=cfg.get("auth_fail_closed", False),
             rerank=cfg.get("rerank", False),
             rerank_model=cfg.get("rerank_model"),
         )
@@ -221,6 +223,7 @@ async def apply_auth_filter(
     *,
     actor_id: str | None = None,
     workspace: str | None = None,
+    fail_closed: bool = False,
 ) -> list[RetrievalResult]:
     """Filter results by authorization facts (ACL) stored in MetaStore (§40.2 A axis).
 
@@ -232,11 +235,14 @@ async def apply_auth_filter(
     When ``meta_store`` is ``None``, returns results unchanged.
 
     Args:
-        results:     Current result list.
-        meta_store:  ``MetaStoreProtocol`` implementation (or ``None``).
-        actor_id:    The acting user/agent identifier (e.g., ``"user:alice"``).
-                     ``None`` means open access — no filtering applied.
-        workspace:   Optional workspace/tenant scope for multi-tenant ACL.
+        results:      Current result list.
+        meta_store:   ``MetaStoreProtocol`` implementation (or ``None``).
+        actor_id:     The acting user/agent identifier (e.g., ``"user:alice"``).
+                      ``None`` means open access — no filtering applied.
+        workspace:    Optional workspace/tenant scope for multi-tenant ACL.
+        fail_closed:  If ``True``, exclude results when ACL check errors
+                      (strict security mode).  If ``False`` (default), include
+                      results on error (fail-open, permissive).
 
     Returns:
         Filtered result list containing only authorized results.
@@ -281,15 +287,28 @@ async def apply_auth_filter(
             filtered.append(result)
 
         except Exception as e:
+            mode = "fail-closed" if fail_closed else "fail-open"
             logger.warning(
-                "Auth filter check failed for %s (fail-open): %s",
+                "Auth filter check failed for %s (%s): %s",
                 result.chunk_id,
+                mode,
                 e,
             )
-            # On error, conservatively include (fail-open for retrieval).
-            # NOTE: For strict-security deployments, callers should
-            # catch errors at the pipeline level and fail-closed.
-            filtered.append(result)
+            emit(
+                EventType.RETRIEVAL_COMPLETE,
+                data={
+                    "component": "auth_filter",
+                    "chunk_id": result.chunk_id,
+                    "error": str(e),
+                    "mode": mode,
+                },
+            )
+            if not fail_closed:
+                # Permissive: include result on error (default).
+                filtered.append(result)
+            else:
+                # Strict: exclude result on error.
+                excluded += 1
 
     if excluded > 0:
         logger.info(
@@ -473,6 +492,7 @@ async def sota_retrieve(
                 meta_store,
                 actor_id=actor_id,
                 workspace=workspace,
+                fail_closed=cfg.auth_fail_closed,
             )
             diagnostics["axes_counts"]["A_excluded"] = pre_count - len(results)
         except Exception as e:
