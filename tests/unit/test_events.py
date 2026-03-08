@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -98,7 +98,7 @@ class TestEvent:
     def test_creation_with_all_fields(self):
         from semantiscan.events import Event, EventType
 
-        ts = datetime(2025, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
+        ts = datetime(2025, 6, 15, 12, 0, 0, tzinfo=UTC)
         event = Event(
             event_type=EventType.RETRIEVAL_COMPLETE,
             timestamp=ts,
@@ -122,7 +122,7 @@ class TestEvent:
     def test_to_dict(self):
         from semantiscan.events import Event, EventType
 
-        ts = datetime(2025, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        ts = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
         event = Event(
             event_type=EventType.INDEX_STARTED,
             timestamp=ts,

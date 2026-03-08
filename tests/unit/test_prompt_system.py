@@ -25,9 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
-
-from semantiscan.prompts import PromptManager, TemplateError, get_builtin_vars
+from semantiscan.prompts import PromptManager, get_builtin_vars
 from semantiscan.prompts.manager import _safe_substitute
 
 # =========================================================================

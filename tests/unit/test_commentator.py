@@ -19,9 +19,8 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -75,7 +74,7 @@ class FakeGitContext:
     commit_sha: str = "abc12345"
     author: str = "Test Author"
     author_date: datetime = field(
-        default_factory=lambda: datetime(2025, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
+        default_factory=lambda: datetime(2025, 6, 15, 12, 0, 0, tzinfo=UTC)
     )
     message: str = "fix: resolve null pointer in auth module"
     file_path: str = "src/auth.py"
@@ -389,7 +388,6 @@ class TestCommitAnalyzer:
         assert llm.call_count == 2  # initial + 1 retry
 
     async def test_analyze_batch(self, analyzer):
-        from semantiscan.core.llm.commentator import CommentatorStats
 
         commits = [
             FakeGitContext(commit_sha="aaa11111", message="fix: typo"),

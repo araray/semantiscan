@@ -6,7 +6,6 @@ Verifies construction, defaults, serialization, and immutability
 of all graph models.
 """
 
-import pytest
 
 from semantiscan.graph.models import (
     CommunityInfo,

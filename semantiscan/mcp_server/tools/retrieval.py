@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 
 
 def register_retrieval_tools(
-    mcp: "FastMCP",
-    api: "SemantiscanAPI",
+    mcp: FastMCP,
+    api: SemantiscanAPI,
     config: dict[str, Any],
 ) -> None:
     """Register retrieval tools on the MCP server."""

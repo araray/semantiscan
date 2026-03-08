@@ -16,10 +16,6 @@ Backend: SQLite in-memory only (no PostgreSQL dependency).
 from __future__ import annotations
 
 import asyncio
-import json
-from typing import Any
-
-import pytest
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -401,7 +397,6 @@ class TestMetaAliasesCLI:
 
     def test_aliases_accepts_entity_key_argument(self):
         """The ``aliases`` command requires an ENTITY_KEY argument."""
-        import click
 
         from semantiscan.cli.commands.meta import meta_aliases
 

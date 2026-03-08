@@ -15,11 +15,8 @@ References:
 
 from __future__ import annotations
 
-import os
 import socket
 import warnings
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 

@@ -102,7 +102,7 @@ class TokenLevelEmbedderProtocol(Protocol):
     therefore do **not** satisfy this protocol.
     """
 
-    def tokenize(self, text: str) -> "TokenizationResult":
+    def tokenize(self, text: str) -> TokenizationResult:
         """Tokenize text and return token IDs with character offsets.
 
         Args:
@@ -118,7 +118,7 @@ class TokenLevelEmbedderProtocol(Protocol):
         text: str,
         *,
         max_length: int | None = None,
-    ) -> "TokenEmbeddingsResult":
+    ) -> TokenEmbeddingsResult:
         """Encode text and return per-token embeddings (last hidden state).
 
         Args:

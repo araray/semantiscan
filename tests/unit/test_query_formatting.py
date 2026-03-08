@@ -18,8 +18,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from semantiscan.pipelines.query_formatting import (
     format_error_response,
     format_response_json,

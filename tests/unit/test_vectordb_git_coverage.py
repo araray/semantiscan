@@ -8,7 +8,6 @@ Targets:
 """
 
 import subprocess
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -89,7 +88,6 @@ class TestClientFactory:
 
     def test_import(self):
         from semantiscan.core.vector_db.client_factory import (
-            VectorClientProtocol,
             create_vector_client,
         )
 

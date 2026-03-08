@@ -25,7 +25,6 @@ from semantiscan.exceptions import (
     EvaluationError,
     GitIngestionError,
     GraphConnectionError,
-    GraphError,
     IndexingError,
     LLMError,
     MCPError,

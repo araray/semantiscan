@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 
 
 def register_resources(
-    mcp: "FastMCP",
-    api: "SemantiscanAPI",
+    mcp: FastMCP,
+    api: SemantiscanAPI,
     config: dict[str, Any],
 ) -> None:
     """Register MCP resource endpoints.

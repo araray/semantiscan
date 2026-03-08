@@ -424,13 +424,13 @@ def memory_show(ctx, entity_id, history, links, as_json):
         )
         click.echo(f"│  Tags:       {', '.join(item.tags) if item.tags else '—'}")
         click.echo(f"│  Workspace:  {item.workspace_id}")
-        click.echo(f"│")
-        click.echo(f"│  Content:")
+        click.echo("│")
+        click.echo("│  Content:")
         for line in item.text.split("\n"):
             click.echo(f"│  {line}")
         if edges:
-            click.echo(f"│")
-            click.echo(f"│  Links:")
+            click.echo("│")
+            click.echo("│  Links:")
             for e in edges:
                 src = getattr(e, "src_entity_id", getattr(e, "src_id", "?"))
                 dst = getattr(e, "dst_entity_id", getattr(e, "dst_id", "?"))
@@ -439,7 +439,7 @@ def memory_show(ctx, entity_id, history, links, as_json):
                     click.echo(f"│  → {rel}  {dst}")
                 else:
                     click.echo(f"│  ← {rel}  {src}")
-        click.echo(f"└─")
+        click.echo("└─")
 
 
 # =============================================================================

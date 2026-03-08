@@ -50,7 +50,7 @@ class EnrichmentConfig:
     checkpoint_interval: int = 10
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "EnrichmentConfig":
+    def from_dict(cls, data: dict[str, Any]) -> EnrichmentConfig:
         """Create config from a dict, ignoring unknown keys.
 
         Args:

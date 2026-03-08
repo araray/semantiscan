@@ -245,8 +245,8 @@ def index_compact(ctx, collection):
 
         if not compacted:
             console.print(
-                f"[dim]No backend-specific compaction available for the current "
-                f"storage backend.  ChromaDB manages storage automatically.[/dim]"
+                "[dim]No backend-specific compaction available for the current "
+                "storage backend.  ChromaDB manages storage automatically.[/dim]"
             )
 
     asyncio.run(_compact())

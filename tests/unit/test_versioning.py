@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from semantiscan.indexing.versioning import (
-    DeduplicationResult,
     VersionManager,
     VersionSnapshot,
     content_hash,

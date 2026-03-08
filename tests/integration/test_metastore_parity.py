@@ -39,7 +39,8 @@ from __future__ import annotations
 
 import os
 import uuid
-from typing import Any, AsyncGenerator
+from collections.abc import AsyncGenerator
+from typing import Any
 
 import pytest
 import pytest_asyncio

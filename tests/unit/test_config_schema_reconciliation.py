@@ -102,7 +102,7 @@ class TestRuntimeKeyCompleteness:
                     missing.append(f"{section}.{key} ({src_file})")
 
         assert missing == [], (
-            f"Keys accessed at runtime via _cfg() but MISSING from DEFAULT_CONFIG:\n"
+            "Keys accessed at runtime via _cfg() but MISSING from DEFAULT_CONFIG:\n"
             + "\n".join(f"  - {m}" for m in missing)
         )
 
@@ -156,9 +156,6 @@ class TestDocumentedNameMappings:
         """Verify both sides of each rename still exist."""
         from semantiscan.config_models import (
             AppConfig,
-            DatabaseConfig,
-            MetadataStoreConfig,
-            RetrievalConfig,
         )
 
         # Verify DEFAULT_CONFIG side

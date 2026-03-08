@@ -12,7 +12,6 @@ Verifies that:
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path

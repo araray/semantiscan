@@ -8,13 +8,10 @@ Targets:
 """
 
 import json
-import logging
 import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-import toml
 import yaml
 
 from semantiscan.core.chunking.strategies.agnostic_strategy import (
@@ -29,7 +26,6 @@ from semantiscan.core.chunking.strategies.format_strategy import (
     chunk_yaml,
     format_strategy_map,
 )
-from semantiscan.models.chunks import Chunk
 
 # ────────────────────────────────────────────────────────────────
 # Agnostic Strategies

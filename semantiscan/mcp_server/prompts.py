@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 def register_prompts(
-    mcp: "FastMCP",
+    mcp: FastMCP,
     config: dict[str, Any],
 ) -> None:
     """Register MCP prompt templates."""

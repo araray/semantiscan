@@ -60,7 +60,7 @@ class SemantiScanMCP:
     def __init__(
         self,
         *,
-        api: "SemantiscanAPI",
+        api: SemantiscanAPI,
         config: dict[str, Any] | None = None,
         server_name: str = "SemantiScan",
     ) -> None:
@@ -76,7 +76,7 @@ class SemantiScanMCP:
         self._server_name = server_name
         self._mcp: FastMCP | None = None
 
-    def build(self) -> "FastMCP":
+    def build(self) -> FastMCP:
         """Construct and return the configured FastMCP instance.
 
         Registers all tools, resources, and prompts based on the

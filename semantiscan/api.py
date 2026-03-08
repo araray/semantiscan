@@ -1229,7 +1229,7 @@ class SemantiscanAPI:
         graph_store: Any | None = None,
         memory_service: Any | None = None,
         config: dict[str, Any] | None = None,
-    ) -> "SemantiscanAPI":
+    ) -> SemantiscanAPI:
         """Create a ``SemantiscanAPI`` from an llmcore instance.
 
         Convenience factory that extracts adapters from an initialised
@@ -1984,7 +1984,7 @@ class SemantiscanAPI:
 
         return result
 
-    async def __aenter__(self) -> "SemantiscanAPI":
+    async def __aenter__(self) -> SemantiscanAPI:
         """Support ``async with SemantiscanAPI(...) as api:``."""
         return self
 

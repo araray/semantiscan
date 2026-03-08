@@ -4,7 +4,6 @@
 Target: 0% → ~60% coverage (mock-heavy, covering init paths and get_embedding paths).
 """
 
-import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -94,7 +93,6 @@ class TestEmbeddingManagerInit:
             EmbeddingManager(config)
 
     def test_unsupported_provider(self):
-        from semantiscan.core.embedding.manager import EmbeddingManager
 
         # Provider validation happens in Pydantic, so constructing
         # an invalid config raises ValidationError

@@ -8,7 +8,7 @@ fields are correctly extracted from the storage backend's dict response.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 

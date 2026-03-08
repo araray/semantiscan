@@ -14,10 +14,6 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime, timezone
-from unittest.mock import MagicMock
-
-import pytest
 
 from semantiscan.events import Event, EventBus, EventType
 

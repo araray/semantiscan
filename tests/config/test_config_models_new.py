@@ -14,8 +14,6 @@ References:
 
 from __future__ import annotations
 
-import pytest
-
 from semantiscan.config_models import (
     AppConfig,
     EnrichmentAppConfig,

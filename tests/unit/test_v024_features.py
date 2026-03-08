@@ -410,7 +410,6 @@ class TestDeprecationWarnings:
 
 def _patch_ctx_adapters():
     """Return a dict of mock adapters for GlobalContext."""
-    from unittest.mock import MagicMock
 
     return {
         "embedder": MagicMock(),
@@ -424,7 +423,7 @@ class TestAskCLIWiring:
     """End-to-end verification that CLI args propagate to api.ask()."""
 
     def _invoke(self, args, query_result):
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import AsyncMock
 
         from click.testing import CliRunner
 
@@ -519,7 +518,7 @@ class TestIngestCLIWiring:
     """End-to-end verification that ingest CLI args are accepted."""
 
     def test_repo_name_accepted(self, tmp_path):
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import AsyncMock
 
         from click.testing import CliRunner
 
@@ -551,7 +550,7 @@ class TestIngestCLIWiring:
             assert result.exit_code == 0
 
     def test_contextual_accepted(self, tmp_path):
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import AsyncMock
 
         from click.testing import CliRunner
 
@@ -809,7 +808,7 @@ class TestModelsRetrievalShimRemoved:
 
     def test_canonical_models_still_available(self):
         """Canonical retrieval models in semantiscan.retrieval are unaffected."""
-        from semantiscan.models.queries import RetrievalBatch, RetrievalResult
+        from semantiscan.models.queries import RetrievalResult
 
         r = RetrievalResult(
             chunk_id="c1",

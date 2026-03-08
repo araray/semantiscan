@@ -12,9 +12,7 @@ These tests use mock backends to avoid external dependencies.
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 

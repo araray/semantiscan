@@ -708,7 +708,7 @@ async def _enrichment_status(ctx):
             if pending == 0:
                 status_str = "[green]up-to-date[/green]"
             else:
-                status_str = f"[yellow]behind[/yellow]    "
+                status_str = "[yellow]behind[/yellow]    "
 
             console.print(f"  {name:<24} {status_str}  {cp:<12} {pending:<9} {dl}")
 

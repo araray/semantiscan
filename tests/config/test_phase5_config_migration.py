@@ -16,7 +16,6 @@ Verifies that:
 
 from __future__ import annotations
 
-import os
 import warnings
 from copy import deepcopy
 from pathlib import Path

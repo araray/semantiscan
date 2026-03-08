@@ -19,8 +19,6 @@ References:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -549,7 +547,6 @@ class TestSentenceTransformerTokenEmbedder:
 
     def _make_mock_st_model(self, seq_length: int = 256, dim: int = 384):
         """Create a mock SentenceTransformer model."""
-        import unittest.mock as um
 
         mock_model = MagicMock()
         mock_model.max_seq_length = seq_length

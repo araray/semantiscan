@@ -4,7 +4,6 @@
 from unittest.mock import MagicMock
 
 import click
-import pytest
 from click.testing import CliRunner
 
 

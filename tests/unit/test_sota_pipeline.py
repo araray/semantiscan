@@ -15,10 +15,7 @@ Covers:
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-from dataclasses import dataclass, field
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -862,7 +859,6 @@ class TestAPIWiring:
     @pytest.mark.asyncio
     async def test_strategy_sota_dispatches_to_sota_retrieve(self):
         """strategy='sota' in api.retrieve() routes to sota_retrieve."""
-        from semantiscan.api import retrieve
 
         mock_storage = AsyncMock()
         mock_embedder = AsyncMock()

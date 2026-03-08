@@ -16,8 +16,6 @@ Spec references:
 
 from __future__ import annotations
 
-import asyncio
-from dataclasses import dataclass, field
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -25,8 +23,7 @@ import pytest
 
 from semantiscan.api import SemantiscanAPI
 from semantiscan.exceptions import ConfigurationError
-from semantiscan.models.collections import CollectionInfo
-from semantiscan.models.queries import QueryResult, RetrievalBatch, RetrievalResult
+from semantiscan.models.queries import QueryResult, RetrievalBatch
 
 # ---------------------------------------------------------------------------
 # Test doubles

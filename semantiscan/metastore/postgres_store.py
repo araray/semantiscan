@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 try:
@@ -47,7 +47,7 @@ def _utc_now() -> datetime:
     Unlike the SQLite driver (which returns ISO strings for TEXT columns),
     this must return a datetime instance, not a string.
     """
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _new_id() -> str:
@@ -385,7 +385,7 @@ class PostgresMetaStore(MetaStoreProtocol):
                         fact_list,
                         key=lambda f: (
                             namespace_priority(f.get("namespace", "default")),
-                            f.get("created_at") or datetime.min.replace(tzinfo=timezone.utc),
+                            f.get("created_at") or datetime.min.replace(tzinfo=UTC),
                         ),
                     )
                     resolved[key] = decode_json(best["value_json"])

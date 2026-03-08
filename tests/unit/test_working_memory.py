@@ -22,7 +22,7 @@ from semantiscan.memory.models import (
     MemoryTier,
     normalize_memory_text,
 )
-from semantiscan.memory.working import WorkingMemoryBuffer, WorkingMemoryItem
+from semantiscan.memory.working import WorkingMemoryBuffer
 
 # =============================================================================
 # WORKING MEMORY BUFFER

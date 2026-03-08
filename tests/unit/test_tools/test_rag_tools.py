@@ -14,7 +14,6 @@ import pytest
 
 from semantiscan.tools.rag_tools import (
     AGENT_RAG_TOOLS,
-    ToolDefinition,
     ToolExecutionResult,
     ToolParameter,
     execute_tool,
@@ -284,9 +283,6 @@ class TestToolsPackageImports:
         """All public symbols importable from semantiscan.tools."""
         from semantiscan.tools import (
             AGENT_RAG_TOOLS,
-            ToolDefinition,
-            ToolExecutionResult,
-            ToolParameter,
             execute_tool,
             get_anthropic_tools,
             get_openai_tools,

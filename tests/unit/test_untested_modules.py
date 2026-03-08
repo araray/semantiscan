@@ -13,11 +13,9 @@ References:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
-from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime
 
 import pytest
 
@@ -44,7 +42,7 @@ class TestEvent:
         """Event gets a UTC timestamp by default."""
         e = Event(event_type=EventType.CHUNK_CREATED)
         assert e.timestamp.tzinfo is not None
-        assert e.timestamp.tzinfo == timezone.utc
+        assert e.timestamp.tzinfo == UTC
 
     def test_immutable(self):
         """Event is frozen (immutable)."""

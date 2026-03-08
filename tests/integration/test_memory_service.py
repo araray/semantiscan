@@ -20,9 +20,6 @@ References:
 
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timedelta, timezone
-
 import pytest
 import pytest_asyncio
 
@@ -31,7 +28,6 @@ from semantiscan.memory.models import (
     MemoryKind,
     MemoryLink,
     MemoryQuery,
-    MemorySource,
     MemoryTier,
 )
 from semantiscan.memory.service import MemoryService

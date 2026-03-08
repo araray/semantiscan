@@ -137,7 +137,7 @@ def discover(query: str, skills: list[Skill] | None = None) -> list[dict[str, An
     ]
 
 
-def register_skills(mcp: "FastMCP", config: dict[str, Any]) -> None:
+def register_skills(mcp: FastMCP, config: dict[str, Any]) -> None:
     """Register the ``discover_skills`` tool on the MCP server.
 
     Args:

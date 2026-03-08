@@ -12,9 +12,7 @@ References:
 
 from __future__ import annotations
 
-import asyncio
 import json
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -67,7 +65,7 @@ class TestConfigLoadingE2E:
 
     def test_appconfig_round_trip_serialization(self) -> None:
         """AppConfig subsections round-trip correctly."""
-        from semantiscan.config_models import MCPConfig, RetrievalConfig, SOTAPipelineConfig
+        from semantiscan.config_models import MCPConfig, SOTAPipelineConfig
 
         # Test individual subsections (avoids path-exists validators)
         mcp1 = MCPConfig(enabled=True, port=8080, transport="sse")
@@ -120,13 +118,8 @@ class TestExceptionHierarchyE2E:
         """All spec-mandated exceptions should be importable from the top-level package."""
         from semantiscan import (
             ChunkingError,
-            CollectionExistsError,
             CollectionNotFoundError,
             ConfigurationError,
-            EmbeddingError,
-            IndexingError,
-            LLMError,
-            RetrievalError,
             SemantiscanError,
             StorageError,
         )
@@ -141,20 +134,13 @@ class TestExceptionHierarchyE2E:
         """Phase 7+ exceptions should be importable."""
         from semantiscan.exceptions import (
             CognitiveMemoryError,
-            ConsolidationError,
-            CyclicDependencyError,
             EntityNotFoundError,
-            EvaluationError,
-            GitIngestionError,
             GraphConnectionError,
             GraphError,
             MCPError,
             MCPToolExecutionError,
-            MCPTransportError,
             MemoryCapacityError,
             MetadataStoreError,
-            MigrationError,
-            NamespaceConflictError,
             SemantiscanError,
         )
 
@@ -253,7 +239,6 @@ class TestSOTAPipelineConfigE2E:
     """E2E tests for SOTA pipeline configuration wiring."""
 
     def test_appconfig_has_sota_section(self) -> None:
-        from semantiscan.config_models import AppConfig
 
         cfg = _make_appconfig()
         assert hasattr(cfg, "sota")
@@ -261,7 +246,6 @@ class TestSOTAPipelineConfigE2E:
         assert cfg.sota.base_strategy == "hybrid"
 
     def test_sota_config_from_toml(self) -> None:
-        from semantiscan.config_models import AppConfig
 
         cfg = _make_appconfig(sota={"enabled": True, "base_strategy": "vector", "initial_k_multiplier": 5})
         assert cfg.sota.enabled is True

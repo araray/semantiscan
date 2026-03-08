@@ -13,7 +13,7 @@ Validates fix for: noisy console output and KeyError: 0 in index list.
 import os
 import sys
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -41,7 +41,6 @@ class TestConfigureLogging:
         ctx = self._make_ctx(config_path="/av/conf/av_semantiscan.toml")
 
         with patch.dict("sys.modules", {"llmcore.logging_config": MagicMock()}) as _:
-            import importlib
 
             mock_module = MagicMock()
             mock_configure = MagicMock()

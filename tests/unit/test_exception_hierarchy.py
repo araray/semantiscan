@@ -16,33 +16,25 @@ from __future__ import annotations
 import pytest
 
 from semantiscan.exceptions import (
-    # Base
-    SemantiscanError,
     # Pre-existing (Phase 1)
     ChunkingError,
+    # NEW (§212.3)
+    CognitiveMemoryError,
     CollectionExistsError,
     CollectionNotFoundError,
     ConfigurationError,
-    DimensionMismatchError,
-    EmbeddingError,
-    IncrementalStateError,
-    IndexingError,
-    LLMError,
-    NoResultsError,
-    RetrievalError,
-    StorageConnectionError,
-    StorageError,
-    TemplateError,
-    UnsupportedLanguageError,
-    # NEW (§212.3)
-    CognitiveMemoryError,
     ConsolidationError,
     CyclicDependencyError,
+    DimensionMismatchError,
+    EmbeddingError,
     EntityNotFoundError,
     EvaluationError,
     GitIngestionError,
     GraphConnectionError,
     GraphError,
+    IncrementalStateError,
+    IndexingError,
+    LLMError,
     MCPError,
     MCPToolExecutionError,
     MCPTransportError,
@@ -50,8 +42,15 @@ from semantiscan.exceptions import (
     MetadataStoreError,
     MigrationError,
     NamespaceConflictError,
+    NoResultsError,
+    RetrievalError,
+    # Base
+    SemantiscanError,
+    StorageConnectionError,
+    StorageError,
+    TemplateError,
+    UnsupportedLanguageError,
 )
-
 
 # =========================================================================
 # Hierarchy validation

@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 
 
 def register_metastore_tools(
-    mcp: "FastMCP",
-    api: "SemantiscanAPI",
+    mcp: FastMCP,
+    api: SemantiscanAPI,
     config: dict[str, Any],
 ) -> None:
     """Register MetaStore tools on the MCP server."""

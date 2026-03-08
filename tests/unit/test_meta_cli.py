@@ -16,17 +16,10 @@ References:
 from __future__ import annotations
 
 import asyncio
-import json
-import os
-import tempfile
-from pathlib import Path
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
-
-from semantiscan.cli.commands.meta import meta_group
 
 # =============================================================================
 # FIXTURES

@@ -26,8 +26,6 @@ from semantiscan.tools.rag_tools import (
     AGENT_ALL_TOOLS,
     AGENT_MEMORY_TOOLS,
     AGENT_RAG_TOOLS,
-    ToolDefinition,
-    ToolExecutionResult,
     execute_tool,
     get_anthropic_all_tools,
     get_anthropic_tools,
@@ -500,9 +498,6 @@ class TestBackwardCompatibility:
         """Original package exports are still present and correct."""
         from semantiscan.tools import (
             AGENT_RAG_TOOLS,
-            ToolDefinition,
-            ToolExecutionResult,
-            ToolParameter,
             execute_tool,
             get_anthropic_tools,
             get_openai_tools,

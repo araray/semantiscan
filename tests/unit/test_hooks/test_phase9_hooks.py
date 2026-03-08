@@ -227,7 +227,6 @@ class TestObservabilityConfigHook:
         assert cfg.otel_export_enabled is True
 
     def test_in_app_config(self):
-        from semantiscan.config_models import AppConfig
 
         cfg = _make_app_config()
         assert hasattr(cfg, "observability")
@@ -255,7 +254,6 @@ class TestGraphConfigHook:
         assert cfg.backend == "metadata_store"
 
     def test_in_app_config(self):
-        from semantiscan.config_models import AppConfig
 
         cfg = _make_app_config()
         assert hasattr(cfg, "graph")

@@ -8,12 +8,9 @@ Targets:
   - cli/__init__.py (general CLI wiring)
 """
 
-import asyncio
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import click
-import pytest
 from click.testing import CliRunner
 
 # ────────────────────────────────────────────────────────────────
@@ -189,7 +186,6 @@ class TestCLIInit:
         from semantiscan.cli.error_handler import exit_code_for_exception
         from semantiscan.exceptions import (
             ConfigurationError,
-            SemantiscanError,
             StorageError,
         )
 

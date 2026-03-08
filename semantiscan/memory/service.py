@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
 from ..events import EventType
@@ -433,7 +433,7 @@ class MemoryService:
 
         # Hydrate and score candidates
         results: list[MemorySearchResult] = []
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         for cand in candidates:
             entity_id = cand["entity_id"]
@@ -747,7 +747,7 @@ class MemoryService:
         - Adding a utility term (+α·Ū) lets frequently-accessed items
           resist decay, while stale items naturally sink.
         """
-        started = datetime.now(timezone.utc)
+        started = datetime.now(UTC)
         run_id = await self._meta.begin_run(
             kind="memory",
             actor="system",
@@ -793,7 +793,7 @@ class MemoryService:
             access_alpha = 0.05
             reference_days = 30.0
             threshold = self._config.get("importance_threshold", 0.3)
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
 
             for idata in items_data:
                 old_imp = float(idata["facts"].get("memory.importance", 0.5))
@@ -804,7 +804,7 @@ class MemoryService:
                     try:
                         accessed_at = datetime.fromisoformat(accessed_str)
                         if accessed_at.tzinfo is None:
-                            accessed_at = accessed_at.replace(tzinfo=timezone.utc)
+                            accessed_at = accessed_at.replace(tzinfo=UTC)
                         days_since = (now - accessed_at).total_seconds() / 86400.0
                     except (ValueError, TypeError):
                         days_since = reference_days
@@ -836,7 +836,7 @@ class MemoryService:
                         mode="replace_key",
                     )
 
-            result.finished_at = datetime.now(timezone.utc)
+            result.finished_at = datetime.now(UTC)
 
             await self._meta.emit_event(
                 EventType.MEMORY_CONSOLIDATED,
@@ -853,7 +853,7 @@ class MemoryService:
 
         except Exception as e:
             result.errors.append(str(e))
-            result.finished_at = datetime.now(timezone.utc)
+            result.finished_at = datetime.now(UTC)
             try:
                 await self._meta.finish_run(run_id, notes=f"error: {e}")
             except Exception as exc:
@@ -1160,7 +1160,7 @@ class MemoryService:
                 {
                     "entity_id": entity_id,
                     "key": "memory.accessed_at",
-                    "value": datetime.now(timezone.utc).isoformat(),
+                    "value": datetime.now(UTC).isoformat(),
                     "namespace": "system",
                 },
             ],
@@ -1196,7 +1196,7 @@ class MemoryService:
                 pass
 
         # Parse created_at
-        created_at = datetime.now(timezone.utc)
+        created_at = datetime.now(UTC)
         if fact_map.get("memory.created_at"):
             try:
                 created_at = datetime.fromisoformat(str(fact_map["memory.created_at"]))
@@ -1288,7 +1288,7 @@ class MemoryService:
         """
         ref_time = item.accessed_at or item.created_at
         if ref_time.tzinfo is None:
-            ref_time = ref_time.replace(tzinfo=timezone.utc)
+            ref_time = ref_time.replace(tzinfo=UTC)
         days_since = max(0, (now - ref_time).total_seconds() / 86400.0)
         half_life = 7.0
         import math

@@ -19,8 +19,6 @@ import importlib
 import pathlib
 import warnings
 
-import pytest
-
 
 class TestCanonicalImports:
     """Verify canonical import paths work."""

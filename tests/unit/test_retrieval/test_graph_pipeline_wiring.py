@@ -26,7 +26,6 @@ from semantiscan.api import SemantiscanAPI, ask, get_context_for_query, retrieve
 from semantiscan.models.queries import (
     QueryResult,
     RetrievalBatch,
-    RetrievalResult,
 )
 
 # ---------------------------------------------------------------------------

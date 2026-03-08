@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 
 
 def register_admin_tools(
-    mcp: "FastMCP",
-    api: "SemantiscanAPI",
+    mcp: FastMCP,
+    api: SemantiscanAPI,
     config: dict[str, Any],
 ) -> None:
     """Register admin tools on the MCP server."""

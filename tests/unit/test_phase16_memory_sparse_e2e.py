@@ -23,10 +23,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import math
-from datetime import datetime, timedelta, timezone
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
@@ -580,7 +578,7 @@ class TestMemoryServiceSearchFiltering:
 
         expired_item = MemoryItem(
             text="Expired temporary note",
-            expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            expires_at=datetime.now(UTC) - timedelta(hours=1),
         )
         active_item = MemoryItem(
             text="Active permanent note",
@@ -592,7 +590,7 @@ class TestMemoryServiceSearchFiltering:
         response = await memory_service.search(query)
         # Expired item should not appear
         for r in response.results:
-            assert r.item.expires_at is None or r.item.expires_at >= datetime.now(timezone.utc)
+            assert r.item.expires_at is None or r.item.expires_at >= datetime.now(UTC)
 
     @pytest.mark.asyncio
     async def test_search_composite_scoring(self, memory_service):

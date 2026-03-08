@@ -11,8 +11,6 @@ Covers:
 
 from __future__ import annotations
 
-import pytest
-
 from semantiscan.evaluation.benchmarks import (
     BenchmarkCase,
     BenchmarkReport,
@@ -20,7 +18,6 @@ from semantiscan.evaluation.benchmarks import (
     CaseResult,
     QualityThresholds,
 )
-
 
 # =========================================================================
 # QualityThresholds

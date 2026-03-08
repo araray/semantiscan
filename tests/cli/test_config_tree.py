@@ -9,8 +9,6 @@ is correctly built and displayed in all output modes (TOML, JSON, flat).
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
