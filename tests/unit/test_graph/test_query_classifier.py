@@ -8,7 +8,6 @@ Covers validation checklist items:
     + edge cases: disabled graph, empty queries, dependency queries.
 """
 
-
 from semantiscan.graph.query_classifier import classify_query_for_graph
 
 # =========================================================================

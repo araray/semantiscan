@@ -809,18 +809,14 @@ class MCPConfig(BaseModel):
     def _validate_transport(cls, v: str) -> str:
         allowed = {"stdio", "sse"}
         if v not in allowed:
-            raise ValueError(
-                f"MCP transport must be one of {sorted(allowed)}, got {v!r}"
-            )
+            raise ValueError(f"MCP transport must be one of {sorted(allowed)}, got {v!r}")
         return v
 
     @field_validator("port")
     @classmethod
     def _validate_port(cls, v: int) -> int:
         if not 1 <= v <= 65535:
-            raise ValueError(
-                f"MCP SSE port must be 1–65535, got {v}"
-            )
+            raise ValueError(f"MCP SSE port must be 1–65535, got {v}")
         return v
 
 

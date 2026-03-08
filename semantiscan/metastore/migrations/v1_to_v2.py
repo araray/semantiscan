@@ -145,9 +145,7 @@ async def rollback_v2_to_v1(
                 return stats
 
             # Execute cleanup
-            cur = await conn.execute(
-                "DELETE FROM meta_facts WHERE namespace = 'legacy'"
-            )
+            cur = await conn.execute("DELETE FROM meta_facts WHERE namespace = 'legacy'")
             stats["facts_removed"] = cur.rowcount
 
             cur = await conn.execute(
@@ -158,9 +156,7 @@ async def rollback_v2_to_v1(
             )
             stats["entities_removed"] = cur.rowcount
 
-            cur = await conn.execute(
-                "DELETE FROM meta_runs WHERE tool = 'v1_to_v2_migration'"
-            )
+            cur = await conn.execute("DELETE FROM meta_runs WHERE tool = 'v1_to_v2_migration'")
             stats["runs_removed"] = cur.rowcount
 
             await conn.commit()
@@ -191,22 +187,26 @@ async def rollback_v2_to_v1(
 
                 async with conn.transaction():
                     stats["facts_removed"] = int(
-                        (await conn.execute(
-                            "DELETE FROM meta_facts WHERE namespace = 'legacy'"
-                        )).split()[-1]
+                        (
+                            await conn.execute("DELETE FROM meta_facts WHERE namespace = 'legacy'")
+                        ).split()[-1]
                     )
                     stats["entities_removed"] = int(
-                        (await conn.execute(
-                            "DELETE FROM meta_entities "
-                            "WHERE natural_key LIKE 'chunk://legacy/%' "
-                            "OR natural_key LIKE 'repo://legacy/%' "
-                            "OR natural_key LIKE 'file://legacy/%'"
-                        )).split()[-1]
+                        (
+                            await conn.execute(
+                                "DELETE FROM meta_entities "
+                                "WHERE natural_key LIKE 'chunk://legacy/%' "
+                                "OR natural_key LIKE 'repo://legacy/%' "
+                                "OR natural_key LIKE 'file://legacy/%'"
+                            )
+                        ).split()[-1]
                     )
                     stats["runs_removed"] = int(
-                        (await conn.execute(
-                            "DELETE FROM meta_runs WHERE tool = 'v1_to_v2_migration'"
-                        )).split()[-1]
+                        (
+                            await conn.execute(
+                                "DELETE FROM meta_runs WHERE tool = 'v1_to_v2_migration'"
+                            )
+                        ).split()[-1]
                     )
     else:
         raise RuntimeError(

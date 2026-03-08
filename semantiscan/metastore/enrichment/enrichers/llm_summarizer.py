@@ -50,7 +50,7 @@ _TOPICS_PROMPT_TEMPLATE = (
     "You are a code analysis assistant. Given the following {language}code, "
     "extract 3-7 topic labels that describe the code's domain and purpose. "
     "Return ONLY a JSON array of lowercase strings, e.g. "
-    '[\"authentication\", \"database\", \"caching\"]. '
+    '["authentication", "database", "caching"]. '
     "Do not include any other text.\n\n"
     "```\n{content}\n```\n\n"
     "Topics:"

@@ -41,7 +41,6 @@ class TestConfigureLogging:
         ctx = self._make_ctx(config_path="/av/conf/av_semantiscan.toml")
 
         with patch.dict("sys.modules", {"llmcore.logging_config": MagicMock()}) as _:
-
             mock_module = MagicMock()
             mock_configure = MagicMock()
             mock_module.configure_logging = mock_configure

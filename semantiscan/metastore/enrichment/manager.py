@@ -770,9 +770,7 @@ class EnrichmentManager:
         # more efficient but not yet on the MetaStore protocol.)
         latest_event_id = 0
         if latest_events:
-            latest_event_id = max(
-                int(e.get("event_id", 0)) for e in latest_events
-            )
+            latest_event_id = max(int(e.get("event_id", 0)) for e in latest_events)
 
         enricher_info: dict[str, dict[str, Any]] = {}
         for name in self._enrichers:

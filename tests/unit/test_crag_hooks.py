@@ -74,21 +74,15 @@ class TestDetectKnowledgeGap:
     """Tests for detect_knowledge_gap()."""
 
     def test_low_confidence_triggers_gap(self) -> None:
-        signal = ConfidenceSignal(
-            score=0.1, top1_score=0.1, score_dropoff=0.0, result_count=1
-        )
+        signal = ConfidenceSignal(score=0.1, top1_score=0.1, score_dropoff=0.0, result_count=1)
         assert detect_knowledge_gap(signal) is True
 
     def test_high_confidence_no_gap(self) -> None:
-        signal = ConfidenceSignal(
-            score=0.9, top1_score=0.9, score_dropoff=0.2, result_count=5
-        )
+        signal = ConfidenceSignal(score=0.9, top1_score=0.9, score_dropoff=0.2, result_count=5)
         assert detect_knowledge_gap(signal) is False
 
     def test_custom_threshold(self) -> None:
-        signal = ConfidenceSignal(
-            score=0.5, top1_score=0.5, score_dropoff=0.1, result_count=3
-        )
+        signal = ConfidenceSignal(score=0.5, top1_score=0.5, score_dropoff=0.1, result_count=3)
         # Above default threshold (0.3) but below custom
         assert detect_knowledge_gap(signal, threshold=0.6) is True
         assert detect_knowledge_gap(signal, threshold=0.4) is False
@@ -147,8 +141,6 @@ class TestDetectContradiction:
         assert report.new_fact["value_json"] == "archived"
 
     def test_contradiction_report_is_frozen(self) -> None:
-        report = ContradictionReport(
-            existing_fact={}, new_fact={}, entity_id="e1"
-        )
+        report = ContradictionReport(existing_fact={}, new_fact={}, entity_id="e1")
         with pytest.raises(AttributeError):
             report.entity_id = "e2"  # type: ignore[misc]

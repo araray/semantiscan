@@ -21,7 +21,9 @@ import pytest
 _MINIMAL_APPCONFIG_KWARGS = {
     "embeddings": {
         "default_model": "test-model",
-        "models": {"test-model": {"provider": "sentence-transformers", "model_name": "test", "dims": 384}},
+        "models": {
+            "test-model": {"provider": "sentence-transformers", "model_name": "test", "dims": 384}
+        },
     },
     "llm": {
         "default_provider": "test",
@@ -36,7 +38,6 @@ def _make_appconfig(**overrides):
 
     kwargs = {**_MINIMAL_APPCONFIG_KWARGS, **overrides}
     return AppConfig(**kwargs)
-
 
 
 # =========================================================================
@@ -202,10 +203,15 @@ class TestEventSystemE2E:
         from semantiscan.events import EventType
 
         required = [
-            "PIPELINE_STARTED", "PIPELINE_COMPLETE",
-            "MEMORY_ADDED", "MEMORY_FORGOTTEN", "MEMORY_CONSOLIDATED",
-            "ENTITY_CREATED", "ENTITY_UPDATED",
-            "ENRICHMENT_STARTED", "ENRICHMENT_COMPLETED",
+            "PIPELINE_STARTED",
+            "PIPELINE_COMPLETE",
+            "MEMORY_ADDED",
+            "MEMORY_FORGOTTEN",
+            "MEMORY_CONSOLIDATED",
+            "ENTITY_CREATED",
+            "ENTITY_UPDATED",
+            "ENRICHMENT_STARTED",
+            "ENRICHMENT_COMPLETED",
         ]
         member_names = {m.name for m in EventType}
         for name in required:
@@ -247,7 +253,9 @@ class TestSOTAPipelineConfigE2E:
 
     def test_sota_config_from_toml(self) -> None:
 
-        cfg = _make_appconfig(sota={"enabled": True, "base_strategy": "vector", "initial_k_multiplier": 5})
+        cfg = _make_appconfig(
+            sota={"enabled": True, "base_strategy": "vector", "initial_k_multiplier": 5}
+        )
         assert cfg.sota.enabled is True
         assert cfg.sota.base_strategy == "vector"
         assert cfg.sota.initial_k_multiplier == 5

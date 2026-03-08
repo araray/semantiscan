@@ -36,24 +36,30 @@ class TestQualityThresholdsExtended:
 
     def test_custom_thresholds(self) -> None:
         t = QualityThresholds(
-            mrr_min=0.5, ndcg_at_10_min=0.5,
-            precision_at_5_min=0.3, hit_rate_at_5_min=0.6,
+            mrr_min=0.5,
+            ndcg_at_10_min=0.5,
+            precision_at_5_min=0.3,
+            hit_rate_at_5_min=0.6,
         )
         assert t.mrr_min == 0.5
         assert t.ndcg_at_10_min == 0.5
 
     def test_zero_thresholds_everything_passes(self) -> None:
         t = QualityThresholds(
-            mrr_min=0.0, ndcg_at_10_min=0.0,
-            precision_at_5_min=0.0, hit_rate_at_5_min=0.0,
+            mrr_min=0.0,
+            ndcg_at_10_min=0.0,
+            precision_at_5_min=0.0,
+            hit_rate_at_5_min=0.0,
         )
         report = BenchmarkReport(suite_name="test", thresholds=t)
         assert report.passed is True
 
     def test_max_thresholds_nothing_passes(self) -> None:
         t = QualityThresholds(
-            mrr_min=1.0, ndcg_at_10_min=1.0,
-            precision_at_5_min=1.0, hit_rate_at_5_min=1.0,
+            mrr_min=1.0,
+            ndcg_at_10_min=1.0,
+            precision_at_5_min=1.0,
+            hit_rate_at_5_min=1.0,
         )
         report = BenchmarkReport(suite_name="test", thresholds=t)
         assert report.passed is False
@@ -293,7 +299,5 @@ class TestBenchmarkCaseExtended:
         assert case.is_relevant("x", "the delta function") is False
 
     def test_description_field(self) -> None:
-        case = BenchmarkCase(
-            query="test", description="A test case for authentication queries"
-        )
+        case = BenchmarkCase(query="test", description="A test case for authentication queries")
         assert "authentication" in case.description

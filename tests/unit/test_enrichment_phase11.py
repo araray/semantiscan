@@ -121,23 +121,17 @@ class TestGitAnnotatorEnricher:
         payload = _make_chunk_event(commit="abc123")
         result = _run(e.process(payload))
 
-        commit_entities = [
-            ent for ent in result.entities if ent["entity_type"] == "commit"
-        ]
+        commit_entities = [ent for ent in result.entities if ent["entity_type"] == "commit"]
         assert len(commit_entities) == 1
         assert commit_entities[0]["natural_key"] == "commit://abc123"
 
     def test_creates_author_entity_with_email(self):
         """Creates an author entity keyed by email when available."""
         e = GitAnnotatorEnricher()
-        payload = _make_chunk_event(
-            author="alice", author_email="alice@example.com"
-        )
+        payload = _make_chunk_event(author="alice", author_email="alice@example.com")
         result = _run(e.process(payload))
 
-        author_entities = [
-            ent for ent in result.entities if ent["entity_type"] == "author"
-        ]
+        author_entities = [ent for ent in result.entities if ent["entity_type"] == "author"]
         assert len(author_entities) == 1
         assert author_entities[0]["natural_key"] == "author://alice@example.com"
 
@@ -147,9 +141,7 @@ class TestGitAnnotatorEnricher:
         payload = _make_chunk_event(author="bob", author_email=None)
         result = _run(e.process(payload))
 
-        author_entities = [
-            ent for ent in result.entities if ent["entity_type"] == "author"
-        ]
+        author_entities = [ent for ent in result.entities if ent["entity_type"] == "author"]
         assert len(author_entities) == 1
         assert author_entities[0]["natural_key"] == "author://bob"
 
@@ -159,9 +151,7 @@ class TestGitAnnotatorEnricher:
         payload = _make_chunk_event(author=None, author_email=None)
         result = _run(e.process(payload))
 
-        author_entities = [
-            ent for ent in result.entities if ent["entity_type"] == "author"
-        ]
+        author_entities = [ent for ent in result.entities if ent["entity_type"] == "author"]
         assert len(author_entities) == 0
 
     def test_git_facts_on_chunk(self):
@@ -196,9 +186,7 @@ class TestGitAnnotatorEnricher:
     def test_committed_in_edge(self):
         """Creates COMMITTED_IN edge: chunk → commit."""
         e = GitAnnotatorEnricher()
-        payload = _make_chunk_event(
-            chunk_entity_id="ent-c001", commit="sha1"
-        )
+        payload = _make_chunk_event(chunk_entity_id="ent-c001", commit="sha1")
         result = _run(e.process(payload))
 
         ci_edges = [e for e in result.edges if e["rel_type"] == "COMMITTED_IN"]
@@ -210,9 +198,7 @@ class TestGitAnnotatorEnricher:
     def test_authored_by_edge(self):
         """Creates AUTHORED_BY edge: commit → author."""
         e = GitAnnotatorEnricher()
-        payload = _make_chunk_event(
-            commit="sha1", author_email="a@b.com"
-        )
+        payload = _make_chunk_event(commit="sha1", author_email="a@b.com")
         result = _run(e.process(payload))
 
         ab_edges = [e for e in result.edges if e["rel_type"] == "AUTHORED_BY"]
@@ -223,9 +209,7 @@ class TestGitAnnotatorEnricher:
     def test_no_authored_by_edge_when_no_author(self):
         """No AUTHORED_BY edge when no author info."""
         e = GitAnnotatorEnricher()
-        payload = _make_chunk_event(
-            commit="sha1", author=None, author_email=None
-        )
+        payload = _make_chunk_event(commit="sha1", author=None, author_email=None)
         result = _run(e.process(payload))
 
         ab_edges = [e for e in result.edges if e["rel_type"] == "AUTHORED_BY"]
@@ -263,16 +247,12 @@ class TestLLMEnricherConfig:
         assert cfg.max_content_chars == 12_000
 
     def test_from_dict(self):
-        cfg = LLMEnricherConfig.from_dict(
-            {"min_content_length": 100, "model_name": "gpt-4"}
-        )
+        cfg = LLMEnricherConfig.from_dict({"min_content_length": 100, "model_name": "gpt-4"})
         assert cfg.min_content_length == 100
         assert cfg.model_name == "gpt-4"
 
     def test_from_dict_ignores_unknown_keys(self):
-        cfg = LLMEnricherConfig.from_dict(
-            {"min_content_length": 200, "unknown_key": "value"}
-        )
+        cfg = LLMEnricherConfig.from_dict({"min_content_length": 200, "unknown_key": "value"})
         assert cfg.min_content_length == 200
         assert not hasattr(cfg, "unknown_key")
 
@@ -341,9 +321,7 @@ class TestLLMSummarizerEnricher:
 
     def test_generates_topic_facts_and_concept_entities(self):
         """Produces llm.topics fact + concept entities + edges (V-VI-17)."""
-        llm = self._make_llm_mock(
-            topics_json='["auth", "database"]'
-        )
+        llm = self._make_llm_mock(topics_json='["auth", "database"]')
         e = LLMSummarizerEnricher(llm)
         payload = _make_chunk_event(
             content="def authenticate(user, password):\n    return check_db(user, password)\n",
@@ -357,17 +335,13 @@ class TestLLMSummarizerEnricher:
         assert topic_facts[0]["value"] == ["auth", "database"]
 
         # Concept entities
-        concept_entities = [
-            ent for ent in result.entities if ent["entity_type"] == "concept"
-        ]
+        concept_entities = [ent for ent in result.entities if ent["entity_type"] == "concept"]
         concept_nks = {ent["natural_key"] for ent in concept_entities}
         assert "concept://auth" in concept_nks
         assert "concept://database" in concept_nks
 
         # REPRESENTS_CONCEPT edges
-        rc_edges = [
-            e for e in result.edges if e["rel_type"] == "REPRESENTS_CONCEPT"
-        ]
+        rc_edges = [e for e in result.edges if e["rel_type"] == "REPRESENTS_CONCEPT"]
         assert len(rc_edges) == 2
         for edge in rc_edges:
             assert edge["src_entity_id"] == "ent-c001"
@@ -385,10 +359,8 @@ class TestLLMSummarizerEnricher:
 
         # Verify each chat() call used enable_rag=False
         for c in llm.chat.call_args_list:
-            kwargs = c.kwargs if hasattr(c, 'kwargs') else c[1]
-            assert kwargs.get("enable_rag") is False, (
-                f"LLM call did NOT use enable_rag=False: {c}"
-            )
+            kwargs = c.kwargs if hasattr(c, "kwargs") else c[1]
+            assert kwargs.get("enable_rag") is False, f"LLM call did NOT use enable_rag=False: {c}"
 
     def test_handles_llm_failure_gracefully(self):
         """Returns error result when LLM call fails."""
@@ -448,9 +420,7 @@ class TestLLMSummarizerEnricher:
         e = LLMSummarizerEnricher(llm, cfg)
 
         long_content = "x" * 500
-        payload = _make_chunk_event(
-            content=long_content, chunk_entity_id="ent-c001"
-        )
+        payload = _make_chunk_event(content=long_content, chunk_entity_id="ent-c001")
         _run(e.process(payload))
 
         # The prompt should contain truncated content
@@ -541,9 +511,9 @@ class TestManagerWithNewEnrichers:
             "event_type": "CHUNK_INGESTED",
             "payload": _make_chunk_event(
                 content="def authenticate(user, password):\n"
-                        "    '''Authenticate user against the database.'''\n"
-                        "    result = db.query(user)\n"
-                        "    return verify(result, password)\n",
+                "    '''Authenticate user against the database.'''\n"
+                "    result = db.query(user)\n"
+                "    return verify(result, password)\n",
                 commit=None,  # No git metadata
             ),
         }
@@ -552,9 +522,7 @@ class TestManagerWithNewEnrichers:
         store.upsert_entities = AsyncMock(return_value=["ent-sys"])
 
         llm = AsyncMock()
-        llm.chat = AsyncMock(
-            side_effect=["Authenticates a user.", '["auth", "security"]']
-        )
+        llm.chat = AsyncMock(side_effect=["Authenticates a user.", '["auth", "security"]'])
         summarizer = LLMSummarizerEnricher(llm)
 
         manager = EnrichmentManager(store, EnrichmentConfig(batch_size=10))
@@ -707,6 +675,7 @@ class TestBackgroundEnrichmentLoop:
 
     def test_loop_stops_on_cancel(self):
         """Loop exits cleanly on CancelledError."""
+
         async def mock_run_once(enricher_name=None):
             await asyncio.sleep(10)  # Would hang if not cancelled
             stats = MagicMock()
