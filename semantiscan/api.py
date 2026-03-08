@@ -187,6 +187,48 @@ async def create_collection(
 # =============================================================================
 
 
+def _assess_retrieval_confidence(results: list[Any]) -> float:
+    """Assess retrieval confidence from result scores (§176.2.1 CRAG hook).
+
+    Returns a confidence signal based on the top-1 score and score
+    distribution.  In v1.0 this is a passive metric stored in
+    ``RetrievalBatch.metadata["retrieval_confidence"]``.  In v1.1+,
+    values below a configurable ``KNOWLEDGE_GAP_THRESHOLD`` will
+    trigger compensatory retrieval (expanded search, alternative
+    strategies).
+
+    The algorithm:
+    - No results → 0.0  (no knowledge)
+    - Top-1 score + rank-1/rank-2 drop-off → weighted confidence
+    - All scores above 0.7 → 1.0 (high confidence)
+
+    Args:
+        results: Ordered retrieval results (most relevant first).
+
+    Returns:
+        Confidence score in [0.0, 1.0].
+    """
+    if not results:
+        return 0.0
+
+    scores = [getattr(r, "score", 0.0) for r in results]
+    top_score = scores[0] if scores else 0.0
+
+    if top_score >= 0.7:
+        return 1.0
+
+    # Score drop-off between rank 1 and rank 2 indicates selectivity.
+    # A large drop means the top result is clearly the best — higher
+    # confidence even if absolute score is moderate.
+    if len(scores) >= 2:
+        drop_off = scores[0] - scores[1]
+        selectivity_bonus = min(drop_off * 0.5, 0.2)
+    else:
+        selectivity_bonus = 0.0
+
+    return min(top_score + selectivity_bonus, 1.0)
+
+
 async def retrieve(
     query: str,
     *,
@@ -384,6 +426,12 @@ async def retrieve(
             strategy=strategy,
             duration_ms=duration,
         )
+
+        # §176.2.1 CRAG architectural hook — retrieval confidence signal.
+        # In v1.1+, low confidence here triggers compensatory retrieval
+        # (expanded search, alternative strategies).  The hook is a no-op
+        # in v1.0 — the function exists for future extension only.
+        batch.metadata["retrieval_confidence"] = _assess_retrieval_confidence(results)
 
         # Phase 4: Populate query cache on miss (§63)
         if query_cache is not None:

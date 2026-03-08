@@ -712,6 +712,14 @@ class PostgresMetaStore(MetaStoreProtocol):
                 if not existing:
                     deduped.append(fd)
             if deduped:
+                # §176.2.2 CRAG belief revision hook (v1.1+).
+                # When a new fact contradicts an existing current fact for the
+                # same entity+key+namespace, a future CRAG implementation
+                # would invoke an LLM-as-judge here to decide resolution:
+                #   conflict = _detect_contradiction(fd, existing_facts)
+                #   if conflict: resolution = await _resolve_contradiction(...)
+                # The MetaStore's valid_from/valid_to temporal model and
+                # tombstone mechanism already support the required archival.
                 await self.put_facts(deduped, mode="append")
                 facts_count = len(deduped)
 

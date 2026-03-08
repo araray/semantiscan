@@ -1,6 +1,6 @@
 # MCP Server Guide
 
-> **Version:** 0.39.20 | **Spec:** §106–120, §124
+> **Version:** 0.39.21 | **Spec:** §106–120, §124
 
 Semantiscan provides a Model Context Protocol (MCP) server that exposes its capabilities as tools for LLM agents and IDE integrations.
 

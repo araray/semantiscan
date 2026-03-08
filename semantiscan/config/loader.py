@@ -218,6 +218,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "enable_commit_analysis": False,  # Enable commit metadata tracking
             "enable_commit_llm_analysis": False,  # Enable LLM-based commit analysis
             "commit_llm_provider_key": None,  # LLM provider for commit analysis
+            "commit_llm_prompt_template": None,  # Custom prompt template for commit analysis
         },
     },
     # MetaStore v2 configuration (Phase 7+)

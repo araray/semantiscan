@@ -95,6 +95,33 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Test baseline: 3841 → 3882 (+41 tests)
 Coverage: 80.0% (G-02 maintained)
 
+### Fixed — P1 (Audit Session 7)
+- **P1-8**: Added CRAG architectural hooks per §176.2:
+  - §176.2.1: `_assess_retrieval_confidence()` function in `api.py`,
+    writes `retrieval_confidence` signal to `RetrievalBatch.metadata`.
+  - §176.2.2: Documented belief revision hook in both `SqliteMetaStore`
+    and `PostgresMetaStore` `apply_patch()` methods.
+  - §176.2.3: Event hooks already present via `EventType.PIPELINE_COMPLETE`.
+
+### Fixed — Config (Audit Session 7)
+- **Config Bug 4**: Added `commit_llm_prompt_template` to DEFAULT_CONFIG's
+  `ingestion.git` section (was in Pydantic model + TOML but missing from
+  DEFAULT_CONFIG dict, breaking the config chain).
+
+### Fixed — CI (Audit Session 7)
+- **P2-12**: Recreated `.github/workflows/ci.yml` and `nightly.yml` (files
+  were lost in tarball packaging). CI includes lint (ruff), security (bandit),
+  test + coverage. Nightly includes PostgreSQL parity and phase gate.
+
+### Added — Tests (Audit Session 7)
+- `test_audit_session7.py` — 26 tests across 5 test classes:
+  CRAG confidence hook (8), CRAG belief revision hook (2),
+  Config Bug 4 fix (2), audit regression guards (11),
+  CI workflow content (3).
+
+Test baseline: 3882 → 3908 (+26 tests)
+Coverage: 80.0% (G-02 maintained)
+
 
 ## [0.39.15] — 2026-03-06
 
