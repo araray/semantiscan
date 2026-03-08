@@ -561,14 +561,15 @@ class StandaloneStorageAdapter:
 
         self.persist_directory = persist_directory
 
-        if persist_directory:
+        # ":memory:" is a sentinel for ephemeral storage — treat it the
+        # same as in_memory=True so ChromaDB doesn't create a literal
+        # ':memory:/' directory on disk.
+        if persist_directory and persist_directory not in (":memory:", ""):
             settings = Settings(
                 persist_directory=persist_directory,
                 anonymized_telemetry=False,
             )
             self.client = chromadb.Client(settings)
-        elif in_memory:
-            self.client = chromadb.Client()
         else:
             self.client = chromadb.Client()
 

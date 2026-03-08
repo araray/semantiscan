@@ -22,21 +22,36 @@ class ChromaDBClient:
 
         Args:
             path: Path object for the directory where ChromaDB should persist data.
+                  Use ``":memory:"`` (or an empty string) for an ephemeral
+                  in-memory store that does **not** touch the filesystem.
             collection_name: Name of the collection to use within ChromaDB.
         """
-        path_str = str(path.resolve())
+        raw = str(path)
+        # ":memory:" and "" are sentinels for an ephemeral store.
+        # chromadb.PersistentClient would create a literal `:memory:/`
+        # directory on disk, so we must use the ephemeral Client instead.
+        in_memory = raw in (":memory:", "")
+
+        if in_memory:
+            path_label = "<in-memory>"
+        else:
+            path_label = str(path.resolve())
+
         logger.info(
-            f"Initializing ChromaDB client: path='{path_str}', collection='{collection_name}'"
+            f"Initializing ChromaDB client: path='{path_label}', collection='{collection_name}'"
         )
         try:
-            self.client = chromadb.PersistentClient(path=path_str)
+            if in_memory:
+                self.client = chromadb.Client()
+            else:
+                self.client = chromadb.PersistentClient(path=path_label)
             self.collection = self.client.get_or_create_collection(
                 name=collection_name, metadata={"hnsw:space": "cosine"}
             )
-            logger.info(f"Connected to ChromaDB collection '{collection_name}' at '{path_str}'")
+            logger.info(f"Connected to ChromaDB collection '{collection_name}' at '{path_label}'")
         except Exception as e:
             logger.error(
-                f"Failed to initialize ChromaDB client at path '{path_str}': {e}", exc_info=True
+                f"Failed to initialize ChromaDB client at path '{path_label}': {e}", exc_info=True
             )
             raise
 
