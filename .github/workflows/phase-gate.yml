@@ -1,0 +1,73 @@
+# .github/workflows/phase-gate.yml
+# Phase Gate Pipeline — manual trigger
+# Spec ref: §209.2.3
+name: Phase Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "Phase number to validate (1-8)"
+        required: true
+        type: number
+
+jobs:
+  gate-check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: semantiscan
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: semantiscan_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev,mcp,arangodb]"
+          pip install aiosqlite asyncpg bandit
+
+      - name: Full test suite
+        run: pytest tests/ -x --timeout=600 -q
+
+      - name: Parity tests
+        run: pytest tests/parity/ -x --timeout=300 -q
+
+      - name: Benchmark tests
+        run: pytest tests/ -k benchmark --timeout=1800 -q
+
+      - name: E2E tests
+        run: pytest tests/e2e/ -x --timeout=600 -q
+
+      - name: Coverage gate (≥80%)
+        run: |
+          pytest tests/ -q --tb=no \
+            --cov=semantiscan --cov-report=json --cov-fail-under=80
+
+      - name: Security scan
+        run: bandit -r semantiscan/ -c pyproject.toml
+
+      - name: Phase gate summary
+        run: |
+          echo "## Phase ${{ inputs.phase }} Gate Check" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Tests | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| Parity | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| Benchmarks | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| E2E | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| Coverage | ✅ ≥80% |" >> $GITHUB_STEP_SUMMARY
+          echo "| Security | ✅ Clean |" >> $GITHUB_STEP_SUMMARY

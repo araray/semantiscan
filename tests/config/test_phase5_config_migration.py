@@ -135,7 +135,7 @@ class TestDefaultConfig:
         r = default_config["retrieval"]
         assert r["top_k"] == 10
         assert r["similarity_threshold"] == 0.5
-        assert r["hybrid_search"] is True
+        assert r["hybrid_search"] is False
         assert r["bm25_weight"] == 0.3
         assert r["vector_weight"] == 0.7
 

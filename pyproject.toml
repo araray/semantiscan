@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.39.18"
+version = "0.39.19"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -131,3 +131,10 @@ python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
+
+[tool.bandit]
+# B608: SQL injection false positives — queries use parameterized bindings
+# (asyncpg $1/$2, aiosqlite ?/?). Bandit flags f-string table/column name
+# construction which is safe (hardcoded constants, not user input).
+skips = ["B608"]
+targets = ["semantiscan"]

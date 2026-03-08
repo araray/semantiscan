@@ -1,0 +1,65 @@
+# .github/workflows/nightly.yml
+# Nightly Pipeline — target: < 45 minutes
+# Spec ref: §209.2.2
+name: Nightly
+
+on:
+  schedule:
+    - cron: "30 3 * * *" # 03:30 UTC daily
+  workflow_dispatch: # Allow manual trigger
+
+jobs:
+  full-suite:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: semantiscan
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: semantiscan_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev,mcp,arangodb]"
+          pip install aiosqlite asyncpg bandit
+
+      - name: Full test suite
+        run: pytest tests/ -x --timeout=600 -q
+
+      - name: Benchmark tests
+        run: pytest tests/ -k benchmark --timeout=1800 -q
+
+      - name: Coverage report
+        run: |
+          pytest tests/ -q --tb=no \
+            --cov=semantiscan --cov-report=json --cov-report=html \
+            --cov-fail-under=80
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: htmlcov/
+
+      - name: Security scan (bandit)
+        run: |
+          bandit -r semantiscan/ -c pyproject.toml -f json -o bandit-report.json
+      - name: Upload bandit report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bandit-report
+          path: bandit-report.json

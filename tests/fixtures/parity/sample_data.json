@@ -1,0 +1,39 @@
+{
+  "__doc__": "Parity test fixture — identical inputs for SQLite and PostgreSQL backend tests.",
+  "entities": [
+    {
+      "name": "parse_config",
+      "entity_type": "function",
+      "namespace": "default",
+      "source_file": "config/loader.py",
+      "facts": [
+        {"key": "language", "value": "python"},
+        {"key": "lines", "value": "45"},
+        {"key": "complexity", "value": "moderate"}
+      ]
+    },
+    {
+      "name": "DatabaseManager",
+      "entity_type": "class",
+      "namespace": "default",
+      "source_file": "db/manager.py",
+      "facts": [
+        {"key": "language", "value": "python"},
+        {"key": "lines", "value": "120"},
+        {"key": "has_async", "value": "true"}
+      ]
+    }
+  ],
+  "chunks": [
+    {
+      "chunk_id": "parity_chunk_001",
+      "content": "def parse_config(path):\n    with open(path) as f:\n        return toml.load(f)",
+      "metadata": {"file_path": "config/loader.py", "language": "python"}
+    },
+    {
+      "chunk_id": "parity_chunk_002",
+      "content": "class DatabaseManager:\n    async def connect(self):\n        pass",
+      "metadata": {"file_path": "db/manager.py", "language": "python"}
+    }
+  ]
+}

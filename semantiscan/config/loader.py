@@ -62,7 +62,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "similarity_threshold": 0.5,  # Minimum similarity score
         "rerank": False,  # Whether to rerank results
         "rerank_model": None,  # Model for reranking
-        "hybrid_search": True,  # Use hybrid (vector + keyword) search
+        "hybrid_search": False,  # Use hybrid (vector + keyword) search
         "bm25_weight": 0.3,  # Weight for BM25 in hybrid search
         "vector_weight": 0.7,  # Weight for vector similarity
         "context_window": 2,  # Number of surrounding chunks to include

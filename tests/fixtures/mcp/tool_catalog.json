@@ -1,0 +1,31 @@
+{
+  "__doc__": "MCP protocol test fixture — expected tool catalog and sample invocations.",
+  "expected_tools": [
+    "search", "get_chunk", "list_collections", "stats",
+    "memory_store", "memory_recall", "memory_consolidate",
+    "entity_lookup", "entity_facts", "graph_traverse",
+    "enrich_status", "health"
+  ],
+  "tool_invocations": [
+    {
+      "tool": "search",
+      "input": {"query": "authentication", "top_k": 5},
+      "expected_keys": ["items", "total"]
+    },
+    {
+      "tool": "memory_store",
+      "input": {"content": "Test memory entry", "importance": 0.8},
+      "expected_keys": ["memory_id", "tier"]
+    },
+    {
+      "tool": "health",
+      "input": {},
+      "expected_keys": ["status", "version"]
+    }
+  ],
+  "access_tiers": {
+    "read": ["search", "get_chunk", "list_collections", "stats", "health"],
+    "write": ["memory_store", "memory_recall", "memory_consolidate"],
+    "admin": ["enrich_status"]
+  }
+}

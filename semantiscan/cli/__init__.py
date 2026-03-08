@@ -28,6 +28,8 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+__all__ = ["cli", "main", "CLI_AVAILABLE"]
+
 # ── Fast-fail import check ────────────────────────────────────────
 try:
     import click

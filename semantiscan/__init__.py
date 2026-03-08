@@ -145,7 +145,7 @@ try:
 
     __version__ = _pkg_version("semantiscan")
 except Exception:  # PackageNotFoundError or any lookup failure
-    __version__ = "0.39.17"
+    __version__ = "0.39.18"
 
 # Public API — Phase 1 core (always present)
 __all__: list[str] = [

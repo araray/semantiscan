@@ -1,0 +1,42 @@
+{
+  "__doc__": "Golden Q&A dataset for code retrieval evaluation (Phase 5, spec §209.4).",
+  "version": "1.0",
+  "domain": "code",
+  "cases": [
+    {
+      "id": "code_qa_001",
+      "query": "How does the configuration loader work?",
+      "expected_chunks": ["config/loader.py"],
+      "expected_answer_contains": ["TOML", "DEFAULT_CONFIG", "merge"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "code_qa_002",
+      "query": "What chunking strategies are available?",
+      "expected_chunks": ["chunking/strategies"],
+      "expected_answer_contains": ["recursive", "treesitter", "semantic"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "code_qa_003",
+      "query": "How does the SOTA pipeline orchestrate retrieval?",
+      "expected_chunks": ["retrieval/sota.py"],
+      "expected_answer_contains": ["semantic", "ontological", "temporal", "authorization"],
+      "difficulty": "medium"
+    },
+    {
+      "id": "code_qa_004",
+      "query": "Explain the memory consolidation process",
+      "expected_chunks": ["memory/service.py"],
+      "expected_answer_contains": ["decay", "tier", "importance"],
+      "difficulty": "medium"
+    },
+    {
+      "id": "code_qa_005",
+      "query": "How does MetaStore handle entity alias resolution?",
+      "expected_chunks": ["metastore/sqlite_store.py", "metastore/postgres_store.py"],
+      "expected_answer_contains": ["alias", "canonical", "resolve"],
+      "difficulty": "hard"
+    }
+  ]
+}

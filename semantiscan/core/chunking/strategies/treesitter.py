@@ -894,7 +894,7 @@ class TreeSitterChunker:
     ) -> str:
         """Generate a unique chunk ID."""
         base = f"{file_path}:{index}:{identifier}"
-        hash_suffix = hashlib.md5(base.encode()).hexdigest()[:8]
+        hash_suffix = hashlib.md5(base.encode(), usedforsecurity=False).hexdigest()[:8]
         return f"{Path(file_path).name}_{index}_{hash_suffix}"
 
 

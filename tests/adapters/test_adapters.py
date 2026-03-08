@@ -415,7 +415,7 @@ class TestConfigLoader:
         # Retrieval defaults
         assert config["retrieval"]["top_k"] == 10
         assert config["retrieval"]["similarity_threshold"] == 0.5
-        assert config["retrieval"]["hybrid_search"] is True
+        assert config["retrieval"]["hybrid_search"] is False
 
         # LLM defaults
         assert config["llm"]["model"] == "gpt-4o-mini"

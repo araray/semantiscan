@@ -1,0 +1,25 @@
+{
+  "__doc__": "Migration test fixture — v1 schema data for testing v1→v2 migration.",
+  "v1_metadata_rows": [
+    {
+      "chunk_id": "mig_chunk_001",
+      "key": "language",
+      "value": "python",
+      "source": "auto"
+    },
+    {
+      "chunk_id": "mig_chunk_001",
+      "key": "file_path",
+      "value": "src/main.py",
+      "source": "auto"
+    },
+    {
+      "chunk_id": "mig_chunk_002",
+      "key": "language",
+      "value": "javascript",
+      "source": "auto"
+    }
+  ],
+  "expected_v2_entities": 2,
+  "expected_v2_facts": 3
+}

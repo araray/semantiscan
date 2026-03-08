@@ -386,7 +386,7 @@ class RetrievalBatch:
             if by == "chunk_id":
                 key = result.chunk_id
             else:  # "content" or "hash"
-                key = hashlib.md5(result.content.encode()).hexdigest()
+                key = hashlib.md5(result.content.encode(), usedforsecurity=False).hexdigest()
 
             if key not in seen:
                 seen.add(key)
