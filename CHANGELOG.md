@@ -6,6 +6,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — Audit Compliance Fixes
 
+### Fixed — S9 (Code Quality Cleanup)
+- **P2-2**: Removed last legacy `typing.Optional` import in
+  `models/chunks.py`. Added `from __future__ import annotations` and
+  modernised `Optional["HierarchicalChunk"]` to `HierarchicalChunk | None`.
+- **Pydantic deprecation**: Replaced class-based `Config` inner class in
+  `models/queries.py` (`RetrievedChunk`) with `model_config = ConfigDict(…)`,
+  eliminating the `PydanticDeprecatedSince20` runtime warning.
+
 ### Fixed — P0 (Release Blockers)
 - **P0-1**: `apply_temporal_filter()` was a complete no-op — both branches
   appended to `filtered`, `excluded` counter never incremented. Now correctly

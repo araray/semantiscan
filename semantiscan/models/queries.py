@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # ---------------------------------------------------------------------------
 # Retrieval method enum
@@ -572,10 +572,8 @@ class RetrievedChunk(BaseModel):
 
         return "\n".join(parts)
 
-    class Config:
-        """Pydantic configuration."""
-
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "content": "def authenticate(user, password):\n    return True",
                 "file_path": "auth.py",
@@ -586,3 +584,4 @@ class RetrievedChunk(BaseModel):
                 "language": "python",
             }
         }
+    )

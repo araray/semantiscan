@@ -17,9 +17,11 @@ This module is the single source of truth for chunk-related data models:
    The old import path still works but emits a :class:`DeprecationWarning`.
 """
 
+from __future__ import annotations
+
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -257,7 +259,7 @@ class HierarchicalChunk:
     """
 
     chunk: ProcessedChunk
-    parent: Optional["HierarchicalChunk"] = None
+    parent: HierarchicalChunk | None = None
     children: list["HierarchicalChunk"] = field(default_factory=list)
     depth: int = 0
 
