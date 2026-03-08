@@ -107,13 +107,25 @@ class TestDetectKnowledgeGap:
 
 
 class TestDetectContradiction:
-    """Tests for detect_contradiction() v1.0 stub."""
+    """Tests for detect_contradiction() value-comparison heuristic."""
 
-    def test_stub_returns_none(self) -> None:
-        """v1.0 stub always returns None (no contradiction detected)."""
+    def test_detects_value_mismatch(self) -> None:
+        """Detects contradiction when existing and new values differ."""
         result = detect_contradiction(
-            existing_facts=[{"key": "role", "value_json": "engineer"}],
+            existing_facts=[{"key": "role", "value_json": "engineer", "is_current": True}],
             new_fact={"key": "role", "value_json": "manager"},
+            entity_id="person:alice",
+        )
+        assert result is not None
+        assert result.entity_id == "person:alice"
+        assert result.confidence > 0.0
+        assert "role" in result.evidence
+
+    def test_no_contradiction_same_value(self) -> None:
+        """No contradiction when values match."""
+        result = detect_contradiction(
+            existing_facts=[{"key": "role", "value_json": "engineer", "is_current": True}],
+            new_fact={"key": "role", "value_json": "engineer"},
             entity_id="person:alice",
         )
         assert result is None

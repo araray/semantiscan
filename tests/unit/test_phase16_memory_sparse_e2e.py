@@ -639,8 +639,9 @@ class TestMemoryServiceSearchFiltering:
         query = MemoryQuery(text="searchable")
         await memory_service.search(query)
 
-        # Verify event was emitted
-        events = await meta_store.get_events(limit=10)
+        # Verify event was emitted (use large limit since MetaStore now
+        # emits entity_created / fact_upserted events per IP-AUDIT-0007/0020)
+        events = await meta_store.get_events(limit=100)
         event_types = [e.get("event_type", e.get("kind", "")) for e in events]
         assert "memory_searched" in event_types
 

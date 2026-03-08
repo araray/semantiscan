@@ -59,7 +59,7 @@ from ..exceptions import (
 if TYPE_CHECKING:
     # Avoid hard dependency on llmcore at import time.
     # The actual llmcore types are only used for type hints.
-    pass
+    from collections.abc import AsyncIterator
 
 logger = logging.getLogger(__name__)
 
@@ -691,13 +691,17 @@ class LLMCoreLLMAdapter:
     ) -> str:
         """Send a chat message via llmcore.
 
+        When ``stream=True``, the adapter streams from llmcore internally
+        and collects the full response before returning.  For true
+        streaming (yielding chunks), use :meth:`chat_stream`.
+
         Args:
             message: User message.
             system: Optional system prompt.
             session_id: Optional session for follow-ups.
             enable_rag: Always False for external RAG pattern.
             save_session: Whether to persist conversation.
-            stream: Streaming mode (not typically used internally).
+            stream: If True, use streaming internally (still returns full str).
             provider: Provider override.
             model: Model override.
 
@@ -707,12 +711,20 @@ class LLMCoreLLMAdapter:
         Raises:
             LLMError: If the LLM call fails.
         """
-        # IP-AUDIT-0009: streaming is not implemented — fail explicitly
         if stream:
-            raise NotImplementedError(
-                "Streaming is not supported by semantiscan's LLM adapter. "
-                "Pass stream=False or omit the parameter."
-            )
+            # Collect streaming response into a single string
+            chunks: list[str] = []
+            async for chunk in self.chat_stream(
+                message,
+                system=system,
+                session_id=session_id,
+                enable_rag=enable_rag,
+                save_session=save_session,
+                provider=provider,
+                model=model,
+            ):
+                chunks.append(chunk)
+            return "".join(chunks)
 
         try:
             # Build kwargs for llmcore.chat()
@@ -742,6 +754,78 @@ class LLMCoreLLMAdapter:
             logger.error(f"LLM chat failed: {e}", exc_info=True)
             raise LLMError(
                 f"LLM chat failed: {e}",
+                cause=e,
+                details={"provider": provider, "model": model},
+            ) from e
+
+    async def chat_stream(
+        self,
+        message: str,
+        *,
+        system: str | None = None,
+        session_id: str | None = None,
+        enable_rag: bool = False,
+        save_session: bool = False,
+        provider: str | None = None,
+        model: str | None = None,
+    ) -> "AsyncIterator[str]":
+        """Stream a chat response via llmcore, yielding text chunks.
+
+        This is the true streaming interface for consumers that need
+        incremental output (e.g., CLI interactive mode, WebSocket APIs).
+
+        Args:
+            message: User message.
+            system: Optional system prompt.
+            session_id: Optional session for follow-ups.
+            enable_rag: Always False for external RAG pattern.
+            save_session: Whether to persist conversation.
+            provider: Provider override.
+            model: Model override.
+
+        Yields:
+            Text chunks as they arrive from the LLM provider.
+
+        Raises:
+            LLMError: If the LLM call fails.
+        """
+        try:
+            kwargs: dict[str, Any] = {
+                "message": message,
+                "enable_rag": enable_rag,
+                "save_session": save_session,
+                "stream": True,
+            }
+
+            if system is not None:
+                kwargs["system_message"] = system
+            if session_id is not None:
+                kwargs["session_id"] = session_id
+
+            effective_provider = provider or self._default_provider
+            effective_model = model or self._default_model
+            if effective_provider:
+                kwargs["provider_name"] = effective_provider
+            if effective_model:
+                kwargs["model_name"] = effective_model
+
+            response = await self._llmcore.chat(**kwargs)
+
+            # llmcore streaming returns an async iterable of chunks
+            if hasattr(response, "__aiter__"):
+                async for chunk in response:
+                    text = chunk if isinstance(chunk, str) else str(chunk)
+                    if text:
+                        yield text
+            else:
+                # Fallback: non-streaming response — yield as single chunk
+                text = response if isinstance(response, str) else str(response)
+                yield text
+
+        except Exception as e:
+            logger.error(f"LLM streaming chat failed: {e}", exc_info=True)
+            raise LLMError(
+                f"LLM streaming chat failed: {e}",
                 cause=e,
                 details={"provider": provider, "model": model},
             ) from e

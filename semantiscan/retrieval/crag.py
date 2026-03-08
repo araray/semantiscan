@@ -173,28 +173,76 @@ def detect_contradiction(
 ) -> ContradictionReport | None:
     """Detect if a new fact contradicts existing facts for an entity.
 
-    In v1.0, this is a structural stub that always returns None
-    (no contradiction detected).  A v1.1 CRAG implementation will
-    use an LLM-as-judge to evaluate contradictions and return a
-    populated :class:`ContradictionReport`.
+    Uses a value-comparison heuristic: for the same entity + key +
+    namespace, if an existing *current* fact has a different value
+    from the incoming fact, that constitutes a contradiction.
+
+    Scalar values (str, int, float, bool) are compared directly.
+    Collection values (list, dict) are compared by equality.
+    ``None`` values and missing keys are treated as non-contradictory
+    (absence of information is not a contradiction).
+
+    A future v1.1+ enhancement may layer LLM-as-judge semantic
+    evaluation on top of this heuristic for ambiguous cases.
 
     Args:
-        existing_facts: Current facts for the entity.
-        new_fact: The incoming fact to check.
+        existing_facts: Current facts for the entity (each a dict
+            with at least ``key``, ``value_json``, ``namespace``,
+            ``is_current``).
+        new_fact: The incoming fact to check (dict with ``key``,
+            ``value`` or ``value_json``, optionally ``namespace``).
         entity_id: Entity identifier.
 
     Returns:
         A :class:`ContradictionReport` if a contradiction is found,
-        or None.
+        or ``None`` if no contradiction detected.
 
-    Note:
-        **v1.0 stub.**  The MetaStore's ``apply_patch()`` method is
-        the natural call-site for this hook (per §176.2.2).
+    References:
+        - Spec §176.2.2: Belief Revision Hook in MetaStore
+        - Spec §88: CRAG & Self-Healing Memory
     """
-    # v1.0: no-op — always return None (no contradiction)
-    logger.debug(
-        "CRAG contradiction check (stub): entity=%s, new_fact_key=%s",
-        entity_id,
-        new_fact.get("key", "?"),
-    )
+    new_key = new_fact.get("key")
+    new_ns = new_fact.get("namespace", "default")
+    new_value = new_fact.get("value", new_fact.get("value_json"))
+
+    if new_key is None or new_value is None:
+        return None
+
+    for existing in existing_facts:
+        # Only check current facts with matching key and namespace
+        if not existing.get("is_current", True):
+            continue
+        if existing.get("key") != new_key:
+            continue
+        if existing.get("namespace", "default") != new_ns:
+            continue
+
+        existing_value = existing.get("value_json", existing.get("value"))
+        if existing_value is None:
+            continue
+
+        # Compare values — different values for the same key = contradiction
+        if existing_value != new_value:
+            # Compute a simple confidence based on type match
+            same_type = type(existing_value) == type(new_value)
+            confidence = 0.9 if same_type else 0.6
+
+            evidence = (
+                f"Existing value for '{new_key}' in namespace '{new_ns}' "
+                f"differs: existing={existing_value!r}, new={new_value!r}"
+            )
+            logger.info(
+                "CRAG contradiction detected: entity=%s, key=%s, ns=%s",
+                entity_id,
+                new_key,
+                new_ns,
+            )
+            return ContradictionReport(
+                existing_fact=existing,
+                new_fact=new_fact,
+                entity_id=entity_id,
+                confidence=confidence,
+                evidence=evidence,
+            )
+
     return None

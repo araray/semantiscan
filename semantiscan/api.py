@@ -190,17 +190,10 @@ async def create_collection(
 def _assess_retrieval_confidence(results: list[Any]) -> float:
     """Assess retrieval confidence from result scores (§176.2.1 CRAG hook).
 
-    Returns a confidence signal based on the top-1 score and score
-    distribution.  In v1.0 this is a passive metric stored in
-    ``RetrievalBatch.metadata["retrieval_confidence"]``.  In v1.1+,
-    values below a configurable ``KNOWLEDGE_GAP_THRESHOLD`` will
-    trigger compensatory retrieval (expanded search, alternative
-    strategies).
-
-    The algorithm:
-    - No results → 0.0  (no knowledge)
-    - Top-1 score + rank-1/rank-2 drop-off → weighted confidence
-    - All scores above 0.7 → 1.0 (high confidence)
+    Delegates to :func:`~semantiscan.retrieval.crag.assess_retrieval_confidence`
+    and returns the scalar confidence score.  The full
+    :class:`~semantiscan.retrieval.crag.ConfidenceSignal` is available
+    via the CRAG module directly.
 
     Args:
         results: Ordered retrieval results (most relevant first).
@@ -208,25 +201,11 @@ def _assess_retrieval_confidence(results: list[Any]) -> float:
     Returns:
         Confidence score in [0.0, 1.0].
     """
-    if not results:
-        return 0.0
+    from .retrieval.crag import assess_retrieval_confidence
 
     scores = [getattr(r, "score", 0.0) for r in results]
-    top_score = scores[0] if scores else 0.0
-
-    if top_score >= 0.7:
-        return 1.0
-
-    # Score drop-off between rank 1 and rank 2 indicates selectivity.
-    # A large drop means the top result is clearly the best — higher
-    # confidence even if absolute score is moderate.
-    if len(scores) >= 2:
-        drop_off = scores[0] - scores[1]
-        selectivity_bonus = min(drop_off * 0.5, 0.2)
-    else:
-        selectivity_bonus = 0.0
-
-    return min(top_score + selectivity_bonus, 1.0)
+    signal = assess_retrieval_confidence(scores)
+    return signal.score
 
 
 async def retrieve(
@@ -427,11 +406,57 @@ async def retrieve(
             duration_ms=duration,
         )
 
-        # §176.2.1 CRAG architectural hook — retrieval confidence signal.
-        # In v1.1+, low confidence here triggers compensatory retrieval
-        # (expanded search, alternative strategies).  The hook is a no-op
-        # in v1.0 — the function exists for future extension only.
-        batch.metadata["retrieval_confidence"] = _assess_retrieval_confidence(results)
+        # §176.2.1 CRAG — retrieval confidence signal & compensatory retrieval.
+        # Compute confidence and trigger fallback if a knowledge gap is
+        # detected.  Compensatory retrieval tries a broader strategy or
+        # expanded top_k as a one-shot fallback (no recursion).
+        confidence = _assess_retrieval_confidence(results)
+        batch.metadata["retrieval_confidence"] = confidence
+
+        from .retrieval.crag import KNOWLEDGE_GAP_THRESHOLD, detect_knowledge_gap
+        from .retrieval.crag import assess_retrieval_confidence as _crag_assess
+
+        scores = [getattr(r, "score", 0.0) for r in results]
+        signal = _crag_assess(scores)
+
+        if detect_knowledge_gap(signal) and strategy in ("vector", "keyword"):
+            # Compensatory retrieval: try hybrid strategy as fallback
+            try:
+                fallback_strategy = "hybrid"
+                fb_retriever = get_retriever(
+                    fallback_strategy,
+                    embedder=embedder,
+                    storage=storage,
+                    collection=collection,
+                    llm=llm,
+                    config=retrieval_config,
+                    graph_store=graph_store,
+                    meta_store=metadata_store,
+                )
+                fb_results = await fb_retriever.retrieve(query, top_k=top_k, filters=filters)
+                fb_confidence = _assess_retrieval_confidence(fb_results)
+
+                if fb_confidence > confidence and fb_results:
+                    logger.info(
+                        "CRAG compensatory retrieval improved confidence: "
+                        "%.2f → %.2f (fallback=%s)",
+                        confidence,
+                        fb_confidence,
+                        fallback_strategy,
+                    )
+                    results = fb_results
+                    batch = RetrievalBatch(
+                        results=results,
+                        query=query,
+                        effective_query=query,
+                        strategy=f"{strategy}+crag:{fallback_strategy}",
+                        duration_ms=(time.monotonic() - start) * 1000,
+                    )
+                    batch.metadata["retrieval_confidence"] = fb_confidence
+                    batch.metadata["crag_compensatory"] = True
+                    batch.metadata["original_confidence"] = confidence
+            except Exception as e:
+                logger.debug("CRAG compensatory retrieval failed: %s", e)
 
         # Phase 4: Populate query cache on miss (§63)
         if query_cache is not None:

@@ -517,13 +517,14 @@ class TestLLMProtocolShim:
         assert kwargs["enable_rag"] is False
         assert result == "answer"
 
-    def test_chat_stream_raises_not_implemented(self):
-        """stream=True should raise NotImplementedError (IP-AUDIT-0009)."""
+    def test_chat_stream_collects_response(self):
+        """stream=True should collect response (streaming now supported)."""
         llmcore = MagicMock()
+        llmcore.chat = AsyncMock(return_value="streamed output")
         shim = LLMProtocolShim(llmcore)
 
-        with pytest.raises(NotImplementedError, match="[Ss]treaming"):
-            _run(shim.chat("hello", stream=True))
+        result = _run(shim.chat("hello", stream=True))
+        assert result == "streamed output"
 
     def test_chat_passes_system_prompt(self):
         """system kwarg should be forwarded when provided."""

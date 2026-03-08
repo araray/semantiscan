@@ -671,7 +671,10 @@ class GlobalContext:
                 stream: bool = False,
             ) -> str:
                 if stream:
-                    raise NotImplementedError("Streaming is not supported in standalone mode.")
+                    raise RuntimeError(
+                        "LLM not available in standalone mode. "
+                        "Install llmcore and configure a provider to use streaming."
+                    )
                 raise RuntimeError(
                     "LLM not available in standalone mode. "
                     "Install llmcore and configure a provider to use the 'ask' command. "

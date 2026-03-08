@@ -318,14 +318,16 @@ class TestLLMCoreLLMAdapter:
 
         asyncio.run(_run())
 
-    def test_chat_stream_raises(self):
+    def test_chat_stream_collects(self):
         from semantiscan.adapters.llmcore_adapter import LLMCoreLLMAdapter
 
-        adapter = LLMCoreLLMAdapter(MagicMock())
+        llmcore = MagicMock()
+        llmcore.chat = AsyncMock(return_value="streamed text")
+        adapter = LLMCoreLLMAdapter(llmcore)
 
         async def _run():
-            with pytest.raises(NotImplementedError, match="Streaming"):
-                await adapter.chat("test", stream=True)
+            result = await adapter.chat("test", stream=True)
+            assert result == "streamed text"
 
         asyncio.run(_run())
 

@@ -359,12 +359,26 @@ class LLMProtocolShim:
         kwargs: dict[str, Any] = {
             "enable_rag": False,  # Always enforce external RAG pattern
         }
-        # IP-AUDIT-0009: streaming is not implemented — fail explicitly
         if stream:
-            raise NotImplementedError(
-                "Streaming is not supported by semantiscan's LLM adapter. "
-                "Pass stream=False or omit the parameter."
-            )
+            # Stream from llmcore and collect the full response
+            kwargs["stream"] = True
+            if system is not None:
+                kwargs["system"] = system
+            if session_id is not None:
+                kwargs["session_id"] = session_id
+            if save_session:
+                kwargs["save_session"] = save_session
+            if provider is not None:
+                kwargs["provider_name"] = provider
+            if model is not None:
+                kwargs["model_name"] = model
+            response = await self._llmcore.chat(message, **kwargs)
+            if hasattr(response, "__aiter__"):
+                chunks: list[str] = []
+                async for chunk in response:
+                    chunks.append(chunk if isinstance(chunk, str) else str(chunk))
+                return "".join(chunks)
+            return response if isinstance(response, str) else str(response)
         if system is not None:
             kwargs["system"] = system
         if session_id is not None:

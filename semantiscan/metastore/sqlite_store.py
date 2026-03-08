@@ -209,6 +209,15 @@ class SqliteMetaStore(MetaStoreProtocol):
                     (entity_id, ent["entity_type"], natural_key, ent.get("pid"), _utc_now()),
                 )
                 result_ids.append(entity_id)
+                # §58 / IP-AUDIT-0007: emit ENTITY_CREATED for enricher reactivity
+                await self.emit_event(
+                    "entity_created",
+                    {
+                        "entity_id": entity_id,
+                        "entity_type": ent["entity_type"],
+                        "natural_key": natural_key,
+                    },
+                )
         await self._commit()
         return result_ids
 
@@ -309,6 +318,17 @@ class SqliteMetaStore(MetaStoreProtocol):
                 ),
             )
             fact_ids.append(fact_id)
+            # §58 / IP-AUDIT-0020: emit FACT_UPSERTED for enricher reactivity
+            await self.emit_event(
+                "fact_upserted",
+                {
+                    "fact_id": fact_id,
+                    "entity_id": entity_id,
+                    "key": key,
+                    "namespace": namespace,
+                    "mode": mode,
+                },
+            )
 
         await self._commit()
         return fact_ids
@@ -777,12 +797,25 @@ class SqliteMetaStore(MetaStoreProtocol):
         # 5. Finish run
         await self.finish_run(run_id, notes="patch applied")
 
-        return {
+        result = {
             "run_id": run_id,
             "entities_upserted": entities_count,
             "facts_inserted": facts_count,
             "edges_inserted": edges_count,
         }
+
+        # §58 / IP-AUDIT-0023: emit PATCH_APPLIED for enrichment/audit trail
+        await self.emit_event(
+            "patch_applied",
+            {
+                "run_id": run_id,
+                "entities_upserted": entities_count,
+                "facts_inserted": facts_count,
+                "edges_inserted": edges_count,
+            },
+        )
+
+        return result
 
     async def export_patch(self, run_id: str) -> dict[str, Any]:
         # Get run info

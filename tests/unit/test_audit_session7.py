@@ -36,8 +36,8 @@ class TestCRAGRetrievalConfidenceHook:
 
         assert _assess_retrieval_confidence([]) == 0.0
 
-    def test_high_score_returns_one(self):
-        """Top score ≥ 0.7 → confidence 1.0."""
+    def test_high_score_returns_high(self):
+        """Top score ≥ 0.7 → confidence equals top-1 score (via crag module)."""
         from semantiscan.api import _assess_retrieval_confidence
         from semantiscan.models.queries import RetrievalResult
 
@@ -45,7 +45,9 @@ class TestCRAGRetrievalConfidenceHook:
             RetrievalResult(chunk_id="a", content="x", score=0.85),
             RetrievalResult(chunk_id="b", content="y", score=0.40),
         ]
-        assert _assess_retrieval_confidence(results) == 1.0
+        conf = _assess_retrieval_confidence(results)
+        # crag.assess_retrieval_confidence returns top1 as baseline
+        assert conf == 0.85
 
     def test_low_score_returns_proportional(self):
         """Low top score → proportional confidence."""
@@ -60,8 +62,8 @@ class TestCRAGRetrievalConfidenceHook:
         conf = _assess_retrieval_confidence(results)
         assert 0.2 <= conf <= 0.4
 
-    def test_selectivity_bonus_applied(self):
-        """Large score drop-off between rank 1 and 2 boosts confidence."""
+    def test_confidence_equals_top1(self):
+        """Confidence score equals the top-1 retrieval score (crag module)."""
         from semantiscan.api import _assess_retrieval_confidence
         from semantiscan.models.queries import RetrievalResult
 
@@ -70,8 +72,8 @@ class TestCRAGRetrievalConfidenceHook:
             RetrievalResult(chunk_id="b", content="y", score=0.1),
         ]
         conf = _assess_retrieval_confidence(results)
-        # Drop-off = 0.4, bonus = 0.2, total = 0.5 + 0.2 = 0.7
-        assert conf > 0.5  # Higher than raw score due to selectivity
+        # crag module uses top1 as the confidence score
+        assert conf == 0.5
 
     def test_single_result_no_bonus(self):
         """Single result → no selectivity bonus."""

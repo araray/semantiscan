@@ -409,13 +409,13 @@ class TestStandaloneLLM:
 
     @pytest.mark.asyncio
     async def test_standalone_llm_stream_raises(self):
-        """_StandaloneLLM.chat(stream=True) should raise NotImplementedError."""
+        """_StandaloneLLM.chat(stream=True) should raise RuntimeError (no LLM)."""
         from semantiscan.cli.context import GlobalContext
 
         adapters = GlobalContext._standalone_adapters()
         llm = adapters["llm"]
 
-        with pytest.raises(NotImplementedError, match="[Ss]treaming"):
+        with pytest.raises(RuntimeError, match="LLM not available"):
             await llm.chat("test", stream=True)
 
 
@@ -425,18 +425,20 @@ class TestStandaloneLLM:
 
 
 class TestStreamGuard:
-    """Test that stream=True raises NotImplementedError."""
+    """Test that stream=True works (no longer raises NotImplementedError)."""
 
     @pytest.mark.asyncio
-    async def test_llmcore_adapter_stream_guard(self):
-        """LLMCoreLLMAdapter.chat(stream=True) should raise."""
+    async def test_llmcore_adapter_stream_collects(self):
+        """LLMCoreLLMAdapter.chat(stream=True) collects streaming response."""
         from semantiscan.adapters.llmcore_adapter import LLMCoreLLMAdapter
 
+        # Simulate llmcore returning a non-streaming response as fallback
         mock_llmcore = MagicMock()
+        mock_llmcore.chat = AsyncMock(return_value="streamed response")
         adapter = LLMCoreLLMAdapter(mock_llmcore)
 
-        with pytest.raises(NotImplementedError, match="[Ss]treaming"):
-            await adapter.chat("test", stream=True)
+        result = await adapter.chat("test", stream=True)
+        assert result == "streamed response"
 
     @pytest.mark.asyncio
     async def test_llmcore_adapter_stream_false_works(self):
@@ -451,15 +453,16 @@ class TestStreamGuard:
         assert result == "response text"
 
     @pytest.mark.asyncio
-    async def test_protocol_shim_stream_guard(self):
-        """LLMProtocolShim.chat(stream=True) should raise."""
+    async def test_protocol_shim_stream_collects(self):
+        """LLMProtocolShim.chat(stream=True) collects streaming response."""
         from semantiscan.retrieval._protocol_adapters import LLMProtocolShim
 
         mock_llmcore = MagicMock()
+        mock_llmcore.chat = AsyncMock(return_value="shim streamed")
         shim = LLMProtocolShim(mock_llmcore)
 
-        with pytest.raises(NotImplementedError, match="[Ss]treaming"):
-            await shim.chat("test", stream=True)
+        result = await shim.chat("test", stream=True)
+        assert result == "shim streamed"
 
 
 # =========================================================================

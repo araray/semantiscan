@@ -178,3 +178,49 @@ def register_retrieval_tools(
             "estimated_tokens": len(context) // 4,
             "collection": collection,
         }
+
+    @mcp.tool()
+    async def get_chunk_details(
+        chunk_ids: list[str],
+        collection: str = "default",
+    ) -> dict:
+        """Retrieve full details for specific chunks by their IDs.
+
+        Use this to inspect a chunk's text content and metadata after
+        finding it via the ``search`` tool.
+
+        Args:
+            chunk_ids: List of chunk IDs to retrieve (max 20).
+            collection: Collection containing the chunks.
+
+        Returns:
+            Object with chunk details (id, text, metadata) for each
+            found chunk.  Missing IDs are silently omitted.
+        """
+        if not chunk_ids:
+            return {"chunks": [], "collection": collection}
+
+        # Cap at max_results to prevent overload
+        capped_ids = chunk_ids[:max_results]
+
+        try:
+            storage = api._storage
+            if storage is None:
+                raise MCPToolError("Storage backend not initialized")
+
+            raw_results = await storage.get(collection, capped_ids)
+            chunks = []
+            for item in raw_results:
+                chunks.append({
+                    "id": item.get("id", ""),
+                    "text": item.get("text", item.get("document", "")),
+                    "metadata": item.get("metadata", {}),
+                })
+            return {
+                "chunks": chunks,
+                "collection": collection,
+                "requested": len(capped_ids),
+                "found": len(chunks),
+            }
+        except Exception as e:
+            raise MCPToolError(f"Failed to retrieve chunk details: {e}") from e
