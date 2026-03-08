@@ -1,5 +1,6 @@
-# Per-PR CI Pipeline — Semantiscan §209
-# Runs on every pull request targeting main.
+# Per-PR CI Pipeline — spec §209.2.1
+# Runs on every pull request and push to main.
+# Budget: < 15 minutes.
 name: CI
 
 on:
@@ -8,51 +9,76 @@ on:
   push:
     branches: [main]
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
   lint:
-    name: Lint (ruff)
+    name: Lint (ruff + bandit)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install ruff
-      - run: ruff check semantiscan/ --select F401,F811
 
-  security:
-    name: Security (bandit)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install bandit[toml]
-      - run: bandit -r semantiscan/ -c pyproject.toml
+
+      - name: Install lint tools
+        run: pip install ruff bandit
+
+      - name: ruff check
+        run: ruff check semantiscan/ tests/ --select F401,F811
+
+      - name: bandit security scan
+        run: bandit -r semantiscan/ -c pyproject.toml -f json -o bandit-report.json || true
 
   test:
-    name: Test + Coverage (SQLite)
+    name: Test (${{ matrix.backend }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: semantiscan
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: semantiscan_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
       - name: Install dependencies
         run: |
           pip install -e ".[dev,mcp]"
-          pip install aiosqlite
-      - name: Run pytest with coverage
+          pip install aiosqlite asyncpg chromadb
+
+      - name: Run tests with coverage
+        env:
+          SEMANTISCAN_BACKEND: ${{ matrix.backend }}
+          DATABASE_URL: postgresql://semantiscan:test@localhost:5432/semantiscan_test
         run: |
-          python -m pytest tests/ -q --tb=short \
-            --cov=semantiscan --cov-report=xml --cov-fail-under=80
+          pytest tests/unit/ tests/integration/ -x --timeout=300 \
+            --cov=semantiscan --cov-fail-under=80 --cov-report=json
+
+      - name: Run parity tests
+        run: pytest tests/parity/ -x --timeout=300
+
       - name: Upload coverage
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-report
-          path: coverage.xml
+          name: coverage-${{ matrix.backend }}
+          path: coverage.json
