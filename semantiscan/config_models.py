@@ -900,6 +900,12 @@ class EnrichmentAppConfig(BaseModel):
     skip_on_persistent_failure: bool = Field(
         default=True, description="Skip items that persistently fail."
     )
+    concurrent_enrichers: int = Field(
+        default=4, description="Number of concurrent enricher workers."
+    )
+    checkpoint_interval: int = Field(
+        default=10, description="Checkpoint enrichment progress every N items."
+    )
     llm_provider_key: str | None = Field(
         default=None, description="LLM provider for LLM-based enrichers."
     )

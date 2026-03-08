@@ -322,6 +322,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_retries": 3,  # Retries per enrichment item
         "retry_delay_seconds": 1.0,  # Delay between retries
         "skip_on_persistent_failure": True,  # Skip items that persistently fail
+        "concurrent_enrichers": 4,  # Number of concurrent enricher workers
+        "checkpoint_interval": 10,  # Checkpoint enrichment progress every N items
         "llm_provider_key": None,  # LLM provider for LLM-based enrichers
         "llm_model": None,  # LLM model for LLM-based enrichers
     },

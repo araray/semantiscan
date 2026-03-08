@@ -866,6 +866,13 @@ retry_delay_seconds = 1.0
 # If false, failed items are retried indefinitely.
 skip_on_persistent_failure = true
 
+# Number of concurrent enricher workers.
+concurrent_enrichers = 4
+
+# Checkpoint enrichment progress every N items processed.
+# Allows resuming from the last checkpoint after restarts.
+checkpoint_interval = 10
+
 # LLM provider key (from [llm.providers]) for LLM-based enrichers
 # (e.g., LLMSummarizerEnricher).
 # llm_provider_key =
