@@ -723,15 +723,19 @@ class MemoryService:
         )
 
     # ------------------------------------------------------------------
-    # 7. CONSOLIDATE — Sleep-time pipeline stub (§87)
+    # 7. CONSOLIDATE — Sleep-time pipeline (§87)
     # ------------------------------------------------------------------
 
     async def consolidate(self) -> ConsolidationResult:
-        """Run the consolidation cycle (§87).
+        """Run the full consolidation cycle (§87).
 
-        For v1.0, this implements only the decay sweep (§86.2).
-        Clustering + distillation require scipy and are deferred to
-        Phase 9.
+        Pipeline steps (§87.2):
+            1. DECAY SWEEP — apply utility-based decay function (§86.2)
+            2. EXPIRE EPHEMERAL — tombstone expired ephemeral items
+            3. CLUSTER & DISTILL — cluster episodic memories, LLM-distill
+               into semantic memories (requires scipy + LLM; optional)
+            4. ARCHIVE BELOW-THRESHOLD — tombstone low-importance items,
+               summarizing undistilled episodics first
 
         The decay function (§86.2):
             w(t+1) = w(t) + α·Ū(t) − β·f(t)
@@ -746,6 +750,12 @@ class MemoryService:
           facts (e.g., "this module must not be imported before X").
         - Adding a utility term (+α·Ū) lets frequently-accessed items
           resist decay, while stale items naturally sink.
+
+        Graceful degradation:
+        - If scipy unavailable → skip clustering, still decay + archive
+        - If LLM unavailable → skip distillation + summarization
+        - If vector store unavailable → skip embedding retrieval for
+          clustering, fall back to no-cluster mode
         """
         started = datetime.now(UTC)
         run_id = await self._meta.begin_run(
@@ -767,7 +777,7 @@ class MemoryService:
             )
             result.items_scanned = len(entities)
 
-            # Compute max access count for normalization
+            # Build items_data from entity facts (skip tombstoned)
             max_access = 1
             items_data: list[dict[str, Any]] = []
             for ent in entities:
@@ -788,7 +798,7 @@ class MemoryService:
                     }
                 )
 
-            # Decay sweep
+            # --- Step 1: DECAY SWEEP (§86.2) ---
             decay_rate = self._config.get("decay_rate", 0.01)
             access_alpha = 0.05
             reference_days = 30.0
@@ -818,11 +828,6 @@ class MemoryService:
                 new_imp = max(0.0, min(1.0, new_imp))
 
                 if abs(new_imp - old_imp) > 0.001:
-                    reason = "time_decay"
-                    if new_imp < threshold:
-                        reason = "threshold_archive"
-                        result.items_archived += 1
-
                     await self._meta.put_facts(
                         [
                             {
@@ -835,6 +840,39 @@ class MemoryService:
                         ],
                         mode="replace_key",
                     )
+                    # Update in-memory copy for downstream steps
+                    idata["facts"]["memory.importance"] = round(new_imp, 4)
+
+            # --- Step 2: EXPIRE EPHEMERAL (§87.2 step 2) ---
+            expired_count = await self._expire_ephemeral_items(
+                items_data,
+                now,
+                threshold,
+                run_id,
+            )
+            result.items_archived += expired_count
+
+            # --- Step 3: CLUSTER & DISTILL (§87.4) ---
+            distilled_count = await self._cluster_and_distill_step(
+                items_data,
+                now,
+                run_id,
+                result,
+            )
+            result.summaries_created += distilled_count
+
+            # --- Step 4: ARCHIVE BELOW-THRESHOLD (§87.2 step 5) ---
+            # Re-read importance values after decay sweep for accurate
+            # threshold comparison.  min_age prevents archiving brand-new items.
+            min_age_days = self._config.get("archive_min_age_days", 7)
+            archived_count = await self._archive_below_threshold(
+                items_data,
+                threshold,
+                now,
+                min_age_days,
+                run_id,
+            )
+            result.items_archived += archived_count
 
             result.finished_at = datetime.now(UTC)
 
@@ -844,6 +882,7 @@ class MemoryService:
                     "run_id": run_id,
                     "items_scanned": result.items_scanned,
                     "summaries_created": result.summaries_created,
+                    "clusters_formed": result.clusters_formed,
                     "archived": result.items_archived,
                 },
                 run_id=run_id,
@@ -860,6 +899,712 @@ class MemoryService:
                 logger.debug("Failed to finish consolidation run %s: %s", run_id, exc)
 
         return result
+
+    # ------------------------------------------------------------------
+    # 7a. EXPIRE EPHEMERAL — §87.2 step 2
+    # ------------------------------------------------------------------
+
+    async def _expire_ephemeral_items(
+        self,
+        items_data: list[dict[str, Any]],
+        now: datetime,
+        importance_threshold: float,
+        run_id: str,
+    ) -> int:
+        """Expire ephemeral items past their expiry timestamp.
+
+        Decision (§87.2 step 2):
+        - Expired items with importance > threshold are promoted to
+          short_term (they proved valuable enough to keep).
+        - Expired items below threshold are tombstoned + vector-deleted.
+
+        Returns:
+            Count of items tombstoned (not promoted).
+        """
+        tombstoned = 0
+        for idata in items_data:
+            fm = idata["facts"]
+            if fm.get("memory.kind") != MemoryKind.EPHEMERAL.value:
+                continue
+            expires_str = fm.get("memory.expires_at")
+            if not expires_str:
+                continue
+            try:
+                expires_at = datetime.fromisoformat(str(expires_str))
+                if expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=UTC)
+            except (ValueError, TypeError):
+                continue
+            if expires_at >= now:
+                continue  # Not yet expired
+
+            importance = float(fm.get("memory.importance", 0.5))
+            eid = idata["entity_id"]
+
+            if importance > importance_threshold:
+                # Promote: change kind to short_term
+                await self._meta.put_facts(
+                    [
+                        {
+                            "entity_id": eid,
+                            "key": "memory.kind",
+                            "value": MemoryKind.SHORT_TERM.value,
+                            "namespace": "system",
+                            "run_id": run_id,
+                        }
+                    ],
+                    mode="replace_key",
+                )
+                logger.debug(
+                    "Promoted ephemeral %s to short_term (importance=%.2f)",
+                    eid,
+                    importance,
+                )
+            else:
+                # Tombstone + vector delete
+                await self._meta.put_facts(
+                    [
+                        {
+                            "entity_id": eid,
+                            "key": "memory.tombstone",
+                            "value": True,
+                            "namespace": "system",
+                            "run_id": run_id,
+                        }
+                    ],
+                    mode="replace_key",
+                )
+                # Delete vector document
+                collection = fm.get("vector.collection")
+                doc_id = fm.get("vector.doc_id")
+                if collection and doc_id:
+                    try:
+                        await self._vector_delete(str(collection), str(doc_id))
+                    except Exception as e:
+                        logger.warning(
+                            "Vector delete failed for expired ephemeral %s: %s",
+                            eid,
+                            e,
+                        )
+                tombstoned += 1
+                logger.debug("Tombstoned expired ephemeral %s", eid)
+
+        return tombstoned
+
+    # ------------------------------------------------------------------
+    # 7b. CLUSTER & DISTILL — §87.4
+    # ------------------------------------------------------------------
+
+    async def _cluster_and_distill_step(
+        self,
+        items_data: list[dict[str, Any]],
+        now: datetime,
+        run_id: str,
+        result: ConsolidationResult,
+    ) -> int:
+        """Cluster related episodic memories and distill into semantic facts.
+
+        Algorithm (§87.4):
+        1. Select episodic items (ephemeral/short_term) within window
+        2. Retrieve embeddings from vector store
+        3. Agglomerative clustering (scipy) with distance threshold
+        4. LLM-distill each multi-member cluster into a semantic memory
+        5. Create DERIVED_FROM edges to source episodes
+
+        Graceful degradation:
+        - If scipy unavailable: skip entirely (log warning)
+        - If LLM unavailable: skip distillation (clusters detected but
+          not summarized)
+        - If embeddings unavailable: skip clustering
+
+        Returns:
+            Count of newly created distilled memories.
+        """
+        # Check for scipy availability
+        try:
+            from scipy.cluster.hierarchy import fcluster, linkage  # noqa: F401
+        except ImportError:
+            logger.warning(
+                "scipy not available — skipping memory clustering "
+                "(install with pip install scipy or semantiscan[consolidation])"
+            )
+            return 0
+
+        import numpy as np
+
+        # Select eligible episodic items
+        # Criteria: tier=episodic, kind in {ephemeral, short_term},
+        # not tombstoned, within consolidation window
+        window_days = self._config.get("consolidation_window_days", 30)
+        eligible: list[dict[str, Any]] = []
+        for idata in items_data:
+            fm = idata["facts"]
+            if fm.get("memory.tombstone"):
+                continue
+            if fm.get("memory.tier") != MemoryTier.EPISODIC.value:
+                continue
+            if fm.get("memory.kind") not in (
+                MemoryKind.EPHEMERAL.value,
+                MemoryKind.SHORT_TERM.value,
+            ):
+                continue
+            # Check window
+            created_str = fm.get("memory.created_at")
+            if created_str:
+                try:
+                    created = datetime.fromisoformat(str(created_str))
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=UTC)
+                    age_days = (now - created).total_seconds() / 86400.0
+                    if age_days > window_days:
+                        continue
+                except (ValueError, TypeError):
+                    pass
+            eligible.append(idata)
+
+        if len(eligible) < 2:
+            logger.debug(
+                "Only %d eligible episodic items — need ≥2 for clustering",
+                len(eligible),
+            )
+            return 0
+
+        # Retrieve embeddings from vector store
+        if self._embedder is None or self._vector is None:
+            logger.warning("Embedder or vector store unavailable — skipping clustering")
+            return 0
+
+        # Get texts and compute embeddings
+        texts = [str(d["facts"].get("memory.text", "")) for d in eligible]
+        try:
+            embeddings_list = await self._embedder.embed(texts)
+        except Exception as e:
+            logger.warning("Embedding failed during clustering: %s", e)
+            return 0
+
+        if not embeddings_list or len(embeddings_list) != len(eligible):
+            logger.warning("Embedding count mismatch — skipping clustering")
+            return 0
+
+        # Build distance matrix
+        vecs = np.array(embeddings_list, dtype=np.float64)
+        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+        norms = np.where(norms == 0, 1.0, norms)
+        normalized = vecs / norms
+        sim_matrix = normalized @ normalized.T
+        # Clip for numerical stability
+        sim_matrix = np.clip(sim_matrix, -1.0, 1.0)
+        distance_matrix = 1.0 - sim_matrix
+
+        # Agglomerative clustering on condensed distance vector
+        from scipy.cluster.hierarchy import fcluster, linkage
+        from scipy.spatial.distance import squareform
+
+        # squareform expects a symmetric distance matrix with zero diagonal
+        np.fill_diagonal(distance_matrix, 0.0)
+        try:
+            condensed = squareform(distance_matrix, checks=False)
+        except Exception as e:
+            logger.warning("Distance matrix conversion failed: %s", e)
+            return 0
+
+        if len(condensed) == 0:
+            return 0
+
+        try:
+            linkage_matrix = linkage(condensed, method="average")
+        except Exception as e:
+            logger.warning("Linkage computation failed: %s", e)
+            return 0
+
+        # Distance threshold from config (default: cosine > 0.75 similarity
+        # → distance threshold = 1.0 - 0.75 = 0.25)
+        sim_threshold = self._config.get("cluster_similarity_threshold", 0.75)
+        dist_threshold = 1.0 - sim_threshold
+
+        labels = fcluster(linkage_matrix, t=dist_threshold, criterion="distance")
+
+        # Group by cluster label
+        clusters: dict[int, list[dict[str, Any]]] = {}
+        for label, item_data in zip(labels, eligible):
+            clusters.setdefault(int(label), []).append(item_data)
+
+        # Count meaningful clusters (≥2 members)
+        multi_clusters = {cid: members for cid, members in clusters.items() if len(members) >= 2}
+        result.clusters_formed = len(multi_clusters)
+
+        if not multi_clusters:
+            logger.debug("No multi-member clusters formed")
+            return 0
+
+        # Distill each cluster via LLM
+        distilled_count = 0
+        for cluster_id, members in multi_clusters.items():
+            new_eid = await self._distill_cluster(members, run_id)
+            if new_eid is not None:
+                distilled_count += 1
+
+        return distilled_count
+
+    async def _distill_cluster(
+        self,
+        members: list[dict[str, Any]],
+        run_id: str,
+    ) -> str | None:
+        """Distill a cluster of episodic memories into a single semantic memory.
+
+        Algorithm (§87.4 step 4):
+        1. Concatenate member texts (token-budget aware)
+        2. LLM prompt: distill into a generalized fact
+        3. Create new memory_item: tier=semantic, kind=long_term
+        4. Create DERIVED_FROM edges from new → each member
+        5. Score new item via LLM importance assessment
+
+        Returns:
+            Entity ID of the newly created semantic memory, or None if
+            distillation failed or LLM is unavailable.
+        """
+        if self._llm is None:
+            logger.warning("LLM unavailable — skipping cluster distillation")
+            return None
+
+        # Concatenate member texts (cap at ~2000 chars to stay within budget)
+        texts = []
+        total_chars = 0
+        max_chars = self._config.get("distill_max_chars", 2000)
+        for m in members:
+            text = str(m["facts"].get("memory.text", ""))
+            if total_chars + len(text) > max_chars and texts:
+                break
+            texts.append(text)
+            total_chars += len(text)
+
+        if not texts:
+            return None
+
+        combined = "\n---\n".join(texts)
+
+        # LLM distillation prompt
+        prompt = (
+            "Distill these related observations into a single, stable, "
+            "generalized fact. Preserve key specifics but remove "
+            "session-specific details. Be concise (1-3 sentences).\n\n"
+            f"Observations:\n{combined}"
+        )
+
+        try:
+            # Call LLM (enable_rag=False per spec — semantiscan handles RAG)
+            if hasattr(self._llm, "chat"):
+                distilled_text = await self._llm.chat(
+                    prompt,
+                    enable_rag=False,
+                )
+            else:
+                logger.warning("LLM adapter missing chat() method")
+                return None
+        except Exception as e:
+            logger.warning("LLM distillation failed: %s", e)
+            return None
+
+        if not distilled_text or not isinstance(distilled_text, str):
+            logger.warning("LLM returned empty distillation")
+            return None
+
+        # Quality gate: distilled text should be non-trivial
+        distilled_text = distilled_text.strip()
+        if len(distilled_text) < 10:
+            logger.warning(
+                "Distilled text too short (%d chars) — skipping",
+                len(distilled_text),
+            )
+            return None
+
+        # Create new semantic memory entity
+        import uuid
+
+        new_id = str(uuid.uuid4())
+        tenant = str(members[0]["facts"].get("memory.tenant_id", "default"))
+        workspace = str(members[0]["facts"].get("memory.workspace_id", "default"))
+        natural_key = f"memory_item://{tenant}/{workspace}/{new_id}"
+
+        [entity_id] = await self._meta.upsert_entities(
+            [
+                {
+                    "entity_type": "memory_item",
+                    "natural_key": natural_key,
+                }
+            ]
+        )
+
+        # Store facts for the new semantic memory
+        import hashlib
+
+        content_hash = hashlib.sha256(distilled_text.lower().strip().encode()).hexdigest()
+        now_iso = datetime.now(UTC).isoformat()
+        await self._meta.put_facts(
+            [
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.text",
+                    "value": distilled_text,
+                    "namespace": "system",
+                    "run_id": run_id,
+                },
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.kind",
+                    "value": MemoryKind.LONG_TERM.value,
+                    "namespace": "system",
+                    "run_id": run_id,
+                },
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.tier",
+                    "value": MemoryTier.SEMANTIC.value,
+                    "namespace": "system",
+                    "run_id": run_id,
+                },
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.importance",
+                    "value": 0.7,  # Default importance for distilled items
+                    "namespace": "system",
+                    "run_id": run_id,
+                },
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.source",
+                    "value": MemorySource.SYSTEM.value,
+                    "namespace": "system",
+                    "run_id": run_id,
+                },
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.content_hash",
+                    "value": content_hash,
+                    "namespace": "system",
+                    "run_id": run_id,
+                },
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.created_at",
+                    "value": now_iso,
+                    "namespace": "system",
+                    "run_id": run_id,
+                },
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.access_count",
+                    "value": 0,
+                    "namespace": "system",
+                    "run_id": run_id,
+                },
+            ],
+            mode="replace_key",
+        )
+
+        # Embed the distilled text into vector store
+        if self._embedder is not None and self._vector is not None:
+            try:
+                embeddings = await self._embedder.embed([distilled_text])
+                collection = f"mem_{tenant}_{workspace}"
+                await self._vector_add(
+                    collection,
+                    entity_id,
+                    distilled_text,
+                    embeddings[0],
+                    {
+                        "kind": MemoryKind.LONG_TERM.value,
+                        "tier": MemoryTier.SEMANTIC.value,
+                        "importance": 0.7,
+                        "tenant_id": tenant,
+                        "workspace_id": workspace,
+                        "content_hash": content_hash,
+                        "created_at": now_iso,
+                    },
+                )
+                await self._meta.put_facts(
+                    [
+                        {
+                            "entity_id": entity_id,
+                            "key": "vector.collection",
+                            "value": collection,
+                            "namespace": "system",
+                            "run_id": run_id,
+                        },
+                        {
+                            "entity_id": entity_id,
+                            "key": "vector.doc_id",
+                            "value": entity_id,
+                            "namespace": "system",
+                            "run_id": run_id,
+                        },
+                    ],
+                )
+            except Exception as e:
+                logger.warning("Vector write for distilled memory %s failed: %s", entity_id, e)
+
+        # Create DERIVED_FROM edges: new → each cluster member
+        edges = [
+            {
+                "src_entity_id": entity_id,
+                "rel_type": "DERIVED_FROM",
+                "dst_entity_id": m["entity_id"],
+                "namespace": "system",
+                "run_id": run_id,
+            }
+            for m in members
+        ]
+        await self._meta.put_edges(edges)
+
+        logger.info(
+            "Distilled %d episodic memories into semantic memory %s",
+            len(members),
+            entity_id,
+        )
+        return entity_id
+
+    # ------------------------------------------------------------------
+    # 7c. ARCHIVE BELOW-THRESHOLD — §87.2 step 5
+    # ------------------------------------------------------------------
+
+    async def _archive_below_threshold(
+        self,
+        items_data: list[dict[str, Any]],
+        threshold: float,
+        now: datetime,
+        min_age_days: float,
+        run_id: str,
+    ) -> int:
+        """Tombstone items whose importance has fallen below threshold.
+
+        Decision (§87.2 step 5):
+        - Skip core-tier items (they are agent-managed, never auto-archived)
+        - Skip brand-new items (younger than min_age_days)
+        - Episodic items without a DERIVED_FROM edge pointing to them are
+          summarized first (if LLM available) before tombstoning
+        - Already-distilled items or low-value items are tombstoned directly
+
+        Returns:
+            Count of items tombstoned.
+        """
+        archived = 0
+
+        for idata in items_data:
+            fm = idata["facts"]
+            # Skip tombstoned
+            if fm.get("memory.tombstone"):
+                continue
+
+            # Check importance threshold
+            importance = float(fm.get("memory.importance", 0.5))
+            if importance >= threshold:
+                continue
+
+            # Skip core tier (never auto-archived per §87.2)
+            tier = fm.get("memory.tier", "")
+            if tier == MemoryTier.CORE.value:
+                continue
+
+            # Skip brand-new items
+            created_str = fm.get("memory.created_at")
+            if created_str:
+                try:
+                    created = datetime.fromisoformat(str(created_str))
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=UTC)
+                    age_days = (now - created).total_seconds() / 86400.0
+                    if age_days < min_age_days:
+                        continue
+                except (ValueError, TypeError):
+                    pass
+
+            eid = idata["entity_id"]
+
+            # Check if already distilled (has incoming DERIVED_FROM edge)
+            already_distilled = False
+            try:
+                edges = await self._meta.get_edges(
+                    eid,
+                    rel_types=["DERIVED_FROM"],
+                    direction="incoming",
+                )
+                if edges:
+                    already_distilled = True
+            except Exception:
+                pass
+
+            # For episodic items not yet distilled: summarize first
+            if (
+                tier == MemoryTier.EPISODIC.value
+                and not already_distilled
+                and self._llm is not None
+            ):
+                text = str(fm.get("memory.text", ""))
+                if text:
+                    try:
+                        summary_text = await self._llm.chat(
+                            f"Summarize this memory in one concise sentence:\n{text}",
+                            enable_rag=False,
+                        )
+                        if (
+                            summary_text
+                            and isinstance(summary_text, str)
+                            and len(summary_text.strip()) >= 10
+                        ):
+                            # Create a summary semantic memory before tombstoning
+                            await self._create_archive_summary(
+                                eid,
+                                summary_text.strip(),
+                                fm,
+                                run_id,
+                            )
+                    except Exception as e:
+                        logger.debug("Archive summarization failed for %s: %s", eid, e)
+
+            # Tombstone the original
+            await self._meta.put_facts(
+                [
+                    {
+                        "entity_id": eid,
+                        "key": "memory.tombstone",
+                        "value": True,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    }
+                ],
+                mode="replace_key",
+            )
+
+            # Delete vector document
+            collection = fm.get("vector.collection")
+            doc_id = fm.get("vector.doc_id")
+            if collection and doc_id:
+                try:
+                    await self._vector_delete(str(collection), str(doc_id))
+                except Exception as e:
+                    logger.warning("Vector delete failed for archived %s: %s", eid, e)
+
+            archived += 1
+
+        return archived
+
+    async def _create_archive_summary(
+        self,
+        source_entity_id: str,
+        summary_text: str,
+        source_facts: dict[str, Any],
+        run_id: str,
+    ) -> str | None:
+        """Create a compact summary memory linked to the archived original.
+
+        Per §86.3: archived episodic memories get a "Consolidated Insight"
+        summary stored as a new semantic memory with a DERIVED_FROM edge.
+
+        Returns:
+            Entity ID of the summary memory, or None on failure.
+        """
+        import uuid
+
+        new_id = str(uuid.uuid4())
+        tenant = str(source_facts.get("memory.tenant_id", "default"))
+        workspace = str(source_facts.get("memory.workspace_id", "default"))
+        natural_key = f"memory_item://{tenant}/{workspace}/{new_id}"
+
+        try:
+            [entity_id] = await self._meta.upsert_entities(
+                [
+                    {
+                        "entity_type": "memory_item",
+                        "natural_key": natural_key,
+                    }
+                ]
+            )
+
+            import hashlib
+
+            content_hash = hashlib.sha256(summary_text.lower().strip().encode()).hexdigest()
+            now_iso = datetime.now(UTC).isoformat()
+
+            await self._meta.put_facts(
+                [
+                    {
+                        "entity_id": entity_id,
+                        "key": "memory.text",
+                        "value": summary_text,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    },
+                    {
+                        "entity_id": entity_id,
+                        "key": "memory.kind",
+                        "value": MemoryKind.LONG_TERM.value,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    },
+                    {
+                        "entity_id": entity_id,
+                        "key": "memory.tier",
+                        "value": MemoryTier.SEMANTIC.value,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    },
+                    {
+                        "entity_id": entity_id,
+                        "key": "memory.importance",
+                        "value": 0.7,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    },
+                    {
+                        "entity_id": entity_id,
+                        "key": "memory.source",
+                        "value": MemorySource.SYSTEM.value,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    },
+                    {
+                        "entity_id": entity_id,
+                        "key": "memory.content_hash",
+                        "value": content_hash,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    },
+                    {
+                        "entity_id": entity_id,
+                        "key": "memory.created_at",
+                        "value": now_iso,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    },
+                    {
+                        "entity_id": entity_id,
+                        "key": "memory.access_count",
+                        "value": 0,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    },
+                ],
+                mode="replace_key",
+            )
+
+            # DERIVED_FROM edge: summary → source
+            await self._meta.put_edges(
+                [
+                    {
+                        "src_entity_id": entity_id,
+                        "rel_type": "DERIVED_FROM",
+                        "dst_entity_id": source_entity_id,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    }
+                ]
+            )
+
+            return entity_id
+        except Exception as e:
+            logger.warning("Archive summary creation failed: %s", e)
+            return None
 
     # ------------------------------------------------------------------
     # 8. WORKING MEMORY — In-process buffer (Decision D2)
