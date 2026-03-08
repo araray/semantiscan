@@ -8,7 +8,6 @@ Targets:
 """
 
 import subprocess
-import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -25,25 +24,32 @@ chromadb = pytest.importorskip("chromadb")
 
 
 class TestChromaDBClient:
-    """Tests for core/vector_db/chromadb_client.py with real chromadb."""
+    """Tests for core/vector_db/chromadb_client.py with real chromadb.
 
-    def test_init_in_memory(self):
+    ChromaDBClient always uses PersistentClient, so every test must use
+    a real temporary directory — *not* ``":memory:"``, which would be
+    treated as a literal filesystem path and pollute the working tree.
+    """
+
+    def test_init(self, tmp_path):
         from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 
-        client = ChromaDBClient(path=Path(":memory:"), collection_name="test_init")
+        db_dir = tmp_path / "chroma_init"
+        client = ChromaDBClient(path=db_dir, collection_name="test_init")
         assert client.collection is not None
 
-    def test_init_persistent(self):
+    def test_init_persistent(self, tmp_path):
         from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            client = ChromaDBClient(path=Path(tmpdir), collection_name="test_persist")
-            assert client.collection is not None
+        db_dir = tmp_path / "chroma_persist"
+        client = ChromaDBClient(path=db_dir, collection_name="test_persist")
+        assert client.collection is not None
 
-    def test_add_chunks(self):
+    def test_add_chunks(self, tmp_path):
         from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 
-        client = ChromaDBClient(path=Path(":memory:"), collection_name="test_add_cv")
+        db_dir = tmp_path / "chroma_add"
+        client = ChromaDBClient(path=db_dir, collection_name="test_add_cv")
         chunks = [
             Chunk(id="c1", content="hello world", metadata={"file_path": "a.py"}),
             Chunk(id="c2", content="foo bar", metadata={"file_path": "b.py"}),
@@ -51,10 +57,11 @@ class TestChromaDBClient:
         embeddings = [[0.1] * 384, [0.2] * 384]
         client.add_chunks(chunks, embeddings)
 
-    def test_query(self):
+    def test_query(self, tmp_path):
         from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 
-        client = ChromaDBClient(path=Path(":memory:"), collection_name="test_query_cv")
+        db_dir = tmp_path / "chroma_query"
+        client = ChromaDBClient(path=db_dir, collection_name="test_query_cv")
         chunks = [Chunk(id="c1", content="hello", metadata={"file_path": "a.py"})]
         embeddings = [[0.1] * 384]
         client.add_chunks(chunks, embeddings)
@@ -62,10 +69,11 @@ class TestChromaDBClient:
         assert isinstance(results, list)
         assert len(results) >= 1
 
-    def test_query_empty(self):
+    def test_query_empty(self, tmp_path):
         from semantiscan.core.vector_db.chromadb_client import ChromaDBClient
 
-        client = ChromaDBClient(path=Path(":memory:"), collection_name="test_empty_cv")
+        db_dir = tmp_path / "chroma_empty"
+        client = ChromaDBClient(path=db_dir, collection_name="test_empty_cv")
         results = client.query(query_embedding=[0.1] * 384, top_k=5)
         assert isinstance(results, list)
         assert len(results) == 0
@@ -87,12 +95,13 @@ class TestClientFactory:
 
         assert callable(create_vector_client)
 
-    def test_create_chromadb_client(self):
+    def test_create_chromadb_client(self, tmp_path):
         from semantiscan.core.vector_db.client_factory import create_vector_client
 
+        db_dir = tmp_path / "chroma_factory"
         config = MagicMock()
         config.vector_backend = "chromadb"
-        config.path = ":memory:"
+        config.path = str(db_dir)
         config.collection_name = "factory_test_cv"
         client = create_vector_client(config)
         assert client is not None
