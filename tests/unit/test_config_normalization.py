@@ -111,13 +111,20 @@ class TestNoOverwrite:
     """
 
     def test_default_propagates_to_alias(self, normalize):
-        """If hybrid_search=True (default) and enable_hybrid_search=False (user),
-        the user's non-default value propagates to the alias."""
-        cfg = {"retrieval": {"hybrid_search": True, "enable_hybrid_search": False}}
+        """When one alias side matches DEFAULT_CONFIG and the other has a
+        user-supplied non-default value, the non-default value propagates."""
+        from semantiscan.config.loader import DEFAULT_CONFIG
+
+        default_hs = DEFAULT_CONFIG["retrieval"]["hybrid_search"]
+        non_default = not default_hs
+
+        # Put the DEFAULT value on the hybrid_search side,
+        # and a NON-default value on the enable_hybrid_search side.
+        cfg = {"retrieval": {"hybrid_search": default_hs, "enable_hybrid_search": non_default}}
         normalize(cfg)
-        # enable_hybrid_search=False is non-default → wins over hybrid_search=True (default)
-        assert cfg["retrieval"]["hybrid_search"] is False
-        assert cfg["retrieval"]["enable_hybrid_search"] is False
+        # The non-default value should win and propagate to the default side.
+        assert cfg["retrieval"]["hybrid_search"] is non_default
+        assert cfg["retrieval"]["enable_hybrid_search"] is non_default
 
     def test_threshold_default_propagates(self, normalize):
         """similarity_threshold=0.5 (default) + min_score=0.7 (user) → user wins."""

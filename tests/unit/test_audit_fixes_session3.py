@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import pytest
 
-
 # =========================================================================
 # V-CFG-12: MCP SSE port validation
 # =========================================================================
@@ -389,5 +388,9 @@ class TestLegacyTypingImportsRemoved:
         from pathlib import Path
 
         content = Path(module_path).read_text()
-        assert "from typing import List" not in content, f"{module_path} still has legacy List import"
-        assert "from typing import Dict" not in content, f"{module_path} still has legacy Dict import"
+        assert "from typing import List" not in content, (
+            f"{module_path} still has legacy List import"
+        )
+        assert "from typing import Dict" not in content, (
+            f"{module_path} still has legacy Dict import"
+        )
