@@ -109,10 +109,10 @@ def assess_retrieval_confidence(
         A :class:`ConfidenceSignal` with the computed metrics.
 
     Note:
-        **v1.0 stub.**  This function is implemented but not called by
-        the main retrieval pipeline.  A future CRAG integration will
-        call it from ``api.retrieve()`` and use the result to decide
-        whether compensatory retrieval is needed.
+        Wired into the main retrieval pipeline via ``api.retrieve()``
+        (§176.2.1 CRAG integration).  When the confidence signal
+        indicates a knowledge gap, compensatory retrieval with a
+        hybrid strategy is triggered automatically.
     """
     if not scores:
         return ConfidenceSignal(
@@ -156,7 +156,8 @@ def detect_knowledge_gap(
         True if a knowledge gap is detected.
 
     Note:
-        **v1.0 stub.**  Not wired into the pipeline.
+        Called by ``api.retrieve()`` to decide whether compensatory
+        retrieval should be triggered (§176.2.1 CRAG integration).
     """
     return signal.score < threshold
 

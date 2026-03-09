@@ -4,6 +4,37 @@ All notable changes to Semantiscan are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — Release Gate Verification
+
+### Added — Release Gate Tests (v0.39.26)
+- **G-05 CLI completeness**: 100 tests verifying all 15 top-level commands,
+  30+ subcommands, --help output, exit codes (§145.2), global flags, and
+  description quality. All commands documented and functional.
+- **G-10 Security**: 8 AST-based security scan tests checking for eval/exec
+  on user input, hardcoded credentials (API keys, passwords), shell=True
+  subprocess calls, pickle deserialization, os.system(), and SQL injection.
+  Zero violations found. Bandit scan confirms: 0 HIGH, 32 MEDIUM (all false
+  positives — class-constant table names in parameterized SQL), 16 LOW
+  (accepted patterns: empty ArangoDB default password, git subprocess calls).
+- **G-11 MCP functional**: 14 tests verifying SemantiScanMCP server builds,
+  all 14+ tools registered (search, ask, get_context, get_chunk_details,
+  memory_recall/store/link/forget, get_entity_facts, insert_metadata_patch,
+  graph_traverse, list_collections, server_health), conditional tool
+  registration (memory/graph tools skipped when services unavailable),
+  MCPNotAvailableError on missing mcp package, custom server name, and
+  transport validation.
+- **G-12 Memory functional**: 11 E2E tests using real SqliteMetaStore +
+  InMemoryVectorStore + SimpleEmbedder (no mocks for core service). Covers:
+  remember→recall→forget cycle, dedup via content hash, importance filtering,
+  tag-based storage, multi-memory search ranking, health check, hard forget,
+  empty store search, nonexistent entity forget.
+
+### Fixed
+- Stale docstrings in `retrieval/crag.py`: `assess_retrieval_confidence()`
+  and `detect_knowledge_gap()` docstrings updated to reflect that they ARE
+  now wired into the pipeline (no longer "v1.0 stub" since Phase 1 wired
+  them into `api.retrieve()`).
+
 ## [Unreleased] — Audit Compliance Fixes
 
 ### Fixed — S9 (Code Quality Cleanup)
