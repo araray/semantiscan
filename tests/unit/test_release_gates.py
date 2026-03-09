@@ -92,12 +92,27 @@ class TestG05CLICompleteness:
         "eval": ["chunks", "ir", "ragas"],
         "index": ["compact", "delete", "export", "list", "status"],
         "memory": [
-            "add", "export", "forget", "health", "import", "link",
-            "search", "show", "stats", "tag",
+            "add",
+            "export",
+            "forget",
+            "health",
+            "import",
+            "link",
+            "search",
+            "show",
+            "stats",
+            "tag",
         ],
         "meta": [
-            "aliases", "apply-patch", "edges", "enrichment", "entity",
-            "export-patch", "facts", "stats", "traverse",
+            "aliases",
+            "apply-patch",
+            "edges",
+            "enrichment",
+            "entity",
+            "export-patch",
+            "facts",
+            "stats",
+            "traverse",
         ],
         "prompt": ["create", "list", "show", "test", "validate"],
     }
@@ -141,11 +156,7 @@ class TestG05CLICompleteness:
 
     @pytest.mark.parametrize(
         "group,subcmd",
-        [
-            (group, subcmd)
-            for group, subcmds in SUBCOMMANDS.items()
-            for subcmd in subcmds
-        ],
+        [(group, subcmd) for group, subcmds in SUBCOMMANDS.items() for subcmd in subcmds],
     )
     def test_subcommand_help(self, group, subcmd):
         """Every subcommand in every group should have working --help."""
@@ -163,9 +174,7 @@ class TestG05CLICompleteness:
         result = self.runner.invoke(cli, [group, "--help"])
         assert result.exit_code == 0
         for subcmd in subcmds:
-            assert subcmd in result.output, (
-                f"Subcommand '{subcmd}' not listed in '{group} --help'"
-            )
+            assert subcmd in result.output, f"Subcommand '{subcmd}' not listed in '{group} --help'"
 
     # -- Exit codes (§145.2) --
 
@@ -186,9 +195,17 @@ class TestG05CLICompleteness:
 
     # -- Global options --
 
-    @pytest.mark.parametrize("flag", [
-        "--verbose", "-v", "--quiet", "-q", "--json", "--no-color",
-    ])
+    @pytest.mark.parametrize(
+        "flag",
+        [
+            "--verbose",
+            "-v",
+            "--quiet",
+            "-q",
+            "--json",
+            "--no-color",
+        ],
+    )
     def test_global_flags_accepted(self, flag):
         """Global flags should be accepted without error (when used with --help)."""
         result = self.runner.invoke(cli, [flag, "--help"])
@@ -293,11 +310,11 @@ class TestG10Security:
         """
         # Patterns for common API key formats
         key_patterns = [
-            r'(?<!["\'])sk-[a-zA-Z0-9]{20,}',   # OpenAI keys
-            r'(?<!["\'])ghp_[a-zA-Z0-9]{36,}',   # GitHub personal access tokens
-            r'(?<!["\'])gho_[a-zA-Z0-9]{36,}',   # GitHub OAuth tokens
-            r'(?<!["\'])xoxb-[a-zA-Z0-9-]+',     # Slack bot tokens
-            r'(?<!["\'])xoxp-[a-zA-Z0-9-]+',     # Slack user tokens
+            r'(?<!["\'])sk-[a-zA-Z0-9]{20,}',  # OpenAI keys
+            r'(?<!["\'])ghp_[a-zA-Z0-9]{36,}',  # GitHub personal access tokens
+            r'(?<!["\'])gho_[a-zA-Z0-9]{36,}',  # GitHub OAuth tokens
+            r'(?<!["\'])xoxb-[a-zA-Z0-9-]+',  # Slack bot tokens
+            r'(?<!["\'])xoxp-[a-zA-Z0-9-]+',  # Slack user tokens
         ]
         violations = []
         for path in all_py_files:
@@ -305,12 +322,10 @@ class TestG10Security:
             for pattern in key_patterns:
                 for match in re.finditer(pattern, content):
                     # Skip if inside a string literal that looks like a placeholder
-                    context = content[max(0, match.start() - 20):match.end() + 10]
+                    context = content[max(0, match.start() - 20) : match.end() + 10]
                     if "..." in context or "example" in context.lower():
                         continue
-                    violations.append(
-                        f"{path.relative_to(_PROJECT_ROOT)}: {match.group()[:20]}..."
-                    )
+                    violations.append(f"{path.relative_to(_PROJECT_ROOT)}: {match.group()[:20]}...")
         assert not violations, f"Hardcoded API keys found:\n  " + "\n  ".join(violations)
 
     def test_no_hardcoded_passwords(self, all_py_files):
@@ -335,18 +350,18 @@ class TestG10Security:
                     continue
                 # Check if this is inside a docstring or comment
                 line_start = content.rfind("\n", 0, match.start()) + 1
-                line = content[line_start:match.end()]
+                line = content[line_start : match.end()]
                 if line.lstrip().startswith("#"):
                     continue
                 # Check if inside a triple-quoted docstring
                 # Heuristic: count triple quotes before the match
-                before = content[:match.start()]
+                before = content[: match.start()]
                 triple_double = before.count('"""')
                 triple_single = before.count("'''")
                 if triple_double % 2 == 1 or triple_single % 2 == 1:
                     continue  # Inside a docstring
                 violations.append(
-                    f"{path.relative_to(_PROJECT_ROOT)}:{content[:match.start()].count(chr(10))+1}: "
+                    f"{path.relative_to(_PROJECT_ROOT)}:{content[: match.start()].count(chr(10)) + 1}: "
                     f"password='{value}'"
                 )
         assert not violations, f"Hardcoded passwords found:\n  " + "\n  ".join(violations)
@@ -367,9 +382,7 @@ class TestG10Security:
                 for kw in node.keywords:
                     if kw.arg == "shell":
                         if isinstance(kw.value, ast.Constant) and kw.value.value is True:
-                            violations.append(
-                                f"{path.relative_to(_PROJECT_ROOT)}:{node.lineno}"
-                            )
+                            violations.append(f"{path.relative_to(_PROJECT_ROOT)}:{node.lineno}")
         assert not violations, f"shell=True subprocess calls:\n  " + "\n  ".join(violations)
 
     def test_no_pickle_loads(self, all_asts):
@@ -381,9 +394,7 @@ class TestG10Security:
                     func = node.func
                     if isinstance(func, ast.Attribute) and func.attr in ("loads", "load"):
                         if isinstance(func.value, ast.Name) and func.value.id == "pickle":
-                            violations.append(
-                                f"{path.relative_to(_PROJECT_ROOT)}:{node.lineno}"
-                            )
+                            violations.append(f"{path.relative_to(_PROJECT_ROOT)}:{node.lineno}")
         assert not violations, f"pickle.loads() calls found:\n  " + "\n  ".join(violations)
 
     def test_sql_uses_parameterized_queries(self, all_py_files):
@@ -409,11 +420,11 @@ class TestG10Security:
                 for match in re.finditer(pattern, content, re.IGNORECASE):
                     # Check it's not in a comment or docstring
                     line_start = content.rfind("\n", 0, match.start()) + 1
-                    line = content[line_start:match.end()].lstrip()
+                    line = content[line_start : match.end()].lstrip()
                     if line.startswith("#"):
                         continue
                     violations.append(
-                        f"{path.relative_to(_PROJECT_ROOT)}:{content[:match.start()].count(chr(10))+1}"
+                        f"{path.relative_to(_PROJECT_ROOT)}:{content[: match.start()].count(chr(10)) + 1}"
                     )
         assert not violations, (
             f"Possible SQL injection (user value in f-string SQL WHERE/VALUES):\n  "
@@ -427,11 +438,13 @@ class TestG10Security:
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call):
                     func = node.func
-                    if (isinstance(func, ast.Attribute) and func.attr == "system"
-                            and isinstance(func.value, ast.Name) and func.value.id == "os"):
-                        violations.append(
-                            f"{path.relative_to(_PROJECT_ROOT)}:{node.lineno}"
-                        )
+                    if (
+                        isinstance(func, ast.Attribute)
+                        and func.attr == "system"
+                        and isinstance(func.value, ast.Name)
+                        and func.value.id == "os"
+                    ):
+                        violations.append(f"{path.relative_to(_PROJECT_ROOT)}:{node.lineno}")
         assert not violations, f"os.system() calls found:\n  " + "\n  ".join(violations)
 
 
@@ -470,10 +483,15 @@ class TestG11MCPFunctional:
         )
         # Attach a mock MemoryService
         mock_mem = MagicMock()
-        mock_mem.search = AsyncMock(return_value=MagicMock(
-            results=[], total_candidates=0, retrieval_time_ms=0,
-            strategy_used="metastore", collections_searched=[],
-        ))
+        mock_mem.search = AsyncMock(
+            return_value=MagicMock(
+                results=[],
+                total_candidates=0,
+                retrieval_time_ms=0,
+                strategy_used="metastore",
+                collections_searched=[],
+            )
+        )
         mock_mem.add = AsyncMock(return_value=MagicMock(id="test-id", entity_id="eid-1"))
         mock_mem.forget = AsyncMock(return_value=True)
         api._memory_service = mock_mem
@@ -538,8 +556,7 @@ class TestG11MCPFunctional:
         mcp, _ = mcp_server
         tool_names = self._get_tool_names(mcp)
         assert len(tool_names) >= 12, (
-            f"Too few tools registered: {len(tool_names)} (need ≥12). "
-            f"Tools: {sorted(tool_names)}"
+            f"Too few tools registered: {len(tool_names)} (need ≥12). Tools: {sorted(tool_names)}"
         )
 
     def test_memory_tools_skipped_when_no_memory_service(self, mock_api):
@@ -580,6 +597,7 @@ class TestG11MCPFunctional:
         mock_api = MagicMock()
 
         import builtins as _builtins
+
         _real_import = _builtins.__import__
 
         def _blocking_import(name, *args, **kwargs):
@@ -601,6 +619,7 @@ class TestG11MCPFunctional:
         # If we got this far, the import already worked in fixtures.
         # Do an explicit check.
         import semantiscan.mcp_server
+
         assert hasattr(semantiscan.mcp_server, "SemantiScanMCP")
 
     def test_custom_server_name(self, mock_api):

@@ -103,19 +103,38 @@ class TestGetMetaStoreFallback:
 
     @pytest.mark.asyncio
     async def test_fallback_postgres_no_asyncpg(self):
-        """_get_meta_store raises ClickException for postgres without asyncpg."""
+        """_get_meta_store raises ClickException for postgres without asyncpg.
+
+        The function does ``from ...metastore import PostgresMetaStore``
+        inside a try/except ImportError.  We must remove the attribute
+        from the already-loaded parent module so the from-import fails —
+        patching only ``sys.modules["semantiscan.metastore.postgres_store"]``
+        is not enough because the parent module already cached the symbol.
+        """
         import click
 
+        import semantiscan.metastore as _ms_mod
         from semantiscan.cli.commands.meta import _get_meta_store
 
         ctx = SimpleNamespace(
             raw_config={"metastore": {"backend": "postgres", "postgres_url": "postgresql://x"}},
         )
 
-        with patch.dict("sys.modules", {"semantiscan.metastore.postgres_store": None}):
-            # Force ImportError on PostgresMetaStore import
-            with pytest.raises((click.ClickException, ImportError)):
-                await _get_meta_store(ctx)
+        # Temporarily remove PostgresMetaStore from the parent module's
+        # namespace.  ``from ...metastore import PostgresMetaStore`` checks
+        # the module attribute first; only if absent does it try a
+        # submodule import (which we also block via sys.modules).
+        _orig = getattr(_ms_mod, "PostgresMetaStore", None)
+        try:
+            if hasattr(_ms_mod, "PostgresMetaStore"):
+                delattr(_ms_mod, "PostgresMetaStore")
+            with patch.dict("sys.modules", {"semantiscan.metastore.postgres_store": None}):
+                with pytest.raises(click.ClickException, match="asyncpg"):
+                    await _get_meta_store(ctx)
+        finally:
+            # Restore so other tests are unaffected
+            if _orig is not None:
+                _ms_mod.PostgresMetaStore = _orig
 
     @pytest.mark.asyncio
     async def test_fallback_unknown_backend_raises(self):
@@ -167,15 +186,24 @@ class TestMetaStatsCommand:
 
         ctx = _make_ctx(json_output=True)
         store = _make_meta_store()
-        store.get_stats = AsyncMock(return_value={
-            "entity_count": 42, "fact_count": 100, "edge_count": 10,
-            "event_count": 5, "run_count": 2, "chunk_count": 88,
-            "entity_types": {"file": 30, "function": 12},
-            "edge_types": {"CALLS": 8, "IMPORTS": 2},
-        })
-        store.health = AsyncMock(return_value={
-            "backend": "sqlite", "schema_version": 4,
-        })
+        store.get_stats = AsyncMock(
+            return_value={
+                "entity_count": 42,
+                "fact_count": 100,
+                "edge_count": 10,
+                "event_count": 5,
+                "run_count": 2,
+                "chunk_count": 88,
+                "entity_types": {"file": 30, "function": 12},
+                "edge_types": {"CALLS": 8, "IMPORTS": 2},
+            }
+        )
+        store.health = AsyncMock(
+            return_value={
+                "backend": "sqlite",
+                "schema_version": 4,
+            }
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -190,15 +218,24 @@ class TestMetaStatsCommand:
 
         ctx = _make_ctx(json_output=False)
         store = _make_meta_store()
-        store.get_stats = AsyncMock(return_value={
-            "entity_count": 5, "fact_count": 10, "edge_count": 3,
-            "event_count": 1, "run_count": 1, "chunk_count": 20,
-            "entity_types": {"file": 3, "function": 2},
-            "edge_types": {"CALLS": 2, "IMPORTS": 1},
-        })
-        store.health = AsyncMock(return_value={
-            "backend": "sqlite", "schema_version": 4,
-        })
+        store.get_stats = AsyncMock(
+            return_value={
+                "entity_count": 5,
+                "fact_count": 10,
+                "edge_count": 3,
+                "event_count": 1,
+                "run_count": 1,
+                "chunk_count": 20,
+                "entity_types": {"file": 3, "function": 2},
+                "edge_types": {"CALLS": 2, "IMPORTS": 1},
+            }
+        )
+        store.health = AsyncMock(
+            return_value={
+                "backend": "sqlite",
+                "schema_version": 4,
+            }
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -236,10 +273,15 @@ class TestMetaEntityCommand:
 
         ctx = _make_ctx()
         store = _make_meta_store()
-        store.get_entity_by_key = AsyncMock(return_value={
-            "entity_id": "uuid-1", "natural_key": "file:main.py",
-            "entity_type": "file", "pid": "abc123", "created_at": "2025-01-01",
-        })
+        store.get_entity_by_key = AsyncMock(
+            return_value={
+                "entity_id": "uuid-1",
+                "natural_key": "file:main.py",
+                "entity_type": "file",
+                "pid": "abc123",
+                "created_at": "2025-01-01",
+            }
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -272,9 +314,13 @@ class TestMetaEntityCommand:
 
         ctx = _make_ctx(json_output=True)
         store = _make_meta_store()
-        store.get_entity_by_key = AsyncMock(return_value={
-            "entity_id": "id-1", "natural_key": "x", "entity_type": "file",
-        })
+        store.get_entity_by_key = AsyncMock(
+            return_value={
+                "entity_id": "id-1",
+                "natural_key": "x",
+                "entity_type": "file",
+            }
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -306,12 +352,17 @@ class TestMetaFactsCommand:
 
         ctx = _make_ctx()
         store = _make_meta_store()
-        store.get_entity_by_key = AsyncMock(return_value={
-            "entity_id": "eid1", "natural_key": "file:x",
-        })
-        store.get_resolved_facts = AsyncMock(return_value={
-            "eid1": {"language": "python", "line_count": 42},
-        })
+        store.get_entity_by_key = AsyncMock(
+            return_value={
+                "entity_id": "eid1",
+                "natural_key": "file:x",
+            }
+        )
+        store.get_resolved_facts = AsyncMock(
+            return_value={
+                "eid1": {"language": "python", "line_count": 42},
+            }
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -330,12 +381,24 @@ class TestMetaFactsCommand:
         ctx = _make_ctx()
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "eid1"})
-        store.get_facts = AsyncMock(return_value=[
-            {"key": "lang", "value_json": "python", "namespace": "default",
-             "confidence": 0.95, "is_current": True},
-            {"key": "lang", "value_json": "py", "namespace": "alias",
-             "confidence": 0.5, "is_current": False},
-        ])
+        store.get_facts = AsyncMock(
+            return_value=[
+                {
+                    "key": "lang",
+                    "value_json": "python",
+                    "namespace": "default",
+                    "confidence": 0.95,
+                    "is_current": True,
+                },
+                {
+                    "key": "lang",
+                    "value_json": "py",
+                    "namespace": "alias",
+                    "confidence": 0.5,
+                    "is_current": False,
+                },
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -351,9 +414,11 @@ class TestMetaFactsCommand:
         ctx = _make_ctx(json_output=True)
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "eid1"})
-        store.get_facts = AsyncMock(return_value=[
-            {"key": "k", "value_json": "v", "namespace": "default", "is_current": True},
-        ])
+        store.get_facts = AsyncMock(
+            return_value=[
+                {"key": "k", "value_json": "v", "namespace": "default", "is_current": True},
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -401,9 +466,11 @@ class TestMetaFactsCommand:
         ctx = _make_ctx(json_output=True)
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "eid1"})
-        store.get_resolved_facts = AsyncMock(return_value={
-            "eid1": {"lang": "python"},
-        })
+        store.get_resolved_facts = AsyncMock(
+            return_value={
+                "eid1": {"lang": "python"},
+            }
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -454,10 +521,12 @@ class TestMetaEdgesCommand:
         ctx = _make_ctx()
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "e1"})
-        store.get_edges = AsyncMock(return_value=[
-            {"rel_type": "CALLS", "dst_entity_id": "e2", "confidence": 0.9},
-            {"rel_type": "IMPORTS", "dst_entity_id": "e3", "confidence": None},
-        ])
+        store.get_edges = AsyncMock(
+            return_value=[
+                {"rel_type": "CALLS", "dst_entity_id": "e2", "confidence": 0.9},
+                {"rel_type": "IMPORTS", "dst_entity_id": "e3", "confidence": None},
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -473,9 +542,11 @@ class TestMetaEdgesCommand:
         ctx = _make_ctx()
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "e1"})
-        store.get_edges = AsyncMock(return_value=[
-            {"rel_type": "CALLS", "src_entity_id": "e0", "confidence": 0.8},
-        ])
+        store.get_edges = AsyncMock(
+            return_value=[
+                {"rel_type": "CALLS", "src_entity_id": "e0", "confidence": 0.8},
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -538,9 +609,11 @@ class TestMetaEdgesCommand:
         ctx = _make_ctx()
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "e1"})
-        store.get_edges = AsyncMock(return_value=[
-            {"rel_type": "CALLS", "dst_entity_id": "e2", "confidence": 0.7},
-        ])
+        store.get_edges = AsyncMock(
+            return_value=[
+                {"rel_type": "CALLS", "dst_entity_id": "e2", "confidence": 0.7},
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -560,10 +633,12 @@ class TestMetaTraverseCommand:
         ctx = _make_ctx()
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "e1"})
-        store.traverse = AsyncMock(return_value=[
-            {"natural_key": "file:b.py", "rel_type": "CALLS", "depth": 1},
-            {"entity_id": "e3", "rel_type": "IMPORTS", "depth": 2},
-        ])
+        store.traverse = AsyncMock(
+            return_value=[
+                {"natural_key": "file:b.py", "rel_type": "CALLS", "depth": 1},
+                {"entity_id": "e3", "rel_type": "IMPORTS", "depth": 2},
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -639,9 +714,11 @@ class TestMetaTraverseCommand:
         ctx = _make_ctx()
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "e1"})
-        store.traverse = AsyncMock(return_value=[
-            {"natural_key": "file:b.py", "rel_type": "CALLS", "depth": 1},
-        ])
+        store.traverse = AsyncMock(
+            return_value=[
+                {"natural_key": "file:b.py", "rel_type": "CALLS", "depth": 1},
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -696,10 +773,14 @@ class TestMetaApplyPatchCommand:
 
         ctx = _make_ctx()
         store = _make_meta_store()
-        store.apply_patch = AsyncMock(return_value={
-            "run_id": "run-1", "entities_upserted": 1,
-            "facts_inserted": 2, "edges_inserted": 0,
-        })
+        store.apply_patch = AsyncMock(
+            return_value={
+                "run_id": "run-1",
+                "entities_upserted": 1,
+                "facts_inserted": 2,
+                "edges_inserted": 0,
+            }
+        )
 
         patch_data = {
             "version": "1.0",
@@ -716,12 +797,15 @@ class TestMetaApplyPatchCommand:
             mock_patch.upserts.edges = []
             mock_patch.model_dump = MagicMock(return_value=patch_data)
 
-            with patch(
-                "semantiscan.metastore.models.MetaPatch.model_validate",
-                return_value=mock_patch,
-            ), patch(
-                "semantiscan.cli.commands.meta._get_meta_store",
-                new=AsyncMock(return_value=store),
+            with (
+                patch(
+                    "semantiscan.metastore.models.MetaPatch.model_validate",
+                    return_value=mock_patch,
+                ),
+                patch(
+                    "semantiscan.cli.commands.meta._get_meta_store",
+                    new=AsyncMock(return_value=store),
+                ),
             ):
                 await _meta_apply_patch(ctx, patch_file, dry_run=False)
         finally:
@@ -751,12 +835,15 @@ class TestMetaApplyPatchCommand:
             mock_patch.upserts.edges = []
             mock_patch.model_dump = MagicMock(return_value=patch_data)
 
-            with patch(
-                "semantiscan.metastore.models.MetaPatch.model_validate",
-                return_value=mock_patch,
-            ), patch(
-                "semantiscan.cli.commands.meta._get_meta_store",
-                new=AsyncMock(return_value=store),
+            with (
+                patch(
+                    "semantiscan.metastore.models.MetaPatch.model_validate",
+                    return_value=mock_patch,
+                ),
+                patch(
+                    "semantiscan.cli.commands.meta._get_meta_store",
+                    new=AsyncMock(return_value=store),
+                ),
             ):
                 await _meta_apply_patch(ctx, patch_file, dry_run=False)
         finally:
@@ -806,11 +893,13 @@ class TestMetaExportPatchCommand:
 
         ctx = _make_ctx()
         store = _make_meta_store()
-        store.export_patch = AsyncMock(return_value={
-            "entities": [{"natural_key": "file:x"}],
-            "facts": [],
-            "edges": [],
-        })
+        store.export_patch = AsyncMock(
+            return_value={
+                "entities": [{"natural_key": "file:x"}],
+                "facts": [],
+                "edges": [],
+            }
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -868,10 +957,12 @@ class TestMetaAliasesCommand:
         ctx = _make_ctx()
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "e1"})
-        store.get_aliases = AsyncMock(return_value=[
-            {"alias_key": "main.py", "alias_type": "filename", "source_run": "r1"},
-            {"alias_key": "app.main", "alias_type": "module"},
-        ])
+        store.get_aliases = AsyncMock(
+            return_value=[
+                {"alias_key": "main.py", "alias_type": "filename", "source_run": "r1"},
+                {"alias_key": "app.main", "alias_type": "module"},
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -890,9 +981,11 @@ class TestMetaAliasesCommand:
         ctx = _make_ctx(json_output=True)
         store = _make_meta_store()
         store.get_entity_by_key = AsyncMock(return_value={"entity_id": "e1"})
-        store.get_aliases = AsyncMock(return_value=[
-            {"alias_key": "main.py", "alias_type": "filename"},
-        ])
+        store.get_aliases = AsyncMock(
+            return_value=[
+                {"alias_key": "main.py", "alias_type": "filename"},
+            ]
+        )
 
         with patch(
             "semantiscan.cli.commands.meta._get_meta_store",
@@ -1041,12 +1134,15 @@ class TestMetaEnrichmentCommands:
         mock_mgr.config.poll_interval_seconds = 5.0
         mock_mgr.close = AsyncMock()
 
-        with patch(
-            "semantiscan.cli.commands.meta._get_enrichment_manager",
-            new=AsyncMock(return_value=(mock_mgr, mock_store)),
-        ), patch(
-            "semantiscan.metastore.enrichment.manager.background_enrichment_loop",
-            new=AsyncMock(side_effect=KeyboardInterrupt),
+        with (
+            patch(
+                "semantiscan.cli.commands.meta._get_enrichment_manager",
+                new=AsyncMock(return_value=(mock_mgr, mock_store)),
+            ),
+            patch(
+                "semantiscan.metastore.enrichment.manager.background_enrichment_loop",
+                new=AsyncMock(side_effect=KeyboardInterrupt),
+            ),
         ):
             # Should handle KeyboardInterrupt without re-raising
             await _enrichment_watch(ctx, poll_interval=1.0)
@@ -1064,12 +1160,15 @@ class TestMetaEnrichmentCommands:
         mock_mgr.config.poll_interval_seconds = 5.0
         mock_mgr.close = AsyncMock()
 
-        with patch(
-            "semantiscan.cli.commands.meta._get_enrichment_manager",
-            new=AsyncMock(return_value=(mock_mgr, mock_store)),
-        ), patch(
-            "semantiscan.metastore.enrichment.manager.background_enrichment_loop",
-            new=AsyncMock(side_effect=asyncio.CancelledError),
+        with (
+            patch(
+                "semantiscan.cli.commands.meta._get_enrichment_manager",
+                new=AsyncMock(return_value=(mock_mgr, mock_store)),
+            ),
+            patch(
+                "semantiscan.metastore.enrichment.manager.background_enrichment_loop",
+                new=AsyncMock(side_effect=asyncio.CancelledError),
+            ),
         ):
             await _enrichment_watch(ctx, poll_interval=None)
 
@@ -1086,12 +1185,15 @@ class TestMetaEnrichmentCommands:
         mock_mgr.config.poll_interval_seconds = 5.0
         mock_mgr.close = AsyncMock(side_effect=Exception("close fail"))
 
-        with patch(
-            "semantiscan.cli.commands.meta._get_enrichment_manager",
-            new=AsyncMock(return_value=(mock_mgr, mock_store)),
-        ), patch(
-            "semantiscan.metastore.enrichment.manager.background_enrichment_loop",
-            new=AsyncMock(side_effect=RuntimeError("loop fail")),
+        with (
+            patch(
+                "semantiscan.cli.commands.meta._get_enrichment_manager",
+                new=AsyncMock(return_value=(mock_mgr, mock_store)),
+            ),
+            patch(
+                "semantiscan.metastore.enrichment.manager.background_enrichment_loop",
+                new=AsyncMock(side_effect=RuntimeError("loop fail")),
+            ),
         ):
             with pytest.raises(SystemExit):
                 await _enrichment_watch(ctx, poll_interval=2.0)
@@ -1111,8 +1213,13 @@ class TestFormatFactRow:
         from semantiscan.cli.commands.meta import _format_fact_row
 
         result = _format_fact_row(
-            {"key": "k", "value_json": "v", "namespace": "ns1",
-             "confidence": 0.75, "is_current": False},
+            {
+                "key": "k",
+                "value_json": "v",
+                "namespace": "ns1",
+                "confidence": 0.75,
+                "is_current": False,
+            },
             show_all=True,
         )
         assert "[ns1]" in result
@@ -1182,10 +1289,12 @@ class TestEvalChunksCommand:
         ctx = _make_ctx()
         ctx.storage = AsyncMock()
         ctx.storage.collection_info = AsyncMock(return_value={"count": 10})
-        ctx.storage.query = AsyncMock(return_value=[
-            {"document": "def foo():\n    return 42\n"},
-            {"document": "class Bar:\n    pass\n"},
-        ])
+        ctx.storage.query = AsyncMock(
+            return_value=[
+                {"document": "def foo():\n    return 42\n"},
+                {"document": "class Bar:\n    pass\n"},
+            ]
+        )
 
         await _eval_chunks_async(ctx, "default", 50, json_output=True)
 
@@ -1197,9 +1306,11 @@ class TestEvalChunksCommand:
         ctx = _make_ctx()
         ctx.storage = AsyncMock()
         ctx.storage.collection_info = AsyncMock(return_value={"count": 10})
-        ctx.storage.query = AsyncMock(return_value=[
-            {"document": "import os\nimport sys\ndef main():\n    pass\n"},
-        ])
+        ctx.storage.query = AsyncMock(
+            return_value=[
+                {"document": "import os\nimport sys\ndef main():\n    pass\n"},
+            ]
+        )
 
         await _eval_chunks_async(ctx, "default", 50, json_output=False)
 
@@ -1314,7 +1425,9 @@ class TestVectorClientFactory:
         from semantiscan.core.vector_db.client_factory import create_vector_client_async
 
         config = SimpleNamespace(
-            vector_backend="chromadb", path="./db", collection_name="test",
+            vector_backend="chromadb",
+            path="./db",
+            collection_name="test",
         )
 
         mock_client = MagicMock()
@@ -1374,10 +1487,16 @@ class TestEmbeddingManagerInit:
 
         # Bypass Pydantic validation to test the defense-in-depth else branch
         config = SimpleNamespace(
-            model_name="test", provider="cohere", device="cpu",
-            api_key_env=None, max_request_tokens=8000, base_url=None,
-            tokenizer_name=None, uses_doc_query_prefixes=False,
-            query_prefix=None, document_prefix=None,
+            model_name="test",
+            provider="cohere",
+            device="cpu",
+            api_key_env=None,
+            max_request_tokens=8000,
+            base_url=None,
+            tokenizer_name=None,
+            uses_doc_query_prefixes=False,
+            query_prefix=None,
+            document_prefix=None,
         )
         with pytest.raises(ValueError, match="not supported"):
             EmbeddingManager(config)
@@ -1388,11 +1507,13 @@ class TestEmbeddingManagerInit:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
+            model_name="test-model",
+            provider="sentence-transformers",
         )
 
         with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", False,
+            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+            False,
         ):
             with pytest.raises(RuntimeError, match="sentence-transformers"):
                 EmbeddingManager(config)
@@ -1403,7 +1524,8 @@ class TestEmbeddingManagerInit:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="text-embedding-3-small", provider="openai",
+            model_name="text-embedding-3-small",
+            provider="openai",
             api_key_env=None,
         )
 
@@ -1418,7 +1540,8 @@ class TestEmbeddingManagerInit:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="text-embedding-3-small", provider="openai",
+            model_name="text-embedding-3-small",
+            provider="openai",
             api_key_env="NONEXISTENT_API_KEY_12345",
         )
 
@@ -1435,7 +1558,8 @@ class TestEmbeddingManagerInit:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="nomic-embed-text", provider="ollama",
+            model_name="nomic-embed-text",
+            provider="ollama",
         )
 
         with patch("semantiscan.core.embedding.manager.ollama", None):
@@ -1452,15 +1576,21 @@ class TestEmbeddingManagerTokenizer:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
+            model_name="test-model",
+            provider="sentence-transformers",
         )
 
         # Create with mocked SentenceTransformer
         mock_st = MagicMock()
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
         ):
             mgr = EmbeddingManager(config)
             estimator = mgr.get_token_estimator()
@@ -1476,7 +1606,8 @@ class TestEmbeddingManagerTokenizer:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
+            model_name="test-model",
+            provider="sentence-transformers",
             tokenizer_name="cl100k_base",
         )
 
@@ -1484,13 +1615,19 @@ class TestEmbeddingManagerTokenizer:
         mock_tokenizer = MagicMock()
         mock_tokenizer.encode = MagicMock(return_value=[1, 2, 3])
 
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
-        ), patch(
-            "semantiscan.core.embedding.manager.tiktoken",
-        ) as mock_tiktoken:
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.tiktoken",
+            ) as mock_tiktoken,
+        ):
             mock_tiktoken.get_encoding = MagicMock(return_value=mock_tokenizer)
             mgr = EmbeddingManager(config)
             estimator = mgr.get_token_estimator()
@@ -1507,17 +1644,24 @@ class TestEmbeddingManagerGetEmbedding:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
-            uses_doc_query_prefixes=True, query_prefix="search_query: ",
+            model_name="test-model",
+            provider="sentence-transformers",
+            uses_doc_query_prefixes=True,
+            query_prefix="search_query: ",
         )
 
         mock_st = MagicMock()
         mock_st.encode = MagicMock(return_value=[0.1, 0.2, 0.3])
 
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
         ):
             mgr = EmbeddingManager(config)
             result = mgr.get_embedding("test query")
@@ -1532,16 +1676,22 @@ class TestEmbeddingManagerGetEmbedding:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
+            model_name="test-model",
+            provider="sentence-transformers",
         )
 
         mock_st = MagicMock()
         mock_st.encode = MagicMock(side_effect=RuntimeError("encode fail"))
 
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
         ):
             mgr = EmbeddingManager(config)
             result = mgr.get_embedding("test")
@@ -1553,14 +1703,20 @@ class TestEmbeddingManagerGetEmbedding:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
+            model_name="test-model",
+            provider="sentence-transformers",
         )
 
         mock_st = MagicMock()
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
         ):
             mgr = EmbeddingManager(config)
             # Forcibly remove all providers
@@ -1580,14 +1736,20 @@ class TestEmbeddingManagerGetEmbeddings:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
+            model_name="test-model",
+            provider="sentence-transformers",
         )
 
         mock_st = MagicMock()
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
         ):
             mgr = EmbeddingManager(config)
             result = mgr.get_embeddings([])
@@ -1599,17 +1761,24 @@ class TestEmbeddingManagerGetEmbeddings:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
-            uses_doc_query_prefixes=True, document_prefix="search_document: ",
+            model_name="test-model",
+            provider="sentence-transformers",
+            uses_doc_query_prefixes=True,
+            document_prefix="search_document: ",
         )
 
         mock_st = MagicMock()
         mock_st.encode = MagicMock(return_value=[[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]])
 
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
         ):
             mgr = EmbeddingManager(config)
             result = mgr.get_embeddings(["text1", "text2"])
@@ -1621,16 +1790,22 @@ class TestEmbeddingManagerGetEmbeddings:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
+            model_name="test-model",
+            provider="sentence-transformers",
         )
 
         mock_st = MagicMock()
         mock_st.encode = MagicMock(side_effect=RuntimeError("batch fail"))
 
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
         ):
             mgr = EmbeddingManager(config)
             result = mgr.get_embeddings(["text1"])
@@ -1642,14 +1817,20 @@ class TestEmbeddingManagerGetEmbeddings:
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         config = EmbeddingModelConfig(
-            model_name="test-model", provider="sentence-transformers",
+            model_name="test-model",
+            provider="sentence-transformers",
         )
 
         mock_st = MagicMock()
-        with patch(
-            "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE", True,
-        ), patch(
-            "semantiscan.core.embedding.manager.SentenceTransformer", return_value=mock_st,
+        with (
+            patch(
+                "semantiscan.core.embedding.manager.SENTENCE_TRANSFORMERS_AVAILABLE",
+                True,
+            ),
+            patch(
+                "semantiscan.core.embedding.manager.SentenceTransformer",
+                return_value=mock_st,
+            ),
         ):
             mgr = EmbeddingManager(config)
             mgr.model = None
