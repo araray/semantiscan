@@ -47,9 +47,10 @@ __all__: list[str] = [
 
 # Chunking models
 try:
-    from .chunks import Chunk, ChunkMetadata, HierarchicalChunk, ProcessedChunk
+    from .chunks import Chunk, ChunkMetadata, ContentType, HierarchicalChunk, ProcessedChunk, RichChunk
 
-    __all__.extend(["Chunk", "ProcessedChunk", "ChunkMetadata", "HierarchicalChunk"])
+    __all__.extend(["Chunk", "ProcessedChunk", "ChunkMetadata", "HierarchicalChunk",
+                     "ContentType", "RichChunk"])
 except ImportError:
     pass
 

@@ -338,6 +338,110 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "rerank": False,  # Enable post-SOTA reranking
         "rerank_model": None,  # Reranker model name
     },
+    # Rich document ingestion configuration (Part XVII, Phase 0)
+    # Controls the multimodal document ingestor for HTML, PDF, EPUB, DJVU.
+    "document": {
+        "enabled": True,  # Master switch for rich document ingestion
+        # -- Blob store -------------------------------------------------
+        "blob_store": "local",  # "local" | "s3"
+        "blob_store_path": "~/.local/share/semantiscan/blobs",
+        # "blob_store_bucket": "",      # S3 bucket (when blob_store="s3")
+        # "blob_store_prefix": "semantiscan/",  # S3 prefix
+        # -- OCR --------------------------------------------------------
+        "ocr": {
+            "enabled": True,
+            "engine": "tesseract",  # tesseract | easyocr | paddleocr | doctr
+            "tesseract_languages": "eng+por+spa+deu+fra+chi_sim+rus",
+            "fallback_engine": "",  # secondary engine if primary fails
+            "min_text_density": 50,  # chars/page below which OCR is triggered
+            "confidence_threshold": 0.3,  # below this → low-confidence
+        },
+        # -- VLM (Vision-Language Model) --------------------------------
+        "vlm": {
+            "enabled": False,
+            "provider": "llmcore",  # llmcore | local | api
+            "model": "",  # e.g. "qwen2.5-vl-7b"
+            "device": "cpu",  # cpu | cuda | mps
+        },
+        # -- Formula extraction -----------------------------------------
+        "formulas": {
+            "enabled": False,
+            "engine": "pix2tex",  # pix2tex | unimernet | pix2text | vlm
+        },
+        # -- Table extraction -------------------------------------------
+        "tables": {
+            "enabled": False,
+            "engine": "pdfplumber",  # pdfplumber | camelot | table_transformer | vlm
+        },
+        # -- Chart linearization ----------------------------------------
+        "charts": {
+            "enabled": False,
+            "engine": "vlm",  # deplot | vlm
+        },
+        # -- Chemistry extraction ---------------------------------------
+        "chemistry": {
+            "enabled": False,
+            "engine": "decimer",  # decimer | chemvlm | osra
+        },
+        # -- Vision captioning ------------------------------------------
+        "vision": {
+            "enabled": False,
+            "model": "blip2",  # blip2 | florence2 | vlm
+            "device": "cpu",
+        },
+        # -- Language detection -----------------------------------------
+        "language": {
+            "enabled": True,
+            "model": "fasttext",  # fasttext | cld3 | glotlid
+        },
+        # -- Chunking ---------------------------------------------------
+        "chunking": {
+            "strategy": "auto",  # auto | hierarchical_latex | semantic_cluster | stanza_aware | entity_centric | joint_context
+            "max_chunk_tokens": 1000,
+            "min_chunk_tokens": 50,
+            "overlap_tokens": 50,
+            "preserve_equations": True,
+            "preserve_tables": True,
+            "preserve_stanzas": True,
+        },
+        # -- Web enrichment ---------------------------------------------
+        "enrichment": {
+            "allow_internet_access": False,  # MASTER KILL SWITCH
+            "cache_ttl_hours": 720,  # 30 days
+            "max_requests_per_minute": 10,
+            "crossref": {"enabled": True, "email": ""},
+            "openalex": {"enabled": True},
+            "openlibrary": {"enabled": True},
+            "arxiv": {"enabled": True},
+            "ncbi": {"enabled": False, "api_key": ""},
+            "wikidata": {"enabled": False},
+            "orcid": {"enabled": False},
+            "ror": {"enabled": False},
+        },
+        # -- Image embeddings (optional multimodal) ---------------------
+        "image_embeddings": {
+            "enabled": False,
+            "model": "clip-vit-l-14",  # clip-vit-l-14 | siglip
+            "collection_suffix": "_images",
+        },
+        # -- PDF-specific -----------------------------------------------
+        "pdf": {
+            "layout_engine": "pymupdf",  # pymupdf | docling | mineru | marker
+            "extract_outline": True,
+            "suppress_headers_footers": True,
+            "multicolumn_detection": True,
+        },
+        # -- DJVU-specific ----------------------------------------------
+        "djvu": {
+            "prefer_text_layer": True,
+            "rasterization_dpi": 300,
+        },
+        # -- HTML-specific ----------------------------------------------
+        "html": {
+            "fetch_remote_images": False,  # default: do NOT fetch remote assets
+            "strip_scripts": True,
+        },
+    },
 }
 
 

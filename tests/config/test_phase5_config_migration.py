@@ -117,6 +117,7 @@ class TestDefaultConfig:
             "observability",
             "enrichment",
             "sota",
+            "document",
         }
         assert expected_sections == set(default_config.keys())
 

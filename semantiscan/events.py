@@ -128,6 +128,23 @@ class EventType(str, Enum):
     ENRICHMENT_COMPLETED = "enrichment_completed"
     ENRICHMENT_FAILED = "enrichment_failed"
 
+    # -- Rich document ingestion events (Part XVII, Phase 0) ---
+    DOCUMENT_IDENTIFY_STARTED = "document_identify_started"
+    DOCUMENT_IDENTIFY_COMPLETED = "document_identify_completed"
+    DOCUMENT_EXTRACT_STARTED = "document_extract_started"
+    DOCUMENT_EXTRACT_COMPLETED = "document_extract_completed"
+    DOCUMENT_EXTRACT_FAILED = "document_extract_failed"
+    DOCUMENT_NORMALIZE_COMPLETED = "document_normalize_completed"
+    DOCUMENT_ENRICH_STARTED = "document_enrich_started"
+    DOCUMENT_ENRICH_COMPLETED = "document_enrich_completed"
+    DOCUMENT_CHUNK_COMPLETED = "document_chunk_completed"
+    DOCUMENT_CATALOG_COMPLETED = "document_catalog_completed"
+    DOCUMENT_INGESTED = "document_ingested"
+    CHUNK_INGESTED = "chunk_ingested"
+    ASSET_STORED = "asset_stored"
+    BLOB_STORED = "blob_stored"
+    BLOB_DEDUPLICATED = "blob_deduplicated"
+
     # -- Graph events (§104, §204.3 — hooks for Phase 9) ---
     GRAPH_TRAVERSE_COMPLETED = "graph_traverse_completed"
     GRAPH_FALLBACK_ACTIVATED = "graph_fallback_activated"

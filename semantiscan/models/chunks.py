@@ -318,3 +318,92 @@ class HierarchicalChunk:
         for child in self.children:
             result.extend(child.flatten())
         return result
+
+
+# =========================================================================
+# ContentType, RichChunk — rich document ingestion extensions (§17.2)
+# =========================================================================
+
+
+class ContentType(str, Enum):
+    """Content types for rich document chunks.
+
+    Used by :class:`RichChunk` to distinguish the modality of a chunk's
+    content.  The ``content`` field always holds a textual representation
+    (what gets embedded); the actual binary data is referenced via
+    ``binary_ref``.
+
+    .. versionadded:: 0.40.0
+    """
+
+    TEXT = "text"
+    CODE = "code"
+    IMAGE = "image"
+    FORMULA = "formula"
+    TABLE = "table"
+    CHART = "chart"
+    DIAGRAM = "diagram"
+    CHEMICAL = "chemical"
+    PAGE = "page"
+    SECTION = "section"
+
+
+@dataclass
+class RichChunk(ProcessedChunk):
+    """Extended chunk for rich document content.
+
+    Inherits all :class:`ProcessedChunk` fields and adds multimodal
+    support.  The ``content`` field always holds the textual representation
+    (what gets embedded).  Binary data is referenced via ``binary_ref``.
+
+    Attributes:
+        content_type: Modality of this chunk's content.
+        binary_ref: Blob store URI for binary data (images, etc.).
+        language: BCP47 language tag.
+        parent_section: Heading path (e.g., "Ch 3 > §3.2 > Signal Processing").
+        alt_text: VLM-generated or HTML alt description.
+        figure_index: Ordinal figure index within the document.
+        page_start: Source page start (0-based).
+        page_end: Source page end (0-based).
+        provenance: Provenance metadata for traceability back to DocumentIR.
+
+    .. versionadded:: 0.40.0
+    """
+
+    content_type: ContentType = ContentType.TEXT
+    binary_ref: str | None = None
+    language: str | None = None
+    parent_section: str | None = None
+    alt_text: str | None = None
+    figure_index: int | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+    provenance: dict[str, Any] = field(default_factory=dict)
+
+    def to_storage_dict(self) -> dict[str, Any]:
+        """Convert to dictionary format for vector storage.
+
+        Extends the base :meth:`ProcessedChunk.to_storage_dict` with
+        rich-document-specific metadata fields.
+        """
+        base = super().to_storage_dict()
+        rich_meta = {}
+        if self.content_type != ContentType.TEXT:
+            rich_meta["content_type"] = self.content_type.value
+        if self.binary_ref:
+            rich_meta["binary_ref"] = self.binary_ref
+        if self.language:
+            rich_meta["language"] = self.language
+        if self.parent_section:
+            rich_meta["parent_section"] = self.parent_section
+        if self.alt_text:
+            rich_meta["alt_text"] = self.alt_text
+        if self.figure_index is not None:
+            rich_meta["figure_index"] = self.figure_index
+        if self.page_start is not None:
+            rich_meta["page_start"] = self.page_start
+        if self.page_end is not None:
+            rich_meta["page_end"] = self.page_end
+        if rich_meta:
+            base["metadata"].update(rich_meta)
+        return base
