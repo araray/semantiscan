@@ -23,7 +23,7 @@ References:
 .. versionadded:: 0.40.0
 """
 
-from .extractors import DjvuExtractor, HtmlExtractor
+from .extractors import DjvuExtractor, EpubExtractor, HtmlExtractor, PdfExtractor
 from .models import (
     Asset,
     AssetDerived,
@@ -72,6 +72,8 @@ __all__ = [
     "DocumentIR",
     # Extractors
     "HtmlExtractor",
+    "PdfExtractor",
+    "EpubExtractor",
     "DjvuExtractor",
     # Normalizer
     "normalize",
