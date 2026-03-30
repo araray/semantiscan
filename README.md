@@ -1,6 +1,6 @@
 # Semantiscan
 
-**Version**: 0.39.26 — **Status**: alpha  
+**Version**: 0.39.27 — **Status**: alpha  
 **Python**: ≥ 3.11
 
 Semantiscan is a **RAG-powered code intelligence engine** for building Retrieval-Augmented Generation applications over codebases. It provides multi-strategy chunking (ANTLR syntax-aware, tree-sitter, format-aware, text), hybrid retrieval (vector + BM25, HyDE, multi-query expansion, reranking), Git-aware indexing, code structure analysis, and LLM-powered Q&A — all through a protocol-based adapter architecture that works standalone or integrated with [llmcore](https://github.com/araray/llmcore).

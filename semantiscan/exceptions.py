@@ -678,3 +678,42 @@ class GitIngestionError(SemantiscanError):
     def __init__(self, message: str, **kwargs: Any) -> None:
         kwargs.setdefault("code", "GIT_INGESTION_ERROR")
         super().__init__(message, **kwargs)
+
+
+# =============================================================================
+# DOCUMENT EXTRACTION ERRORS (Part XVII — Rich Document Ingestion)
+# =============================================================================
+
+
+class ExtractionError(SemantiscanError):
+    """Raised when a document extraction operation fails.
+
+    Covers format-specific parse failures (HTML, PDF, EPUB, DJVU),
+    corrupt files, unsupported encryption, and missing extractor
+    dependencies.
+
+    Args:
+        message: Human-readable error description.
+        format: Document format that failed (e.g., ``"pdf"``).
+        source_path: Path to the file that failed extraction.
+
+    Default code: ``EXTRACTION_ERROR``
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        format: str | None = None,
+        source_path: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        details = kwargs.pop("details", None) or {}
+        if format:
+            details["format"] = format
+        if source_path:
+            details["source_path"] = source_path
+        kwargs.setdefault("code", "EXTRACTION_ERROR")
+        super().__init__(message, details=details, **kwargs)
+        self.format = format
+        self.source_path = source_path

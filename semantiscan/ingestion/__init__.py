@@ -23,6 +23,7 @@ References:
 .. versionadded:: 0.40.0
 """
 
+from .extractors import DjvuExtractor, HtmlExtractor
 from .models import (
     Asset,
     AssetDerived,
@@ -36,6 +37,7 @@ from .models import (
     SourceLocation,
     SpineItem,
 )
+from .normalize import NormalizationResult, ProvenanceMap, ProvenanceSpan, normalize
 from .protocols import (
     BlobStoreProtocol,
     CaptionResult,
@@ -68,6 +70,14 @@ __all__ = [
     "SpineItem",
     "CatalogRecord",
     "DocumentIR",
+    # Extractors
+    "HtmlExtractor",
+    "DjvuExtractor",
+    # Normalizer
+    "normalize",
+    "NormalizationResult",
+    "ProvenanceMap",
+    "ProvenanceSpan",
     # Protocols
     "DocumentExtractorProtocol",
     "OcrEngineProtocol",
