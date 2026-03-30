@@ -60,7 +60,86 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.8.0",
 ]
-all = ["semantiscan[llmcore,standalone,cli,dev,mcp,arangodb]"]
+
+# ── Rich Document Ingestion — per-format groups ─────────────────────────
+# Install only the formats you need, or use `doc` / `doc_all` for bundles.
+#
+#   pip install semantiscan[doc_html]       # HTML only
+#   pip install semantiscan[doc_pdf]        # PDF only
+#   pip install semantiscan[doc]            # all 4 formats
+#   pip install semantiscan[doc_all]        # formats + OCR + VLM + tables + math + chem
+
+# HTML: BeautifulSoup4 with lxml fast parser
+doc_html = [
+    "beautifulsoup4>=4.12",
+    "lxml>=5.0",
+]
+
+# PDF: PyMuPDF (fitz) dual-track extraction + Pillow for image handling
+doc_pdf = [
+    "PyMuPDF>=1.24",
+    "Pillow>=10.0",
+]
+
+# EPUB: ebooklib OPF/spine parser (pulls lxml); reuses HTML extraction
+doc_epub = [
+    "ebooklib>=0.18",
+    "beautifulsoup4>=4.12",
+    "lxml>=5.0",
+]
+
+# DJVU: No pip-installable Python bindings available.
+# python-djvulibre is broken on Python ≥3.11 (unmaintained Cython 2 API).
+# DJVU extraction uses DjVuLibre CLI tools (djvutxt, ddjvu) via subprocess.
+# Install the system package:
+#   Debian/Ubuntu:  apt install djvulibre-bin
+#   macOS:          brew install djvulibre
+#   Fedora:         dnf install djvulibre
+# The DjvuExtractor auto-detects CLI availability and degrades gracefully.
+
+# All four format extractors (Level 0: text extraction, basic metadata)
+# DJVU requires system-level djvulibre-bin — see comment above.
+doc = [
+    "semantiscan[doc_html,doc_pdf,doc_epub]",
+]
+
+# ── Rich Document Ingestion — enrichment groups ─────────────────────────
+
+# OCR engines for scanned documents (Level 1)
+doc_ocr = [
+    "pytesseract>=0.3.10",
+    "easyocr>=1.7",
+]
+
+# Vision-Language Models for captioning, layout analysis (Level 2)
+doc_vlm = [
+    "transformers>=4.40",
+    "torch>=2.0",
+]
+
+# Mathematical formula recognition (Level 3)
+doc_math = [
+    "pix2tex>=0.1",
+]
+
+# Structured table extraction from PDFs (Level 3)
+doc_tables = [
+    "pdfplumber>=0.11",
+]
+
+# Chemistry structure recognition (Level 3)
+# NOTE: DECIMER / ChemVLM require manual install — see docs.
+doc_chem = [
+    "Pillow>=10.0",
+]
+
+# Full multimodal ingestion (Level 5)
+# DJVU requires system-level djvulibre-bin (no pip package).
+doc_all = [
+    "semantiscan[doc,doc_ocr,doc_vlm,doc_math,doc_tables,doc_chem]",
+]
+
+all = ["semantiscan[llmcore,standalone,cli,dev,mcp,arangodb,doc]"]
 
 [project.urls]
 Homepage = "https://github.com/araray/semantiscan"
