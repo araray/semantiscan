@@ -38,6 +38,16 @@ from .models import (
     SpineItem,
 )
 from .normalize import NormalizationResult, ProvenanceMap, ProvenanceSpan, nfkc_normalize, normalize
+from .chunking import (
+    ChunkBudget,
+    chunk_document,
+    chunk_entity_centric,
+    chunk_hierarchical,
+    chunk_joint_context,
+    chunk_semantic_cluster,
+    chunk_stanza_aware,
+    select_chunking_strategy,
+)
 from .protocols import (
     BlobStoreProtocol,
     CaptionResult,
@@ -99,4 +109,13 @@ __all__ = [
     "ChartResult",
     "ChemResult",
     "LanguageResult",
+    # Chunking (Phase 3)
+    "ChunkBudget",
+    "chunk_document",
+    "chunk_hierarchical",
+    "chunk_semantic_cluster",
+    "chunk_stanza_aware",
+    "chunk_entity_centric",
+    "chunk_joint_context",
+    "select_chunking_strategy",
 ]

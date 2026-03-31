@@ -629,6 +629,55 @@ class DocumentNormalizationConfig(BaseModel):
     )
 
 
+class DocumentChunkingConfig(BaseModel):
+    """Domain-adaptive chunking configuration for rich documents.
+
+    Maps to ``[semantiscan.document.chunking]`` in TOML.
+    Controls the strategy selector and chunk budget for the rich
+    document ingestion pipeline (Phase 3, Stage 5).
+
+    References:
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §10
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §10.3 (Chunk Budget)
+    """
+
+    chunking_strategy: str | None = Field(
+        None,
+        description=(
+            "Explicit strategy override.  If set, bypasses auto-detection.  "
+            "Valid: hierarchical_latex, hierarchical_section, semantic_cluster, "
+            "stanza_aware, entity_centric, joint_context"
+        ),
+    )
+    max_tokens: int = Field(
+        512,
+        ge=64,
+        le=8192,
+        description="Maximum tokens per chunk (embedding window hard limit)",
+    )
+    min_tokens: int = Field(
+        50,
+        ge=1,
+        le=512,
+        description="Minimum tokens per chunk (below this, merge with neighbor)",
+    )
+    overlap_tokens: int = Field(
+        50,
+        ge=0,
+        le=256,
+        description="Token overlap between adjacent chunks for retrieval continuity",
+    )
+    semantic_threshold_percentile: float = Field(
+        95.0,
+        ge=50.0,
+        le=99.9,
+        description=(
+            "Percentile for topic-shift detection in semantic_cluster strategy.  "
+            "Higher = fewer boundaries = larger chunks"
+        ),
+    )
+
+
 class DocumentConfig(BaseModel):
     """Rich document ingestion configuration.
 
@@ -665,6 +714,10 @@ class DocumentConfig(BaseModel):
     normalization: DocumentNormalizationConfig = Field(
         default_factory=DocumentNormalizationConfig,
         description="Normalization stage configuration",
+    )
+    chunking: DocumentChunkingConfig = Field(
+        default_factory=DocumentChunkingConfig,
+        description="Domain-adaptive chunking configuration (Phase 3, §10)",
     )
 
 

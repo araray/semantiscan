@@ -1022,6 +1022,31 @@ include_boilerplate = false
 include_page_headers = false
 
 
+# ── Domain-Adaptive Chunking (Phase 3, §10) ──────────────────────────────────
+# Controls how rich documents are split into embedding-ready chunks.
+# Strategy is auto-selected from document structure unless overridden.
+[semantiscan.document.chunking]
+
+# Explicit strategy override.  Leave unset (or "") for auto-detection.
+# Valid values: hierarchical_latex, hierarchical_section, semantic_cluster,
+#               stanza_aware, entity_centric, joint_context
+# chunking_strategy = ""
+
+# Maximum tokens per chunk — hard ceiling from the embedding model's context
+# window.  512 is safe for most models; use 8192 for long-context models.
+max_tokens = 512
+
+# Minimum tokens per chunk — chunks below this are merged with neighbors.
+min_tokens = 50
+
+# Token overlap between adjacent chunks for retrieval continuity.
+overlap_tokens = 50
+
+# Percentile for topic-shift detection (semantic_cluster strategy only).
+# Higher = fewer boundaries = larger chunks.  95.0 is a good default.
+semantic_threshold_percentile = 95.0
+
+
 # =============================================================================
 # Environment variable overrides
 # =============================================================================

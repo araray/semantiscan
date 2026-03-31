@@ -145,10 +145,21 @@ doc_chem = [
     "Pillow>=10.0",
 ]
 
+# Domain-adaptive semantic chunking (Level 1 — optional for embedding-based
+# topic-shift detection in semantic_cluster strategy)
+# NOTE: tiktoken is optional for precise token counting; falls back to
+# len(text) // 4 heuristic when not installed.
+doc_chunking = [
+    "tiktoken>=0.7",
+]
+# For full semantic clustering with topic-shift detection, also install:
+#   pip install sentence-transformers
+# This pulls ~500MB of models and torch — not included as a pip dep.
+
 # Full multimodal ingestion (Level 5)
 # DJVU requires system-level djvulibre-bin (no pip package).
 doc_all = [
-    "semantiscan[doc,doc_ocr,doc_lid,doc_vlm,doc_math,doc_tables,doc_chem]",
+    "semantiscan[doc,doc_ocr,doc_lid,doc_chunking,doc_vlm,doc_math,doc_tables,doc_chem]",
 ]
 
 all = ["semantiscan[llmcore,standalone,cli,dev,mcp,arangodb,doc]"]
