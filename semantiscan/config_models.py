@@ -530,6 +530,144 @@ class IncrementalIndexConfig(BaseModel):
         return Path(v).expanduser() if v else v
 
 
+# --- Rich Document Ingestion Config (Part XVII, §16) ---
+
+
+class DocumentOcrConfig(BaseModel):
+    """OCR engine configuration for scanned document processing.
+
+    Maps to ``[semantiscan.document.ocr]`` in TOML.
+
+    References:
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §6.1
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §16
+    """
+
+    enabled: bool = Field(True, description="Enable OCR for scanned pages")
+    engine: str = Field(
+        "tesseract",
+        description="Primary OCR engine: 'tesseract' | 'easyocr' | 'paddleocr' | 'doctr'",
+    )
+    fallback_engine: str = Field(
+        "",
+        description="Secondary OCR engine if primary fails (empty = no fallback)",
+    )
+    tesseract_languages: str = Field(
+        "eng",
+        description="Tesseract language pack string (e.g., 'eng+deu+fra')",
+    )
+    min_text_density: int = Field(
+        50,
+        ge=0,
+        description="Characters/page below which OCR is triggered on a page",
+    )
+    confidence_threshold: float = Field(
+        0.3,
+        ge=0.0,
+        le=1.0,
+        description="OCR confidence below this value marks page as low-confidence",
+    )
+    dpi: int = Field(
+        300,
+        ge=72,
+        le=1200,
+        description="Resolution for page rasterization (higher = better OCR, slower)",
+    )
+
+
+class DocumentLidConfig(BaseModel):
+    """Language identification configuration.
+
+    Maps to ``[semantiscan.document.lid]`` in TOML.
+
+    References:
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §8.1
+    """
+
+    enabled: bool = Field(True, description="Enable per-block language identification")
+    engine: str = Field(
+        "charrange",
+        description=(
+            "LID engine: 'fasttext' (176 langs, needs model download) | "
+            "'langdetect' (55 langs, pip only) | 'charrange' (zero-dep heuristic)"
+        ),
+    )
+    fasttext_model_path: str = Field(
+        "",
+        description=(
+            "Path to fastText lid.176.bin model. If empty, auto-detects from "
+            "~/.cache/semantiscan/ or FASTTEXT_LID_MODEL env var."
+        ),
+    )
+    min_text_length: int = Field(
+        20,
+        ge=1,
+        description="Minimum character count for reliable language detection",
+    )
+
+
+class DocumentNormalizationConfig(BaseModel):
+    """Normalization stage configuration.
+
+    Maps to ``[semantiscan.document.normalization]`` in TOML.
+
+    References:
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §8.2, §9
+    """
+
+    unicode_normalize: bool = Field(
+        True,
+        description="Apply NFKC Unicode normalization (resolves ligatures, combining marks)",
+    )
+    include_boilerplate: bool = Field(
+        False,
+        description="Include blocks tagged as boilerplate in normalized output",
+    )
+    include_page_headers: bool = Field(
+        False,
+        description="Include PAGE_HEADER/PAGE_FOOTER blocks in normalized output",
+    )
+
+
+class DocumentConfig(BaseModel):
+    """Rich document ingestion configuration.
+
+    Top-level container mapping to ``[semantiscan.document]`` in TOML.
+    Controls format extractors, OCR, language detection, normalization,
+    and blob storage for the rich document ingestion pipeline.
+
+    References:
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §16
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §19 (Degradation)
+    """
+
+    enabled: bool = Field(True, description="Enable rich document ingestion pipeline")
+    blob_store: str = Field(
+        "local",
+        description="Blob store backend: 'local' | 's3'",
+    )
+    blob_store_path: str = Field(
+        "~/.local/share/semantiscan/blobs",
+        description="Local blob store directory path",
+    )
+    extract_images: bool = Field(
+        True,
+        description="Extract embedded images from documents",
+    )
+    ocr: DocumentOcrConfig = Field(
+        default_factory=DocumentOcrConfig,
+        description="OCR engine configuration",
+    )
+    lid: DocumentLidConfig = Field(
+        default_factory=DocumentLidConfig,
+        description="Language identification configuration",
+    )
+    normalization: DocumentNormalizationConfig = Field(
+        default_factory=DocumentNormalizationConfig,
+        description="Normalization stage configuration",
+    )
+
+
 # --- Ingestion Config ---
 class IngestionConfig(BaseModel):
     """Ingestion pipeline configuration."""
@@ -960,6 +1098,10 @@ class AppConfig(BaseModel):
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
+    document: DocumentConfig = Field(
+        default_factory=DocumentConfig,
+        description="Rich document ingestion pipeline configuration (Part XVII)",
+    )
     llm: LLMConfig = Field(default_factory=LLMConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)

@@ -930,6 +930,99 @@ rerank = false
 
 
 # =============================================================================
+# Rich Document Ingestion (Part XVII)
+# =============================================================================
+#
+# Controls the rich document ingestion pipeline for HTML, PDF, EPUB, and DJVU.
+# See SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §16.
+
+[semantiscan.document]
+# Master switch — set false to disable the entire rich document pipeline.
+enabled = true
+
+# Blob store backend for binary assets (images, page rasters).
+# "local" stores under blob_store_path; "s3" requires bucket config (Phase 7).
+blob_store = "local"
+blob_store_path = "~/.local/share/semantiscan/blobs"
+
+# Extract embedded images from documents.
+extract_images = true
+
+# ── OCR — scanned document text extraction ──────────────────────────────
+[semantiscan.document.ocr]
+# Enable OCR for pages detected as scanned (has_text_layer=False).
+enabled = true
+
+# Primary OCR engine.
+#   "tesseract" — Tier 3, P0 baseline.  Requires: pip install pytesseract Pillow
+#                 + system package: apt install tesseract-ocr
+#   "easyocr"   — Tier 3, P1 secondary.  Requires: pip install easyocr
+#   "paddleocr" — Tier 1 (Phase 5+).
+#   "doctr"     — Tier 3 alternative.
+engine = "tesseract"
+
+# Secondary engine if primary fails or is unavailable (empty = no fallback).
+fallback_engine = ""
+
+# Tesseract language packs for OCR ('+'-separated Tesseract codes).
+# Install packs with: apt install tesseract-ocr-deu tesseract-ocr-fra ...
+# Common codes: eng, deu, fra, spa, por, ita, nld, rus, chi_sim, jpn, kor, ara
+tesseract_languages = "eng"
+
+# Chars/page below which a page is classified as scanned and OCR is triggered.
+min_text_density = 50
+
+# OCR confidence below this threshold flags the page as low-confidence
+# in extraction_warnings (range: 0.0–1.0).
+confidence_threshold = 0.3
+
+# Page rasterization DPI for OCR (higher = better accuracy, slower).
+dpi = 300
+
+# ── Language Identification — per-block language tagging ────────────────
+[semantiscan.document.lid]
+# Enable per-block language identification.
+enabled = true
+
+# LID engine.
+#   "fasttext"  — 176 languages, best accuracy.  Requires: pip install fasttext
+#                  + model download (see fasttext_model_path).
+#   "langdetect" — ~55 languages, no model file.  Requires: pip install langdetect
+#   "charrange"  — Zero-dependency Unicode script heuristic (18+ scripts).
+#                  Cannot distinguish within Latin-script languages.
+engine = "charrange"
+
+# Path to fastText lid.176.bin model (131 MB).  Only used when engine="fasttext".
+# If empty, auto-detects from:
+#   1. FASTTEXT_LID_MODEL environment variable
+#   2. ~/.cache/semantiscan/lid.176.bin
+#   3. ~/.cache/fasttext/lid.176.bin
+#   4. /usr/share/fasttext/lid.176.bin
+#
+# Download:
+#   mkdir -p ~/.cache/semantiscan
+#   wget -O ~/.cache/semantiscan/lid.176.bin \
+#     https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin
+fasttext_model_path = ""
+
+# Minimum character count for reliable detection.  Blocks shorter than this
+# get language="und" (undetermined).
+min_text_length = 20
+
+# ── Normalization ───────────────────────────────────────────────────────
+[semantiscan.document.normalization]
+# Apply NFKC Unicode normalization (resolves ligatures ﬁ→fi, combining marks,
+# fullwidth ASCII, typographic variants).  Recommended: true.
+unicode_normalize = true
+
+# Include boilerplate-tagged blocks (nav bars, footers, etc.) in output.
+include_boilerplate = false
+
+# Include PAGE_HEADER/PAGE_FOOTER blocks in output.
+include_page_headers = false
+
+
+# =============================================================================
 # Environment variable overrides
 # =============================================================================
 #
