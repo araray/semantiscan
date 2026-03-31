@@ -37,7 +37,7 @@ from .models import (
     SourceLocation,
     SpineItem,
 )
-from .normalize import NormalizationResult, ProvenanceMap, ProvenanceSpan, normalize
+from .normalize import NormalizationResult, ProvenanceMap, ProvenanceSpan, nfkc_normalize, normalize
 from .protocols import (
     BlobStoreProtocol,
     CaptionResult,
@@ -77,6 +77,7 @@ __all__ = [
     "DjvuExtractor",
     # Normalizer
     "normalize",
+    "nfkc_normalize",
     "NormalizationResult",
     "ProvenanceMap",
     "ProvenanceSpan",

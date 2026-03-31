@@ -40,6 +40,7 @@ References:
 from __future__ import annotations
 
 import logging
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -286,6 +287,36 @@ def _render_asset_text(asset: Asset) -> str:
 
 
 # =============================================================================
+# UNICODE NORMALIZATION — §8.2
+# =============================================================================
+
+
+def nfkc_normalize(text: str) -> str:
+    """Apply NFKC Unicode normalization to text.
+
+    NFKC (compatibility decomposition + canonical composition) resolves:
+    - Ligatures: ``ﬁ`` (U+FB01) → ``fi``
+    - Combining marks: ``é`` (e + combining accent) → ``é`` (precomposed)
+    - Typographic variants: fullwidth ASCII → standard ASCII
+    - Superscript/subscript digits → standard digits
+
+    This ensures consistent text matching across documents that may use
+    different Unicode representations for the same visual text.
+
+    Args:
+        text: Input text string.
+
+    Returns:
+        NFKC-normalized text string.
+
+    References:
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §8.2
+        - Unicode Standard Annex #15: https://unicode.org/reports/tr15/
+    """
+    return unicodedata.normalize("NFKC", text)
+
+
+# =============================================================================
 # MAIN NORMALIZER
 # =============================================================================
 
@@ -296,6 +327,7 @@ def normalize(
     include_boilerplate: bool = False,
     include_page_headers: bool = False,
     include_assets: bool = True,
+    unicode_normalize: bool = True,
 ) -> NormalizationResult:
     """Normalize a DocumentIR into Semantic Markdown with provenance.
 
@@ -305,6 +337,9 @@ def normalize(
             Default False — boilerplate is suppressed for retrieval quality.
         include_page_headers: If True, include PAGE_HEADER/PAGE_FOOTER blocks.
         include_assets: If True, render figure/image assets with derived text.
+        unicode_normalize: If True (default), apply NFKC Unicode normalization
+            to block text before rendering.  Resolves ligatures, combining
+            marks, and typographic variants per §8.2.
 
     Returns:
         :class:`NormalizationResult` with Semantic Markdown text and
@@ -338,6 +373,9 @@ def normalize(
 
         # Render this block's text
         renderer = _RENDERERS.get(block.block_type, _render_unknown)
+        # Apply NFKC Unicode normalization if enabled (§8.2)
+        if unicode_normalize and block.text:
+            block.text = nfkc_normalize(block.text)
         rendered = renderer(block)
 
         if rendered:
@@ -391,6 +429,7 @@ def normalize(
         "block_type_counts": type_counts,
         "assets_rendered": len(rendered_assets),
         "boilerplate_included": include_boilerplate,
+        "unicode_normalized": unicode_normalize,
     }
 
     logger.info(

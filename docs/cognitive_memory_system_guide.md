@@ -1,6 +1,6 @@
 # Cognitive Memory System Guide
 
-> **Version:** 0.39.28 | **Spec:** §86–105
+> **Version:** 0.39.29 | **Spec:** §86–105
 
 Semantiscan implements a four-tier cognitive memory system inspired by human memory architecture. It enables AI agents and human users to persist, search, link, and consolidate knowledge across sessions.
 
