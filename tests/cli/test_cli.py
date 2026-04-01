@@ -216,6 +216,7 @@ class TestCLIBasics:
             "completion",
             "memory",
             "tui",
+            "document",
         }
         assert expected == set(cli.commands.keys())
 

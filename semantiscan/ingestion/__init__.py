@@ -24,6 +24,14 @@ References:
 """
 
 from .extractors import DjvuExtractor, EpubExtractor, HtmlExtractor, PdfExtractor
+from .identify import (
+    RICH_DOCUMENT_EXTENSIONS,
+    FormatInfo,
+    compute_content_hash,
+    detect_format,
+    identify,
+    is_rich_document,
+)
 from .models import (
     Asset,
     AssetDerived,
@@ -47,6 +55,11 @@ from .chunking import (
     chunk_semantic_cluster,
     chunk_stanza_aware,
     select_chunking_strategy,
+)
+from .orchestrator import (
+    RichDocumentIngestor,
+    RichDocumentIngestResult,
+    StageResult,
 )
 from .protocols import (
     BlobStoreProtocol,
@@ -80,6 +93,13 @@ __all__ = [
     "SpineItem",
     "CatalogRecord",
     "DocumentIR",
+    # Identify (Phase 4)
+    "RICH_DOCUMENT_EXTENSIONS",
+    "FormatInfo",
+    "compute_content_hash",
+    "detect_format",
+    "identify",
+    "is_rich_document",
     # Extractors
     "HtmlExtractor",
     "PdfExtractor",
@@ -91,6 +111,10 @@ __all__ = [
     "NormalizationResult",
     "ProvenanceMap",
     "ProvenanceSpan",
+    # Orchestrator (Phase 4)
+    "RichDocumentIngestor",
+    "RichDocumentIngestResult",
+    "StageResult",
     # Protocols
     "DocumentExtractorProtocol",
     "OcrEngineProtocol",

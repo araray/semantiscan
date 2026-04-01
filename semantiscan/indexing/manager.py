@@ -281,8 +281,34 @@ class IndexManager:
 
         # 4. Process each file: whole-file-first, chunking only when needed
         all_chunks: list[ProcessedChunk] = []
+        rich_doc_results: list[Any] = []  # Phase 4: rich document results
         for i, file_path in enumerate(files):
             try:
+                # --- Phase 4: Rich document dispatch ---
+                # If the file has a rich document extension (.pdf, .epub,
+                # .html, .htm, .djvu), delegate to RichDocumentIngestor
+                # instead of the code-oriented chunking pipeline.
+                from ..ingestion.identify import is_rich_document as _is_rich_doc
+
+                if _is_rich_doc(file_path):
+                    try:
+                        rich_chunks = await self._process_rich_document(
+                            file_path, path,
+                        )
+                        all_chunks.extend(rich_chunks)
+                        stats.files_processed += 1
+                        if progress_callback:
+                            progress_callback(i + 1, len(files))
+                        continue
+                    except Exception as rich_err:
+                        logger.warning(
+                            "Rich document processing failed for %s, "
+                            "falling through to text pipeline: %s",
+                            file_path,
+                            rich_err,
+                        )
+                        # Fall through to standard text pipeline as fallback
+
                 content = file_path.read_text(encoding="utf-8", errors="replace")
                 language = detect_language(file_path) or "text"
                 relative_path = str(file_path.relative_to(path))
@@ -715,6 +741,68 @@ class IndexManager:
             self.git_mode,
         )
         return stats
+
+    # ------------------------------------------------------------------
+    # Rich document processing (Phase 4 — Part XVII)
+    # ------------------------------------------------------------------
+
+    async def _process_rich_document(
+        self,
+        file_path: Path,
+        root_path: Path,
+    ) -> list[ProcessedChunk]:
+        """Process a rich document file through the RichDocumentIngestor.
+
+        Delegates to :class:`~semantiscan.ingestion.orchestrator.RichDocumentIngestor`
+        for format-specific extraction, normalization, enrichment, and
+        domain-adaptive chunking.  Returns the chunks as
+        :class:`ProcessedChunk` instances (actually :class:`RichChunk`
+        subtype) that the existing embed+store pipeline can consume.
+
+        Args:
+            file_path: Absolute path to the rich document.
+            root_path: Root indexing directory (for relative path computation).
+
+        Returns:
+            List of chunks produced by the rich document pipeline.
+        """
+        from ..ingestion.orchestrator import RichDocumentIngestor
+
+        ingestor = RichDocumentIngestor(
+            config=self.config,
+            collection=self.collection,
+            # Note: embedder and storage are NOT passed here because
+            # the IndexManager handles embed+store itself downstream.
+            # The RichDocumentIngestor only runs stages 1–7.
+        )
+
+        result = await ingestor.ingest(file_path, incremental=False)
+
+        if not result.success:
+            logger.warning(
+                "Rich document pipeline had failures for %s: %s",
+                file_path,
+                result.failed_stages,
+            )
+
+        # The chunks are RichChunk (subtype of ProcessedChunk)
+        chunks = result.chunks
+
+        # Adjust file_path in metadata to be relative to root_path
+        relative = str(file_path.relative_to(root_path))
+        for chunk in chunks:
+            if hasattr(chunk, "metadata") and chunk.metadata:
+                chunk.metadata.file_path = relative
+
+        logger.info(
+            "Rich document: %s → %d chunks (format=%s, %s)",
+            file_path.name,
+            len(chunks),
+            result.format,
+            "OK" if result.success else f"partial: {result.failed_stages}",
+        )
+
+        return chunks
 
     # ------------------------------------------------------------------
     # File discovery (git-aware, config-driven)

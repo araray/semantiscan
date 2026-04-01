@@ -141,6 +141,7 @@ if CLI_AVAILABLE:
             from .commands.stats import stats_command
             from .commands.structure import structure_command
             from .commands.tui import tui_command
+            from .commands.document import document_group
         except ImportError as exc:
             import warnings
 
@@ -165,6 +166,7 @@ if CLI_AVAILABLE:
         cli.add_command(deps_command, "deps")
         cli.add_command(eval_group, "eval")
         cli.add_command(completion_command, "completion")
+        cli.add_command(document_group, "document")
         if tui_command is not None:
             cli.add_command(tui_command, "tui")
 
