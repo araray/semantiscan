@@ -7,11 +7,14 @@ Phase 2 provides:
     - :mod:`language_detector` — fastText LID, langdetect, char-range fallback
     - :mod:`ocr_enricher` — OCR + LID enrichment step for DocumentIR
 
-Phase 5 will add:
-    - Formula recognizer (pix2tex)
-    - Table extractor (pdfplumber / Camelot)
-    - Chart linearizer (DePlot / VLM)
-    - Vision captioner (BLIP-2 / Florence via llmcore)
+Phase 5 provides:
+    - :mod:`formula_recognizer` — pix2tex adapter with VLM fallback
+    - :mod:`table_extractor` — pdfplumber adapter with DocumentIR/VLM fallback
+    - :mod:`chart_linearizer` — VLM-based chart-to-table linearization
+    - :mod:`vision_captioner` — llmcore VLM adapter with placeholder fallback
+    - :mod:`multimodal_enricher` — Dispatcher routing assets by kind
+
+Phase 7 will add:
     - Chemistry extractor (DECIMER / ChemVLM)
 
 .. versionadded:: 0.40.0
@@ -19,6 +22,7 @@ Phase 5 will add:
 
 .. versionchanged:: 0.40.0
    Phase 2: OCR engines, language detection, OCR enrichment.
+   Phase 5: Formula, table, chart, vision enrichers + dispatcher.
 """
 
 from .language_detector import (
@@ -37,6 +41,30 @@ from .ocr_engines import (
 )
 from .ocr_enricher import enrich_with_language_detection, enrich_with_ocr
 
+# Phase 5 — Multimodal enrichers
+from .chart_linearizer import VlmChartLinearizer, create_chart_linearizer
+from .formula_recognizer import (
+    Pix2TexFormulaRecognizer,
+    VlmFormulaRecognizer,
+    create_formula_recognizer,
+    has_pix2tex,
+)
+from .multimodal_enricher import MultimodalEnricher, MultimodalEnrichStats
+from .table_extractor import (
+    DocumentIrTableExtractor,
+    PdfplumberTableExtractor,
+    VlmTableExtractor,
+    create_table_extractor,
+    has_pdfplumber,
+    rows_to_markdown,
+)
+from .vision_captioner import (
+    LlmcoreVisionCaptioner,
+    PlaceholderVisionCaptioner,
+    create_vision_captioner,
+    has_llmcore,
+)
+
 __all__ = [
     # OCR engines
     "TesseractOcrEngine",
@@ -53,4 +81,27 @@ __all__ = [
     # Enrichment functions
     "enrich_with_ocr",
     "enrich_with_language_detection",
+    # Formula recognizer (Phase 5)
+    "Pix2TexFormulaRecognizer",
+    "VlmFormulaRecognizer",
+    "create_formula_recognizer",
+    "has_pix2tex",
+    # Table extractor (Phase 5)
+    "PdfplumberTableExtractor",
+    "DocumentIrTableExtractor",
+    "VlmTableExtractor",
+    "create_table_extractor",
+    "has_pdfplumber",
+    "rows_to_markdown",
+    # Chart linearizer (Phase 5)
+    "VlmChartLinearizer",
+    "create_chart_linearizer",
+    # Vision captioner (Phase 5)
+    "LlmcoreVisionCaptioner",
+    "PlaceholderVisionCaptioner",
+    "create_vision_captioner",
+    "has_llmcore",
+    # Multimodal dispatcher (Phase 5)
+    "MultimodalEnricher",
+    "MultimodalEnrichStats",
 ]

@@ -53,8 +53,12 @@ from .models import DocumentFormat, DocumentIR
 from .normalize import NormalizationResult, normalize
 from .protocols import (
     BlobStoreProtocol,
+    ChartExtractorProtocol,
+    FormulaRecognizerProtocol,
     LanguageIdentifierProtocol,
     OcrEngineProtocol,
+    TableExtractorProtocol,
+    VisionCaptionerProtocol,
 )
 
 logger = logging.getLogger(__name__)
@@ -213,6 +217,10 @@ class RichDocumentIngestor:
         metadata_store: MetaStore for entities/facts/edges.
         ocr_engine: OCR engine (for Stage 4: ENRICH).
         language_detector: Language identifier (for Stage 4: ENRICH).
+        formula_recognizer: Formula recognizer (for Stage 4: ENRICH).
+        table_extractor: Table extractor (for Stage 4: ENRICH).
+        chart_linearizer: Chart linearizer (for Stage 4: ENRICH).
+        vision_captioner: Vision captioner (for Stage 4: ENRICH).
         event_bus: Event bus for pipeline events.  Defaults to the
             global singleton.
 
@@ -234,6 +242,10 @@ class RichDocumentIngestor:
         metadata_store: Any | None = None,
         ocr_engine: OcrEngineProtocol | None = None,
         language_detector: LanguageIdentifierProtocol | None = None,
+        formula_recognizer: FormulaRecognizerProtocol | None = None,
+        table_extractor: TableExtractorProtocol | None = None,
+        chart_linearizer: ChartExtractorProtocol | None = None,
+        vision_captioner: VisionCaptionerProtocol | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         self.embedder = embedder
@@ -244,6 +256,10 @@ class RichDocumentIngestor:
         self.metadata_store = metadata_store
         self.ocr_engine = ocr_engine
         self.language_detector = language_detector
+        self.formula_recognizer = formula_recognizer
+        self.table_extractor = table_extractor
+        self.chart_linearizer = chart_linearizer
+        self.vision_captioner = vision_captioner
         self.bus = event_bus or _global_bus
 
     # -- Public API -----------------------------------------------------------
@@ -621,12 +637,60 @@ class RichDocumentIngestor:
                 diagnostics.append(f"LID failed (non-fatal): {e}")
                 logger.warning("Language detection failed: %s", e)
 
+        # --- Multimodal asset enrichment (Phase 5) ---
+        multimodal_stats: dict[str, Any] = {}
+        has_multimodal = any([
+            self.formula_recognizer,
+            self.table_extractor,
+            self.chart_linearizer,
+            self.vision_captioner,
+        ])
+        if has_multimodal and doc_ir.assets:
+            try:
+                from .enrichment.multimodal_enricher import MultimodalEnricher
+
+                mm_enricher = MultimodalEnricher(
+                    formula_recognizer=self.formula_recognizer,
+                    table_extractor=self.table_extractor,
+                    chart_linearizer=self.chart_linearizer,
+                    vision_captioner=self.vision_captioner,
+                    event_bus=self.bus,
+                )
+                mm_result = await mm_enricher.enrich_assets(
+                    doc_ir,
+                    blob_store=self.blob_store,
+                    source_path=path,
+                )
+                multimodal_stats = mm_result.to_dict()
+
+                parts: list[str] = []
+                if mm_result.formulas_recognized:
+                    parts.append(f"{mm_result.formulas_recognized} formulas")
+                if mm_result.tables_extracted:
+                    parts.append(f"{mm_result.tables_extracted} tables")
+                if mm_result.charts_linearized:
+                    parts.append(f"{mm_result.charts_linearized} charts")
+                if mm_result.images_captioned:
+                    parts.append(f"{mm_result.images_captioned} images")
+                if parts:
+                    diagnostics.append(
+                        f"Multimodal: enriched {', '.join(parts)} "
+                        f"from {mm_result.assets_processed} assets"
+                    )
+                if mm_result.errors:
+                    diagnostics.append(
+                        f"Multimodal: {len(mm_result.errors)} asset errors"
+                    )
+            except Exception as e:
+                diagnostics.append(f"Multimodal enrichment failed (non-fatal): {e}")
+                logger.warning("Multimodal enrichment failed: %s", e)
+
         sr = StageResult(
             name="ENRICH",
             success=True,  # Enrichment failures are non-fatal
             duration_ms=_elapsed_ms(t0),
             diagnostics=diagnostics,
-            data={"ocr": ocr_stats, "lid": lid_stats},
+            data={"ocr": ocr_stats, "lid": lid_stats, "multimodal": multimodal_stats},
         )
         result.stages.append(sr)
         self._emit(EventType.DOCUMENT_ENRICH_COMPLETED, {

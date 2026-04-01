@@ -145,6 +145,13 @@ class EventType(str, Enum):
     BLOB_STORED = "blob_stored"
     BLOB_DEDUPLICATED = "blob_deduplicated"
 
+    # -- Multimodal enrichment events (Part XVII §18.1, Phase 5) ---
+    FORMULA_EXTRACTED = "formula_extracted"
+    TABLE_EXTRACTED = "table_extracted"
+    CHART_LINEARIZED = "chart_linearized"
+    IMAGE_CAPTIONED = "image_captioned"
+    CHEMICAL_RECOGNIZED = "chemical_recognized"
+
     # -- Graph events (§104, §204.3 — hooks for Phase 9) ---
     GRAPH_TRAVERSE_COMPLETED = "graph_traverse_completed"
     GRAPH_FALLBACK_ACTIVATED = "graph_fallback_activated"
