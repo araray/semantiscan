@@ -755,23 +755,105 @@ class RichDocumentIngestor:
         doc_ir: DocumentIR,
         result: RichDocumentIngestResult,
     ) -> None:
-        """Stage 6: CATALOG — metadata extraction & web enrichment (stub).
+        """Stage 6: CATALOG — metadata extraction & web enrichment.
 
-        This stage is a no-op placeholder.  Full implementation in Phase 6
-        will include DOI/ISBN/arXiv extraction, Crossref/OpenAlex lookups,
-        and MetaStore annotation.
+        Extracts bibliographic identifiers (DOI, ISBN, arXiv, PMID) from
+        the document text and optionally resolves them via external APIs
+        (Crossref, OpenAlex, Open Library, arXiv, NCBI).
+
+        Respects **[PIPE-INV-4]**: all network calls occur only here and
+        only when ``allow_internet_access = true`` in config.
+
+        Respects all PRIVACY-RULE-* invariants from §13.3.
         """
         t0 = time.monotonic()
-        sr = StageResult(
-            name="CATALOG",
-            success=True,
-            duration_ms=_elapsed_ms(t0),
-            diagnostics=["CATALOG stage: stub (Phase 6)"],
-        )
-        result.stages.append(sr)
+        diagnostics: list[str] = []
+
+        try:
+            from .catalog.catalog_annotator import CatalogAnnotator
+
+            # Build enrichment config from document config
+            doc_cfg = self.config.get("document", {})
+            enrichment_cfg: dict
+            if isinstance(doc_cfg, dict):
+                enrichment_cfg = doc_cfg.get("enrichment", {})
+            else:
+                enrichment_cfg = getattr(doc_cfg, "enrichment", {})
+
+            annotator = CatalogAnnotator(config=enrichment_cfg)
+            annotation = await annotator.annotate(doc_ir)
+
+            # Identifier extraction event
+            if annotation.identifier_result:
+                ids = annotation.identifier_result.identifiers
+                self._emit(EventType.CATALOG_METADATA_EXTRACTED, {
+                    "doc_id": doc_ir.doc_id,
+                    "identifiers": ids,
+                    "existing_ids": annotation.identifier_result.existing_ids,
+                })
+                if ids:
+                    diagnostics.append(
+                        f"Identifiers extracted: {', '.join(ids.keys())}"
+                    )
+                else:
+                    diagnostics.append("No identifiers found in document text")
+
+            # Web enrichment events
+            if annotation.internet_enabled:
+                successes = [r for r in annotation.web_results if r.success]
+                failures = [r for r in annotation.web_results if not r.success]
+
+                for wr in successes:
+                    self._emit(EventType.WEB_ENRICHMENT_COMPLETED, {
+                        "doc_id": doc_ir.doc_id,
+                        "provider": wr.provider,
+                        "identifier_type": wr.identifier_type,
+                        "identifier_value": wr.identifier_value,
+                        "fields_resolved": len(wr.resolved_fields),
+                        "cached": wr.cached,
+                    })
+
+                for wr in failures:
+                    self._emit(EventType.WEB_ENRICHMENT_FAILED, {
+                        "doc_id": doc_ir.doc_id,
+                        "provider": wr.provider,
+                        "identifier_type": wr.identifier_type,
+                        "identifier_value": wr.identifier_value,
+                        "error": wr.error,
+                    })
+
+                diagnostics.append(
+                    f"Web enrichment: {len(successes)} succeeded, "
+                    f"{len(failures)} failed, "
+                    f"{annotation.fields_added} fields added"
+                )
+            else:
+                diagnostics.append("Web enrichment: disabled or unavailable")
+
+            sr = StageResult(
+                name="CATALOG",
+                success=True,
+                duration_ms=_elapsed_ms(t0),
+                diagnostics=diagnostics,
+                data=annotation.to_dict(),
+            )
+            result.stages.append(sr)
+
+        except Exception as e:
+            sr = StageResult(
+                name="CATALOG",
+                success=False,
+                duration_ms=_elapsed_ms(t0),
+                error=str(e),
+                diagnostics=diagnostics,
+            )
+            result.stages.append(sr)
+            logger.error(
+                "CATALOG failed for doc %s: %s", doc_ir.doc_id, e,
+            )
+
         self._emit(EventType.DOCUMENT_CATALOG_COMPLETED, {
             "doc_id": doc_ir.doc_id,
-            "stub": True,
         })
 
     async def _stage_deduplicate(

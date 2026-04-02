@@ -555,9 +555,9 @@ class TestStageChunk:
 
 
 class TestStageCatalog:
-    """Tests for the CATALOG stage (stub)."""
+    """Tests for the CATALOG stage (Phase 6)."""
 
-    def test_catalog_stub(self, bus) -> None:
+    def test_catalog_stage_succeeds(self, bus) -> None:
         doc_ir = _make_doc_ir()
         ingestor = RichDocumentIngestor(config={}, event_bus=bus)
         result = RichDocumentIngestResult()
@@ -566,7 +566,6 @@ class TestStageCatalog:
 
         assert result.stages[0].name == "CATALOG"
         assert result.stages[0].success is True
-        assert any("stub" in d.lower() for d in result.stages[0].diagnostics)
         assert bus.has_event(EventType.DOCUMENT_CATALOG_COMPLETED)
 
 

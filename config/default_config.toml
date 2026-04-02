@@ -1047,6 +1047,89 @@ overlap_tokens = 50
 semantic_threshold_percentile = 95.0
 
 
+# ── Web Enrichment — bibliographic metadata resolution (Phase 6, §13) ────────
+# Resolves identifiers (DOI, ISBN, arXiv, PMID) found in documents against
+# external APIs to populate bibliographic fields (title, authors, publisher,
+# subjects, abstract, etc.).  All resolved fields carry provenance stamps.
+#
+# PRIVACY:
+#   - Only identifiers and minimal title/author strings are sent externally.
+#   - Document text is NEVER sent to external APIs.
+#   - allow_internet_access is a master kill switch (default: false).
+#   - Per-provider toggles give granular control.
+[semantiscan.document.enrichment]
+
+# MASTER KILL SWITCH — set false (default) to disable all external API calls.
+# When false, the CATALOG stage still extracts identifiers locally
+# and populates CatalogRecord.identifiers from document text.
+allow_internet_access = false
+
+# In-memory cache TTL in hours.  Prevents repeated API lookups for the same
+# identifier.  Default: 720 hours (30 days).
+cache_ttl_hours = 720
+
+# Global rate limit across all providers (requests per minute).
+# Individual providers may have their own stricter limits.
+max_requests_per_minute = 10
+
+# ── Crossref (DOI resolution) ───────────────────────────────────────────
+# Resolves DOIs via the Crossref REST API (/works/{doi}).
+# Returns: title, authors, publisher, date, abstract, subjects, type.
+[semantiscan.document.enrichment.crossref]
+enabled = true
+# Email for Crossref "polite pool" — provides faster, more reliable access.
+# See: https://www.crossref.org/documentation/retrieve-metadata/rest-api/tips-for-using-the-crossref-rest-api/#pick-a-good-user-agent
+email = ""
+
+# ── OpenAlex (DOI resolution, fallback) ─────────────────────────────────
+# Resolves DOIs via the OpenAlex API (/works/doi:{doi}).
+# Returns: title, authors, date, concepts/subjects, type.
+# Used as a fallback when Crossref fails.
+[semantiscan.document.enrichment.openalex]
+enabled = true
+
+# ── Open Library (ISBN resolution) ──────────────────────────────────────
+# Resolves ISBNs via the Open Library API (/api/books).
+# Returns: title, authors, publisher, date, subjects, page count.
+[semantiscan.document.enrichment.openlibrary]
+enabled = true
+
+# ── arXiv (arXiv ID resolution) ────────────────────────────────────────
+# Resolves arXiv IDs via the arXiv Atom API (/api/query).
+# Returns: title, authors, abstract, categories, published date, DOI (if linked).
+[semantiscan.document.enrichment.arxiv]
+enabled = true
+
+# ── NCBI / PubMed (PMID resolution) ────────────────────────────────────
+# Resolves PMIDs via NCBI E-utilities (efetch).
+# Returns: title, authors, abstract, journal, MeSH terms, DOI (if linked).
+# Disabled by default — requires explicit opt-in.
+[semantiscan.document.enrichment.ncbi]
+enabled = false
+# NCBI API key (optional).  Without a key, rate limit is 3 requests/second.
+# With a key, rate limit increases to 10 requests/second.
+# Register at: https://www.ncbi.nlm.nih.gov/account/
+api_key = ""
+
+# ── Wikidata (general entity resolution) ────────────────────────────────
+# Resolves general entities via the Wikidata API.
+# Disabled by default — Phase 7+ implementation.
+[semantiscan.document.enrichment.wikidata]
+enabled = false
+
+# ── ORCID (author resolution) ──────────────────────────────────────────
+# Resolves author names via the ORCID public API.
+# Disabled by default — Phase 7+ implementation.
+[semantiscan.document.enrichment.orcid]
+enabled = false
+
+# ── ROR (institution resolution) ────────────────────────────────────────
+# Resolves institution names via the ROR API.
+# Disabled by default — Phase 7+ implementation.
+[semantiscan.document.enrichment.ror]
+enabled = false
+
+
 # =============================================================================
 # Environment variable overrides
 # =============================================================================

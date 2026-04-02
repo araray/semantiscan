@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.39.32"
+version = "0.39.33"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -139,10 +139,26 @@ doc_tables = [
     "pdfplumber>=0.11",
 ]
 
+# Chart/graph linearization (Level 3)
+# Chart linearization is VLM-only — DePlot requires transformers (covered
+# by doc_vlm).  This extra exists for forward compatibility with a
+# dedicated DePlot adapter.
+doc_charts = [
+    # No additional deps beyond doc_vlm.  Install doc_vlm for VLM support.
+]
+
 # Chemistry structure recognition (Level 3)
 # NOTE: DECIMER / ChemVLM require manual install — see docs.
 doc_chem = [
     "Pillow>=10.0",
+]
+
+# Web enrichment — bibliographic metadata resolution (Level 4)
+# Used by the CATALOG stage to resolve DOI, ISBN, arXiv, PMID identifiers
+# against external APIs (Crossref, OpenAlex, Open Library, arXiv, NCBI).
+# Requires: allow_internet_access = true in config.
+doc_web = [
+    "httpx>=0.27",
 ]
 
 # Domain-adaptive semantic chunking (Level 1 — optional for embedding-based
@@ -159,10 +175,10 @@ doc_chunking = [
 # Full multimodal ingestion (Level 5)
 # DJVU requires system-level djvulibre-bin (no pip package).
 doc_all = [
-    "semantiscan[doc,doc_ocr,doc_lid,doc_chunking,doc_vlm,doc_math,doc_tables,doc_chem]",
+    "semantiscan[doc,doc_ocr,doc_lid,doc_chunking,doc_vlm,doc_math,doc_tables,doc_charts,doc_chem,doc_web]",
 ]
 
-all = ["semantiscan[llmcore,standalone,cli,dev,mcp,arangodb,doc]"]
+all = ["semantiscan[llmcore,standalone,cli,dev,mcp,arangodb,doc_all]"]
 
 [project.urls]
 Homepage = "https://github.com/araray/semantiscan"

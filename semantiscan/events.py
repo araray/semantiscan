@@ -152,6 +152,11 @@ class EventType(str, Enum):
     IMAGE_CAPTIONED = "image_captioned"
     CHEMICAL_RECOGNIZED = "chemical_recognized"
 
+    # -- Cataloging & web enrichment events (Part XVII §18.1, Phase 6) ---
+    CATALOG_METADATA_EXTRACTED = "catalog_metadata_extracted"
+    WEB_ENRICHMENT_COMPLETED = "web_enrichment_completed"
+    WEB_ENRICHMENT_FAILED = "web_enrichment_failed"
+
     # -- Graph events (§104, §204.3 — hooks for Phase 9) ---
     GRAPH_TRAVERSE_COMPLETED = "graph_traverse_completed"
     GRAPH_FALLBACK_ACTIVATED = "graph_fallback_activated"
