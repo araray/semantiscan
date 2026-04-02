@@ -14,8 +14,8 @@ Phase 5 provides:
     - :mod:`vision_captioner` — llmcore VLM adapter with placeholder fallback
     - :mod:`multimodal_enricher` — Dispatcher routing assets by kind
 
-Phase 7 will add:
-    - Chemistry extractor (DECIMER / ChemVLM)
+Phase 7 adds:
+    - :mod:`chemistry_extractor` — DECIMER, OSRA, and VLM adapters
 
 .. versionadded:: 0.40.0
    Package skeleton (Phase 0).
@@ -23,6 +23,7 @@ Phase 7 will add:
 .. versionchanged:: 0.40.0
    Phase 2: OCR engines, language detection, OCR enrichment.
    Phase 5: Formula, table, chart, vision enrichers + dispatcher.
+   Phase 7: Chemistry extractor (DECIMER / OSRA / VLM).
 """
 
 from .language_detector import (
@@ -50,6 +51,25 @@ from .formula_recognizer import (
     has_pix2tex,
 )
 from .multimodal_enricher import MultimodalEnricher, MultimodalEnrichStats
+
+# Phase 7 — Chemistry extractor
+from .chemistry_extractor import (
+    DecimerChemistryExtractor,
+    OsraChemistryExtractor,
+    VlmChemistryExtractor,
+    create_chemistry_extractor,
+    has_decimer,
+    has_osra,
+)
+
+# Phase 7 — Image embedder
+from .image_embedder import (
+    ClipImageEmbedder,
+    ImageEmbeddingResult,
+    ImageEmbeddingStats,
+    create_image_embedder,
+    has_sentence_transformers,
+)
 from .table_extractor import (
     DocumentIrTableExtractor,
     PdfplumberTableExtractor,
@@ -104,4 +124,17 @@ __all__ = [
     # Multimodal dispatcher (Phase 5)
     "MultimodalEnricher",
     "MultimodalEnrichStats",
+    # Chemistry extractor (Phase 7)
+    "DecimerChemistryExtractor",
+    "OsraChemistryExtractor",
+    "VlmChemistryExtractor",
+    "create_chemistry_extractor",
+    "has_decimer",
+    "has_osra",
+    # Image embedder (Phase 7)
+    "ClipImageEmbedder",
+    "ImageEmbeddingResult",
+    "ImageEmbeddingStats",
+    "create_image_embedder",
+    "has_sentence_transformers",
 ]

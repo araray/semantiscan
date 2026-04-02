@@ -481,3 +481,42 @@ class BlobStoreProtocol(Protocol):
             ``True`` if the blob exists.
         """
         ...
+
+
+# =============================================================================
+# IMAGE EMBEDDER PROTOCOL
+# =============================================================================
+
+
+@runtime_checkable
+class ImageEmbedderProtocol(Protocol):
+    """Compute image embeddings for visual similarity search.
+
+    Image embeddings are stored in a separate vector collection
+    (not mixed with text embeddings) and linked to assets via
+    MetaStore edges.
+
+    Implementations wrap models like CLIP (ViT-L/14) or SigLIP.
+    """
+
+    async def embed_image(self, image: bytes) -> list[float]:
+        """Embed a single image.
+
+        Args:
+            image: Raw image bytes (PNG, JPEG).
+
+        Returns:
+            Embedding vector as a list of floats.
+        """
+        ...
+
+    async def embed_images(self, images: list[bytes]) -> list[list[float]]:
+        """Embed a batch of images.
+
+        Args:
+            images: List of raw image bytes.
+
+        Returns:
+            List of embedding vectors, one per input image.
+        """
+        ...

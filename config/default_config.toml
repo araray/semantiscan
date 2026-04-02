@@ -941,9 +941,13 @@ rerank = false
 enabled = true
 
 # Blob store backend for binary assets (images, page rasters).
-# "local" stores under blob_store_path; "s3" requires bucket config (Phase 7).
+# "local" stores under blob_store_path; "s3" requires bucket config.
 blob_store = "local"
 blob_store_path = "~/.local/share/semantiscan/blobs"
+# blob_store_bucket = ""              # S3 bucket name (required for s3 backend)
+# blob_store_prefix = "semantiscan/"  # S3 key prefix
+# blob_store_region = ""              # AWS region (or empty for default)
+# blob_store_endpoint_url = ""        # Custom S3 endpoint (MinIO, B2, etc.)
 
 # Extract embedded images from documents.
 extract_images = true
@@ -1128,6 +1132,28 @@ enabled = false
 # Disabled by default — Phase 7+ implementation.
 [semantiscan.document.enrichment.ror]
 enabled = false
+
+
+# ── Chemistry extraction ────────────────────────────────────────────────
+# Converts molecular structure diagrams to SMILES notation.
+# Requires: pip install decimer (DECIMER), or osra CLI (OSRA), or a VLM.
+[semantiscan.document.chemistry]
+enabled = false
+engine = "decimer"                  # "decimer" | "osra" | "vlm" | "chemvlm"
+# osra_path = "osra"               # Path to osra CLI executable
+# timeout = 30                     # OSRA subprocess timeout (seconds)
+device = "cpu"                      # "cpu" | "cuda" | "mps"
+
+
+# ── Image embeddings (optional multimodal) ──────────────────────────────
+# Compute CLIP/SigLIP embeddings for document images, enabling
+# text-to-image and image-to-image retrieval.
+# Requires: pip install sentence-transformers Pillow
+[semantiscan.document.image_embeddings]
+enabled = false
+model = "clip-ViT-L-14"            # "clip-ViT-L-14" | "clip-ViT-B-32" | "siglip"
+device = "cpu"                      # "cpu" | "cuda" | "mps"
+collection_suffix = "_images"       # Appended to the base collection name
 
 
 # =============================================================================

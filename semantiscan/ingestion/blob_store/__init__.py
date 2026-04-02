@@ -15,5 +15,12 @@ References:
 from semantiscan.ingestion.protocols import BlobStoreProtocol
 
 from .local_store import LocalBlobStore
+from .s3_store import S3BlobStore, create_blob_store, has_boto3
 
-__all__ = ["BlobStoreProtocol", "LocalBlobStore"]
+__all__ = [
+    "BlobStoreProtocol",
+    "LocalBlobStore",
+    "S3BlobStore",
+    "create_blob_store",
+    "has_boto3",
+]

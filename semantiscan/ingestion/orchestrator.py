@@ -54,7 +54,9 @@ from .normalize import NormalizationResult, normalize
 from .protocols import (
     BlobStoreProtocol,
     ChartExtractorProtocol,
+    ChemistryExtractorProtocol,
     FormulaRecognizerProtocol,
+    ImageEmbedderProtocol,
     LanguageIdentifierProtocol,
     OcrEngineProtocol,
     TableExtractorProtocol,
@@ -113,6 +115,7 @@ class RichDocumentIngestResult:
     content_hash: str = ""
     chunks_created: int = 0
     chunks_embedded: int = 0
+    images_embedded: int = 0
     chunks_stored: int = 0
     stages: list[StageResult] = field(default_factory=list)
     total_duration_ms: float = 0.0
@@ -143,6 +146,7 @@ class RichDocumentIngestResult:
             "content_hash": self.content_hash,
             "chunks_created": self.chunks_created,
             "chunks_embedded": self.chunks_embedded,
+            "images_embedded": self.images_embedded,
             "chunks_stored": self.chunks_stored,
             "total_duration_ms": self.total_duration_ms,
             "success": self.success,
@@ -221,6 +225,8 @@ class RichDocumentIngestor:
         table_extractor: Table extractor (for Stage 4: ENRICH).
         chart_linearizer: Chart linearizer (for Stage 4: ENRICH).
         vision_captioner: Vision captioner (for Stage 4: ENRICH).
+        chemistry_extractor: Chemistry extractor (for Stage 4: ENRICH).
+        image_embedder: Image embedder for CLIP/SigLIP (for Stage 8: EMBED).
         event_bus: Event bus for pipeline events.  Defaults to the
             global singleton.
 
@@ -246,6 +252,8 @@ class RichDocumentIngestor:
         table_extractor: TableExtractorProtocol | None = None,
         chart_linearizer: ChartExtractorProtocol | None = None,
         vision_captioner: VisionCaptionerProtocol | None = None,
+        chemistry_extractor: ChemistryExtractorProtocol | None = None,
+        image_embedder: ImageEmbedderProtocol | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         self.embedder = embedder
@@ -260,6 +268,8 @@ class RichDocumentIngestor:
         self.table_extractor = table_extractor
         self.chart_linearizer = chart_linearizer
         self.vision_captioner = vision_captioner
+        self.chemistry_extractor = chemistry_extractor
+        self.image_embedder = image_embedder
         self.bus = event_bus or _global_bus
 
     # -- Public API -----------------------------------------------------------
@@ -342,6 +352,9 @@ class RichDocumentIngestor:
 
         # ── Stage 8: EMBED ──────────────────────────────────────────────
         embeddings = await self._stage_embed(chunks, result)
+
+        # ── Stage 8b: IMAGE EMBED (optional, §14.2) ────────────────────
+        await self._stage_embed_images(doc_ir, result)
 
         # ── Stage 9: STORE ──────────────────────────────────────────────
         stored_count = await self._stage_store(
@@ -637,13 +650,14 @@ class RichDocumentIngestor:
                 diagnostics.append(f"LID failed (non-fatal): {e}")
                 logger.warning("Language detection failed: %s", e)
 
-        # --- Multimodal asset enrichment (Phase 5) ---
+        # --- Multimodal asset enrichment (Phase 5 + Phase 7 chemistry) ---
         multimodal_stats: dict[str, Any] = {}
         has_multimodal = any([
             self.formula_recognizer,
             self.table_extractor,
             self.chart_linearizer,
             self.vision_captioner,
+            self.chemistry_extractor,
         ])
         if has_multimodal and doc_ir.assets:
             try:
@@ -654,6 +668,7 @@ class RichDocumentIngestor:
                     table_extractor=self.table_extractor,
                     chart_linearizer=self.chart_linearizer,
                     vision_captioner=self.vision_captioner,
+                    chemistry_extractor=self.chemistry_extractor,
                     event_bus=self.bus,
                 )
                 mm_result = await mm_enricher.enrich_assets(
@@ -672,6 +687,8 @@ class RichDocumentIngestor:
                     parts.append(f"{mm_result.charts_linearized} charts")
                 if mm_result.images_captioned:
                     parts.append(f"{mm_result.images_captioned} images")
+                if mm_result.chemicals_recognized:
+                    parts.append(f"{mm_result.chemicals_recognized} chemicals")
                 if parts:
                     diagnostics.append(
                         f"Multimodal: enriched {', '.join(parts)} "
@@ -952,6 +969,109 @@ class RichDocumentIngestor:
             result.success = False
             logger.error("EMBED failed: %s", e)
             return []
+
+    async def _stage_embed_images(
+        self,
+        doc_ir: DocumentIR,
+        result: RichDocumentIngestResult,
+    ) -> None:
+        """Stage 8b: IMAGE EMBED — optional CLIP/SigLIP image embeddings.
+
+        Computes image embeddings for document assets and stores them
+        in a separate vector collection (``{collection}_images``).
+        Only runs if an ``image_embedder`` is configured.
+
+        This is a separate sub-stage that does not affect the text
+        embedding pipeline.  Failures are non-fatal.
+        """
+        if self.image_embedder is None:
+            return
+
+        if not doc_ir.assets:
+            return
+
+        t0 = time.monotonic()
+        diagnostics: list[str] = []
+
+        try:
+            from .enrichment.image_embedder import ClipImageEmbedder
+
+            # Use embed_assets if available (ClipImageEmbedder provides it)
+            if hasattr(self.image_embedder, "embed_assets"):
+                img_results, img_stats = await self.image_embedder.embed_assets(
+                    doc_ir,
+                    blob_store=self.blob_store,
+                )
+            else:
+                # Fallback: skip if protocol doesn't have embed_assets
+                diagnostics.append(
+                    "Image embedder does not support embed_assets; skipped"
+                )
+                sr = StageResult(
+                    name="IMAGE_EMBED",
+                    success=True,
+                    duration_ms=_elapsed_ms(t0),
+                    diagnostics=diagnostics,
+                )
+                result.stages.append(sr)
+                return
+
+            result.images_embedded = img_stats.assets_embedded
+
+            # Store image embeddings in separate collection
+            image_collection = f"{self.collection}_images"
+            if self.storage and img_results:
+                records = []
+                for img_res in img_results:
+                    records.append({
+                        "id": f"img_{img_res.asset_id}",
+                        "document": f"[image:{img_res.asset_id}]",
+                        "embedding": img_res.embedding,
+                        "metadata": {
+                            "asset_id": img_res.asset_id,
+                            "doc_id": doc_ir.doc_id,
+                            "model": img_res.model,
+                            "type": "image_embedding",
+                        },
+                    })
+                try:
+                    await self.storage.upsert(
+                        collection=image_collection,
+                        items=records,
+                    )
+                    diagnostics.append(
+                        f"Image embeddings: {len(records)} stored in "
+                        f"'{image_collection}'"
+                    )
+                except Exception as e:
+                    diagnostics.append(
+                        f"Image embedding storage failed: {e}"
+                    )
+                    logger.warning("Image embedding storage failed: %s", e)
+
+            if img_stats.errors:
+                diagnostics.append(
+                    f"Image embedding: {len(img_stats.errors)} errors"
+                )
+
+            sr = StageResult(
+                name="IMAGE_EMBED",
+                success=True,
+                duration_ms=_elapsed_ms(t0),
+                data=img_stats.to_dict(),
+                diagnostics=diagnostics,
+            )
+            result.stages.append(sr)
+
+        except Exception as e:
+            sr = StageResult(
+                name="IMAGE_EMBED",
+                success=True,  # Non-fatal — image embedding is optional
+                duration_ms=_elapsed_ms(t0),
+                diagnostics=[f"Image embedding failed (non-fatal): {e}"],
+            )
+            result.stages.append(sr)
+            logger.warning("Image embedding failed: %s", e)
 
     async def _stage_store(
         self,

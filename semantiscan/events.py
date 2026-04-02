@@ -151,6 +151,7 @@ class EventType(str, Enum):
     CHART_LINEARIZED = "chart_linearized"
     IMAGE_CAPTIONED = "image_captioned"
     CHEMICAL_RECOGNIZED = "chemical_recognized"
+    IMAGE_EMBEDDED = "image_embedded"
 
     # -- Cataloging & web enrichment events (Part XVII §18.1, Phase 6) ---
     CATALOG_METADATA_EXTRACTED = "catalog_metadata_extracted"

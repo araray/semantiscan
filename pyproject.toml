@@ -172,10 +172,24 @@ doc_chunking = [
 #   pip install sentence-transformers
 # This pulls ~500MB of models and torch — not included as a pip dep.
 
+# S3 blob store backend (Phase 7)
+doc_s3 = [
+    "boto3>=1.34",
+]
+
+# CLIP/SigLIP image embeddings for visual similarity search (Level 5)
+# NOTE: sentence-transformers pulls torch (~2GB).  Only install if you
+# need text-to-image or image-to-image retrieval.
+doc_images = [
+    "Pillow>=10.0",
+    # sentence-transformers is NOT listed here because it pulls torch.
+    # Install manually: pip install sentence-transformers
+]
+
 # Full multimodal ingestion (Level 5)
 # DJVU requires system-level djvulibre-bin (no pip package).
 doc_all = [
-    "semantiscan[doc,doc_ocr,doc_lid,doc_chunking,doc_vlm,doc_math,doc_tables,doc_charts,doc_chem,doc_web]",
+    "semantiscan[doc,doc_ocr,doc_lid,doc_chunking,doc_vlm,doc_math,doc_tables,doc_charts,doc_chem,doc_web,doc_s3,doc_images]",
 ]
 
 all = ["semantiscan[llmcore,standalone,cli,dev,mcp,arangodb,doc_all]"]
