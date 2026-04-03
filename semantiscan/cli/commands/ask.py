@@ -59,9 +59,9 @@ logger = logging.getLogger(__name__)
 @click.option(
     "--format",
     "output_format",
-    type=click.Choice(["text", "json", "markdown"]),
+    type=click.Choice(["text", "json", "markdown", "plain"]),
     default="text",
-    help="Output format",
+    help="Output format (plain = no TUI frames, pipeable)",
 )
 @click.option(
     "--collections",
@@ -422,6 +422,26 @@ async def _run_ask(
         from rich.markdown import Markdown
 
         console.print(Markdown(result.answer))
+        return
+
+    if output_format == "plain":
+        # Pure text — no Rich formatting, no panels, no color.
+        # Pipeable: semantiscan ask -c col "query" --format plain | pbcopy
+        click.echo(result.answer)
+        if actual_show_sources and result.sources:
+            click.echo("\n--- Sources ---")
+            for source in result.sources[:10]:
+                sf = source.get("source_file", "?")
+                sl = source.get("start_line", "?")
+                el = source.get("end_line", "?")
+                sc = source.get("score", 0)
+                click.echo(f"  {sf}  L{sl}-{el}  score={sc:.3f}")
+        if ctx.verbose:
+            click.echo(
+                f"\nStrategy: {result.strategy_used} | "
+                f"Chunks: {len(result.sources)} | "
+                f"Time: {result.duration_ms:.0f}ms"
+            )
         return
 
     # Rich text output (default)
