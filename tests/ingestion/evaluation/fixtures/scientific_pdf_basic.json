@@ -1,0 +1,46 @@
+{
+  "name": "scientific_pdf_basic",
+  "format": "pdf",
+  "description": "Basic scientific PDF with headings, paragraphs, and an equation.",
+  "expected_text": "Introduction to Quantum Mechanics. The Schrödinger equation describes how the quantum state of a physical system changes over time. It is central to quantum mechanics. The time-dependent Schrödinger equation is written as i hbar partial psi partial t equals H psi. Results and Discussion. The experimental results confirm the theoretical predictions with high accuracy.",
+  "extracted_text": "Introduction to Quantum Mechanics. The Schrödinger equation describes how the quantum state of a physical system changes over time. It is central to quantum mechanics. The time-dependent Schrödinger equation is written as i hbar partial psi partial t equals H psi. Results and Discussion. The experimental results confirm the theoretical predictions with high accuracy.",
+  "expected_block_types": [
+    "heading",
+    "paragraph",
+    "paragraph",
+    "heading",
+    "paragraph"
+  ],
+  "extracted_block_types": [
+    "heading",
+    "paragraph",
+    "paragraph",
+    "heading",
+    "paragraph"
+  ],
+  "expected_metadata": {
+    "title": "Introduction to Quantum Mechanics",
+    "language_primary": "en"
+  },
+  "extracted_metadata": {
+    "title": "Introduction to Quantum Mechanics",
+    "language_primary": "en"
+  },
+  "chunks": [
+    {
+      "text": "Introduction to Quantum Mechanics. The Schrödinger equation describes how the quantum state of a physical system changes over time. It is central to quantum mechanics. The time-dependent Schrödinger equation is written as $$i\\hbar \\frac{\\partial \\psi}{\\partial t} = \\hat{H}\\psi$$",
+      "heading_path": "Introduction to Quantum Mechanics"
+    },
+    {
+      "text": "Results and Discussion. The experimental results confirm the theoretical predictions with high accuracy. The measured values are within two standard deviations of the expected outcomes.",
+      "heading_path": "Results and Discussion"
+    }
+  ],
+  "thresholds": {
+    "min_text_char_accuracy": 0.8,
+    "min_word_f1": 0.7,
+    "min_block_type_accuracy": 0.7,
+    "min_metadata_completeness": 0.5,
+    "min_chunk_quality": 0.5
+  }
+}

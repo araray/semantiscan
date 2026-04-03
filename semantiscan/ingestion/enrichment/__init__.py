@@ -16,6 +16,8 @@ Phase 5 provides:
 
 Phase 7 adds:
     - :mod:`chemistry_extractor` — DECIMER, OSRA, and VLM adapters
+    - :class:`PaddleOcrEngine` — Tier 1 layout-aware OCR engine
+    - :mod:`image_embedder` — CLIP/SigLIP image embedding
 
 .. versionadded:: 0.40.0
    Package skeleton (Phase 0).
@@ -35,9 +37,11 @@ from .language_detector import (
 )
 from .ocr_engines import (
     EasyOcrEngine,
+    PaddleOcrEngine,
     TesseractOcrEngine,
     create_ocr_engine,
     has_easyocr,
+    has_paddleocr,
     has_tesseract,
 )
 from .ocr_enricher import enrich_with_language_detection, enrich_with_ocr
@@ -89,9 +93,11 @@ __all__ = [
     # OCR engines
     "TesseractOcrEngine",
     "EasyOcrEngine",
+    "PaddleOcrEngine",
     "create_ocr_engine",
     "has_tesseract",
     "has_easyocr",
+    "has_paddleocr",
     # Language detectors
     "CharRangeLanguageDetector",
     "LangdetectLanguageDetector",

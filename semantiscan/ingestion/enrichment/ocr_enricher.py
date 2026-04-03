@@ -9,6 +9,8 @@ produced by a format-specific extractor, this module:
 1. **OCR scanned pages:** Finds pages/blocks marked ``needs_ocr=True``
    (set by PDF/DJVU extractors during Phase 1), rasterizes them via
    PyMuPDF's ``page.get_pixmap()``, and runs the configured OCR engine.
+   Pages are processed **concurrently** up to ``max_concurrent_pages``
+   (default 4) using ``asyncio.gather()`` with a bounded semaphore.
    Results update block text, confidence, and provenance.
 
 2. **Per-block language identification:** Runs the configured LID engine
@@ -39,6 +41,7 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import time
@@ -86,6 +89,10 @@ _DEFAULT_RASTERIZE_DPI = 300
 
 # Minimum text length for language detection.
 _MIN_LID_TEXT_LENGTH = 20
+
+# Default maximum concurrent OCR pages (0 = sequential).
+# Can be overridden via config["max_concurrent_pages"].
+_DEFAULT_MAX_CONCURRENT_OCR = 4
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +190,17 @@ async def _ocr_pdf_pages(
     """OCR scanned pages in a PDF DocumentIR.
 
     Rasterizes pages using PyMuPDF's ``page.get_pixmap()`` and runs
-    OCR on each scanned page.
+    OCR on each scanned page.  Pages are processed concurrently up
+    to ``max_concurrent_pages`` (from config, default 4) using
+    ``asyncio.gather()`` with a semaphore for back-pressure.
+
+    Concurrency model:
+        - Page rasterization is sequential (PyMuPDF ``fitz.Document``
+          is not thread-safe), so all images are rasterized first.
+        - OCR calls (which internally run in thread executors) are
+          dispatched concurrently with a bounded semaphore.
+        - Block updates are applied sequentially after all OCR
+          completes to avoid mutation races on ``doc_ir``.
 
     Args:
         doc_ir: PDF DocumentIR to enrich.
@@ -235,7 +252,8 @@ async def _ocr_pdf_pages(
         if block.loc.page_index is not None:
             page_block_map.setdefault(block.loc.page_index, []).append(block)
 
-    confidences: list[float] = []
+    # --- Phase 1: Rasterize all scanned pages (sequential, fitz not thread-safe) ---
+    rasterized: list[tuple[PageInfo, int, bytes]] = []  # (page_info, page_idx, img_bytes)
 
     try:
         doc = fitz.open(str(source_path))
@@ -252,78 +270,104 @@ async def _ocr_pdf_pages(
 
             try:
                 page = doc[pidx]
-                # Rasterize page to PNG bytes
                 zoom = dpi / 72.0  # PyMuPDF default is 72 DPI
                 mat = fitz.Matrix(zoom, zoom)
                 pix = page.get_pixmap(matrix=mat)
                 img_bytes = pix.tobytes("png")
+                rasterized.append((page_info, pidx, img_bytes))
             except Exception as exc:
                 logger.warning("Failed to rasterize page %d: %s", pidx, exc)
                 stats["errors"] += 1
                 doc_ir.extraction_warnings.append(
                     f"OCR: failed to rasterize page {pidx}: {exc}"
                 )
-                continue
+    finally:
+        doc.close()
 
-            # Run OCR
+    if not rasterized:
+        return stats
+
+    # --- Phase 2: Run OCR concurrently with bounded parallelism ---
+    max_concurrent = config.get("max_concurrent_pages", _DEFAULT_MAX_CONCURRENT_OCR)
+    if max_concurrent <= 0:
+        max_concurrent = len(rasterized)  # unbounded
+
+    semaphore = asyncio.Semaphore(max_concurrent)
+
+    async def _ocr_one(img_data: bytes, pidx: int) -> tuple[int, OcrResult | None]:
+        """OCR a single page under semaphore control."""
+        async with semaphore:
             try:
-                result: OcrResult = await ocr_engine.ocr(
-                    img_bytes,
+                result = await ocr_engine.ocr(
+                    img_data,
                     languages=languages,
                     config=config,
                 )
+                return (pidx, result)
             except Exception as exc:
                 logger.warning("OCR failed on page %d: %s", pidx, exc)
-                stats["errors"] += 1
-                doc_ir.extraction_warnings.append(
-                    f"OCR: engine error on page {pidx}: {exc}"
-                )
-                continue
+                return (pidx, None)
 
-            stats["pages_ocrd"] += 1
-            confidences.append(result.confidence)
+    tasks = [
+        _ocr_one(img_bytes, pidx)
+        for (_page_info, pidx, img_bytes) in rasterized
+    ]
+    ocr_results = await asyncio.gather(*tasks)
 
-            # Update page info
-            page_info.has_text_layer = True  # Now has OCR text
-            page_info.ocr_confidence = result.confidence
+    # --- Phase 3: Apply results (sequential, mutates doc_ir) ---
+    # Build a quick lookup from rasterized list for page_info access
+    pidx_to_page_info = {pidx: pi for (pi, pidx, _) in rasterized}
 
-            if result.confidence < confidence_threshold:
-                stats["low_confidence_pages"] += 1
-                doc_ir.extraction_warnings.append(
-                    f"OCR: low confidence ({result.confidence:.3f}) on page {pidx}"
-                )
+    confidences: list[float] = []
 
-            # Update blocks on this page
-            page_blocks = page_block_map.get(pidx, [])
-            if page_blocks and result.text:
-                # If there's exactly one placeholder block for the page,
-                # update it with OCR text
-                for block in page_blocks:
-                    if block.properties.get("needs_ocr"):
-                        block.text = result.text
-                        block.confidence = result.confidence
-                        block.properties["ocr_engine"] = ocr_engine.engine_name
-                        block.properties["ocr_confidence"] = result.confidence
-                        block.properties.pop("needs_ocr", None)
-                        stats["blocks_updated"] += 1
-            elif result.text:
-                # No existing blocks — create a new one for the OCR text
-                new_block = Block(
-                    block_id=f"ocr-p{pidx:04d}-b0000",
-                    block_type=BlockType.PARAGRAPH,
-                    text=result.text,
-                    loc=SourceLocation(page_index=pidx),
-                    confidence=result.confidence,
-                    properties={
-                        "ocr_engine": ocr_engine.engine_name,
-                        "ocr_confidence": result.confidence,
-                    },
-                )
-                doc_ir.blocks.append(new_block)
-                page_info.block_ids.append(new_block.block_id)
-                stats["blocks_updated"] += 1
-    finally:
-        doc.close()
+    for pidx, result in ocr_results:
+        if result is None:
+            stats["errors"] += 1
+            doc_ir.extraction_warnings.append(
+                f"OCR: engine error on page {pidx}"
+            )
+            continue
+
+        page_info = pidx_to_page_info[pidx]
+        stats["pages_ocrd"] += 1
+        confidences.append(result.confidence)
+
+        # Update page info
+        page_info.has_text_layer = True  # Now has OCR text
+        page_info.ocr_confidence = result.confidence
+
+        if result.confidence < confidence_threshold:
+            stats["low_confidence_pages"] += 1
+            doc_ir.extraction_warnings.append(
+                f"OCR: low confidence ({result.confidence:.3f}) on page {pidx}"
+            )
+
+        # Update blocks on this page
+        page_blocks = page_block_map.get(pidx, [])
+        if page_blocks and result.text:
+            for block in page_blocks:
+                if block.properties.get("needs_ocr"):
+                    block.text = result.text
+                    block.confidence = result.confidence
+                    block.properties["ocr_engine"] = ocr_engine.engine_name
+                    block.properties["ocr_confidence"] = result.confidence
+                    block.properties.pop("needs_ocr", None)
+                    stats["blocks_updated"] += 1
+        elif result.text:
+            new_block = Block(
+                block_id=f"ocr-p{pidx:04d}-b0000",
+                block_type=BlockType.PARAGRAPH,
+                text=result.text,
+                loc=SourceLocation(page_index=pidx),
+                confidence=result.confidence,
+                properties={
+                    "ocr_engine": ocr_engine.engine_name,
+                    "ocr_confidence": result.confidence,
+                },
+            )
+            doc_ir.blocks.append(new_block)
+            page_info.block_ids.append(new_block.block_id)
+            stats["blocks_updated"] += 1
 
     stats["avg_confidence"] = (
         round(sum(confidences) / len(confidences), 4)

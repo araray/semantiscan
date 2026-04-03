@@ -983,6 +983,18 @@ confidence_threshold = 0.3
 # Page rasterization DPI for OCR (higher = better accuracy, slower).
 dpi = 300
 
+# ── PaddleOCR-specific settings ─────────────────────────────
+# PaddleOCR use_gpu (default: false; set true for CUDA systems).
+paddleocr_use_gpu = false
+
+# PaddleOCR use_angle_cls — enable text angle classification for
+# rotated text in scanned documents (default: true).
+paddleocr_use_angle_cls = true
+
+# Maximum number of OCR pages processed concurrently (0 = sequential).
+# Higher values speed up multi-page documents but increase memory usage.
+max_concurrent_pages = 4
+
 # ── Language Identification — per-block language tagging ────────────────
 [semantiscan.document.lid]
 # Enable per-block language identification.

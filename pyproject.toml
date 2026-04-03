@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.39.33"
+version = "0.39.34"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -111,6 +111,14 @@ doc_ocr = [
     "pytesseract>=0.3.10",
     "Pillow>=10.0",
     "easyocr>=1.7",
+]
+
+# PaddleOCR — Tier 1 layout-aware OCR (Level 1, heavy)
+# Requires PaddlePaddle backend.  CPU-only by default; for GPU:
+#   pip install paddlepaddle-gpu
+doc_paddle = [
+    "paddleocr>=2.7",
+    "paddlepaddle>=2.5",
 ]
 
 # Language identification for multilingual support (Level 1)

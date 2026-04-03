@@ -3,7 +3,12 @@
 OCR engine adapters — pluggable backends for text extraction from images.
 
 Implements :class:`~semantiscan.ingestion.protocols.OcrEngineProtocol` with
-two concrete engines:
+three concrete engines:
+
+- **PaddleOcrEngine** (Tier 1, P2): Wraps ``paddleocr`` — layout-aware,
+  100+ languages, CPU-viable with PP-OCRv4.  Highest throughput tier;
+  detects text regions + recognizes characters in a two-stage pipeline.
+  Optional GPU acceleration for large documents.
 
 - **TesseractOcrEngine** (Tier 3, P0): Wraps ``pytesseract`` — mature,
   widely deployed, 100+ languages via LSTM models.  CPU-only, no GPU
@@ -13,12 +18,12 @@ two concrete engines:
   support (80+ languages), optional GPU acceleration.  Slightly heavier
   than Tesseract but produces better results on noisy scans.
 
-Both engines are **optional dependencies** — import failure is handled
+All engines are **optional dependencies** — import failure is handled
 gracefully.  The factory function :func:`create_ocr_engine` selects the
 appropriate engine based on configuration and availability.
 
 Engine selection strategy (§6.1):
-    1. If a Tier 1/2 VLM-capable engine is configured, prefer it (Phase 5+).
+    1. If PaddleOCR (Tier 1) is configured and available, prefer it.
     2. Tesseract serves as the lightweight baseline for all environments.
     3. EasyOCR as a secondary option for better multilingual coverage.
 
@@ -70,6 +75,14 @@ try:
 except ImportError:
     _HAS_EASYOCR = False
 
+try:
+    from paddleocr import PaddleOCR as _PaddleOCR
+
+    _HAS_PADDLEOCR = True
+except ImportError:
+    _PaddleOCR = None  # type: ignore[misc,assignment]
+    _HAS_PADDLEOCR = False
+
 
 def has_tesseract() -> bool:
     """Return True if pytesseract and Pillow are importable."""
@@ -79,6 +92,11 @@ def has_tesseract() -> bool:
 def has_easyocr() -> bool:
     """Return True if easyocr is importable."""
     return _HAS_EASYOCR
+
+
+def has_paddleocr() -> bool:
+    """Return True if paddleocr is importable."""
+    return _HAS_PADDLEOCR
 
 
 # ---------------------------------------------------------------------------
@@ -517,16 +535,302 @@ class EasyOcrEngine:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# PaddleOCR Engine (Tier 1)
+# ---------------------------------------------------------------------------
+
+
+# BCP47 → PaddleOCR language code mapping.
+# PaddleOCR uses short codes (e.g. "en", "ch", "japan") that differ from
+# both BCP47 and Tesseract codes.  This mapping covers common languages;
+# unmapped codes are passed through as-is.
+_BCP47_TO_PADDLEOCR: dict[str, str] = {
+    "en": "en",
+    "zh": "ch",
+    "zh-Hans": "ch",
+    "zh-Hant": "chinese_cht",
+    "ja": "japan",
+    "ko": "korean",
+    "de": "german",
+    "fr": "french",
+    "es": "es",
+    "pt": "pt",
+    "it": "it",
+    "ru": "ru",
+    "ar": "ar",
+    "hi": "hi",
+    "ta": "ta",
+    "te": "te",
+    "ka": "ka",
+    "uk": "uk",
+    "la": "latin",
+    "fa": "fa",
+    "ur": "ur",
+    "mr": "mr",
+    "ne": "ne",
+    "vi": "vi",
+    "th": "th",
+    "tr": "tr",
+}
+
+
+def _bcp47_to_paddleocr(codes: list[str] | None) -> str:
+    """Convert BCP47 language codes to a PaddleOCR language string.
+
+    PaddleOCR accepts a single ``lang`` parameter per model instance,
+    so we use the first recognized code.
+
+    Args:
+        codes: BCP47 language hints, e.g. ``["en", "de"]``.
+
+    Returns:
+        PaddleOCR language code string.
+        Falls back to ``"en"`` if codes is None or empty.
+    """
+    if not codes:
+        return "en"
+    for code in codes:
+        mapped = _BCP47_TO_PADDLEOCR.get(code)
+        if mapped:
+            return mapped
+        # Try base language (strip region subtag)
+        base = code.split("-")[0]
+        mapped = _BCP47_TO_PADDLEOCR.get(base)
+        if mapped:
+            return mapped
+    # Fall back to first code as-is (PaddleOCR may accept it)
+    return codes[0] if codes else "en"
+
+
+class PaddleOcrEngine:
+    """OCR engine backed by PaddleOCR.
+
+    Implements :class:`OcrEngineProtocol`.
+
+    PaddleOCR is a **Tier 1** OCR engine — layout-aware, 100+ languages,
+    CPU-viable with the 0.9B parameter PP-OCRv4 model.  It provides:
+
+    - **Detection + Recognition:** Two-stage pipeline detecting text
+      regions then recognizing characters within each region.
+    - **Layout analysis (optional):** ``use_angle_cls=True`` enables
+      text direction classification; ``type="structure"`` activates
+      full layout analysis for tables and reading order.
+    - **GPU acceleration:** Set ``use_gpu=True`` for CUDA-enabled
+      systems (significant speedup on large documents).
+
+    Configuration options (passed via ``config`` dict):
+        - ``use_angle_cls``: Enable text angle classification (default: True).
+        - ``use_gpu``: Enable GPU acceleration (default: False).
+        - ``det_model_dir``: Custom detection model directory.
+        - ``rec_model_dir``: Custom recognition model directory.
+        - ``layout``: Enable layout analysis (default: False).
+
+    Args:
+        default_languages: Default language codes (BCP47) when none
+            are specified per-call.  Default: ``["en"]``.
+        use_gpu: Whether to enable GPU acceleration.
+        use_angle_cls: Whether to enable text angle classification.
+
+    Raises:
+        RuntimeError: If paddleocr is not installed.
+
+    References:
+        - SEMANTISCAN_RICH_DOCUMENT_INGESTOR_SPEC.md §6.1 (OCR Engines)
+        - https://github.com/PaddlePaddle/PaddleOCR
+
+    .. versionadded:: 0.40.0
+    """
+
+    def __init__(
+        self,
+        *,
+        default_languages: list[str] | None = None,
+        use_gpu: bool = False,
+        use_angle_cls: bool = True,
+    ) -> None:
+        if not _HAS_PADDLEOCR:
+            raise RuntimeError(
+                "paddleocr is required for PaddleOcrEngine. "
+                "Install with: pip install paddleocr paddlepaddle"
+            )
+        self._default_languages = default_languages or ["en"]
+        self._use_gpu = use_gpu
+        self._use_angle_cls = use_angle_cls
+        # Lazy-init: PaddleOCR model is heavy; create on first use.
+        self._engine: Any = None
+        self._engine_lang: str | None = None
+
+    @property
+    def engine_name(self) -> str:
+        """Name of the underlying OCR engine."""
+        return "paddleocr"
+
+    def _get_engine(self, lang: str) -> Any:
+        """Get or create a PaddleOCR engine for the given language.
+
+        PaddleOCR engines are language-specific; if the requested language
+        differs from the cached engine, a new one is created.
+
+        Args:
+            lang: PaddleOCR language code (e.g. ``"en"``, ``"ch"``).
+
+        Returns:
+            A ``PaddleOCR`` instance.
+        """
+        if self._engine is None or self._engine_lang != lang:
+            self._engine = _PaddleOCR(
+                use_angle_cls=self._use_angle_cls,
+                lang=lang,
+                use_gpu=self._use_gpu,
+                show_log=False,
+            )
+            self._engine_lang = lang
+        return self._engine
+
+    async def ocr(
+        self,
+        image: bytes,
+        *,
+        languages: list[str] | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> OcrResult:
+        """Perform OCR on an image using PaddleOCR.
+
+        Runs PaddleOCR in a thread executor to avoid blocking the
+        async event loop.
+
+        Args:
+            image: Raw image bytes (PNG, JPEG, TIFF, etc.).
+            languages: BCP47 language hints for OCR.
+            config: Engine-specific configuration overrides.
+
+        Returns:
+            :class:`OcrResult` with extracted text, confidence, and
+            optional word-level bounding boxes.
+        """
+        cfg = config or {}
+        langs = languages or self._default_languages
+        paddle_lang = _bcp47_to_paddleocr(langs)
+
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None,
+            partial(self._ocr_sync, image, paddle_lang, cfg),
+        )
+
+    def _ocr_sync(
+        self,
+        image_bytes: bytes,
+        paddle_lang: str,
+        cfg: dict[str, Any],
+    ) -> OcrResult:
+        """Synchronous PaddleOCR — runs in thread executor.
+
+        PaddleOCR returns results as a list of lists, where each inner
+        list contains entries of the form::
+
+            [bbox_points, (text, confidence)]
+
+        where ``bbox_points`` is a list of four ``[x, y]`` corner
+        coordinates (quadrilateral).
+
+        Args:
+            image_bytes: Raw image bytes.
+            paddle_lang: PaddleOCR language code.
+            cfg: Engine-specific config overrides.
+
+        Returns:
+            Populated :class:`OcrResult`.
+        """
+        try:
+            engine = self._get_engine(paddle_lang)
+        except Exception as exc:
+            logger.warning("Failed to initialize PaddleOCR engine: %s", exc)
+            return OcrResult(text="", confidence=0.0)
+
+        # PaddleOCR accepts numpy arrays or file paths.
+        # Convert bytes → temp file for reliability across versions.
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=True) as tmp:
+                tmp.write(image_bytes)
+                tmp.flush()
+                results = engine.ocr(tmp.name, cls=self._use_angle_cls)
+        except Exception as exc:
+            logger.warning("PaddleOCR failed: %s", exc)
+            return OcrResult(text="", confidence=0.0)
+
+        if not results:
+            return OcrResult(text="", confidence=0.0)
+
+        # PaddleOCR wraps results in an outer list (one element per page
+        # when processing multi-page inputs; for single images it's one).
+        # Flatten if needed.
+        page_results = results[0] if results and isinstance(results[0], list) else results
+        if not page_results:
+            return OcrResult(text="", confidence=0.0)
+
+        word_boxes: list[tuple[str, float, float, float, float, float]] = []
+        text_parts: list[str] = []
+        confidences: list[float] = []
+
+        for entry in page_results:
+            if not entry or len(entry) < 2:
+                continue
+
+            bbox_quad = entry[0]
+            text_conf = entry[1]
+
+            if not isinstance(text_conf, (list, tuple)) or len(text_conf) < 2:
+                continue
+
+            text = str(text_conf[0])
+            conf = float(text_conf[1])
+
+            text_parts.append(text)
+            confidences.append(conf)
+
+            # Convert quadrilateral bbox to rectangular (x0, y0, x1, y1)
+            if bbox_quad and len(bbox_quad) >= 4:
+                try:
+                    xs = [float(p[0]) for p in bbox_quad]
+                    ys = [float(p[1]) for p in bbox_quad]
+                    x0, y0 = min(xs), min(ys)
+                    x1, y1 = max(xs), max(ys)
+                    word_boxes.append(
+                        (text, x0, y0, x1, y1, conf)
+                    )
+                except (TypeError, ValueError, IndexError):
+                    pass
+
+        full_text = "\n".join(text_parts).strip()
+        avg_conf = (
+            sum(confidences) / len(confidences) if confidences else 0.0
+        )
+
+        return OcrResult(
+            text=full_text,
+            confidence=round(avg_conf, 4),
+            language=None,
+            word_boxes=word_boxes,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Factory
+# ---------------------------------------------------------------------------
+
+
 def create_ocr_engine(
     engine_name: str = "tesseract",
     **kwargs: Any,
-) -> TesseractOcrEngine | EasyOcrEngine:
+) -> TesseractOcrEngine | EasyOcrEngine | PaddleOcrEngine:
     """Create an OCR engine by name.
 
     Factory function for engine instantiation from configuration.
 
     Args:
-        engine_name: One of ``"tesseract"`` or ``"easyocr"``.
+        engine_name: One of ``"tesseract"``, ``"easyocr"``, or
+            ``"paddleocr"``.
         **kwargs: Passed to the engine constructor.
 
     Returns:
@@ -541,8 +845,10 @@ def create_ocr_engine(
         return TesseractOcrEngine(**kwargs)
     elif name in ("easyocr", "easy_ocr"):
         return EasyOcrEngine(**kwargs)
+    elif name in ("paddleocr", "paddle_ocr", "paddle"):
+        return PaddleOcrEngine(**kwargs)
     else:
         raise ValueError(
             f"Unknown OCR engine: {engine_name!r}. "
-            f"Supported: 'tesseract', 'easyocr'"
+            f"Supported: 'tesseract', 'easyocr', 'paddleocr'"
         )

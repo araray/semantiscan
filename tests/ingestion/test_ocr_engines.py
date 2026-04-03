@@ -477,6 +477,11 @@ class TestCreateOcrEngine:
 
     def test_unknown_engine_raises(self) -> None:
         with pytest.raises(ValueError, match="Unknown OCR engine"):
+            create_ocr_engine("nonexistent_engine")
+
+    def test_paddleocr_raises_runtime_without_dep(self) -> None:
+        """PaddleOCR is a known engine but raises RuntimeError without paddleocr installed."""
+        with pytest.raises(RuntimeError, match="paddleocr is required"):
             create_ocr_engine("paddleocr")
 
 
