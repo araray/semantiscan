@@ -481,8 +481,12 @@ class TestCreateOcrEngine:
 
     def test_paddleocr_raises_runtime_without_dep(self) -> None:
         """PaddleOCR is a known engine but raises RuntimeError without paddleocr installed."""
-        with pytest.raises(RuntimeError, match="paddleocr is required"):
-            create_ocr_engine("paddleocr")
+        with patch(
+            "semantiscan.ingestion.enrichment.ocr_engines._HAS_PADDLEOCR",
+            False,
+        ):
+            with pytest.raises(RuntimeError, match="paddleocr is required"):
+                create_ocr_engine("paddleocr")
 
 
 # ---------------------------------------------------------------------------

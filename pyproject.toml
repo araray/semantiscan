@@ -197,7 +197,7 @@ doc_images = [
 # Full multimodal ingestion (Level 5)
 # DJVU requires system-level djvulibre-bin (no pip package).
 doc_all = [
-    "semantiscan[doc,doc_ocr,doc_lid,doc_chunking,doc_vlm,doc_math,doc_tables,doc_charts,doc_chem,doc_web,doc_s3,doc_images]",
+    "semantiscan[doc,doc_ocr,doc_lid,doc_chunking,doc_vlm,doc_math,doc_tables,doc_charts,doc_chem,doc_web,doc_s3,doc_images, doc_paddle]",
 ]
 
 all = ["semantiscan[llmcore,standalone,cli,dev,mcp,arangodb,doc_all]"]

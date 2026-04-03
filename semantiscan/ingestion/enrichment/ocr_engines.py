@@ -45,6 +45,7 @@ References:
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import io
 import logging
 import tempfile
@@ -68,20 +69,24 @@ try:
 except ImportError:
     _HAS_TESSERACT = False
 
-try:
-    import easyocr as _easyocr_mod
+# EasyOCR: detect availability WITHOUT importing the module.
+# `import easyocr` triggers `import torchvision` which is heavy (~5s) and
+# can crash on torch/torchvision version mismatches.  We use find_spec()
+# for instant detection and defer the real import to first use in
+# EasyOcrEngine._get_reader().
+#
+# _easyocr_mod is populated lazily on first use.  Tests can patch it
+# directly via @patch("...._easyocr_mod", mock) — if it's non-None the
+# lazy import is skipped.
+_HAS_EASYOCR = importlib.util.find_spec("easyocr") is not None
+_easyocr_mod: Any = None  # populated lazily; patchable by tests
 
-    _HAS_EASYOCR = True
-except ImportError:
-    _HAS_EASYOCR = False
-
-try:
-    from paddleocr import PaddleOCR as _PaddleOCR
-
-    _HAS_PADDLEOCR = True
-except ImportError:
-    _PaddleOCR = None  # type: ignore[misc,assignment]
-    _HAS_PADDLEOCR = False
+# PaddleOCR: detect availability WITHOUT importing the module.
+# `import paddleocr` triggers PaddlePaddle framework init which is
+# extremely slow (~10-30s).  We use importlib.util.find_spec() for a
+# near-instant availability check and defer the real import to first
+# use inside PaddleOcrEngine._get_engine().
+_HAS_PADDLEOCR = importlib.util.find_spec("paddleocr") is not None
 
 
 def has_tesseract() -> bool:
@@ -411,14 +416,23 @@ class EasyOcrEngine:
         EasyOCR readers are language-specific; if the requested languages
         differ from the cached reader, a new one is created.
 
+        The actual ``import easyocr`` is deferred to first use because the
+        top-level import pulls torch/torchvision which is heavy and can
+        crash on version mismatches.  The module reference is cached in
+        the global ``_easyocr_mod`` variable (also patchable by tests).
+
         Args:
             languages: EasyOCR language codes.
 
         Returns:
             An ``easyocr.Reader`` instance.
         """
+        global _easyocr_mod
         sorted_langs = sorted(languages)
         if self._reader is None or self._reader_langs != sorted_langs:
+            if _easyocr_mod is None:
+                import easyocr  # lazy — pulls torch/torchvision
+                _easyocr_mod = easyocr
             self._reader = _easyocr_mod.Reader(
                 sorted_langs,
                 gpu=self._gpu,
@@ -671,6 +685,10 @@ class PaddleOcrEngine:
         PaddleOCR engines are language-specific; if the requested language
         differs from the cached engine, a new one is created.
 
+        The actual ``from paddleocr import PaddleOCR`` is deferred to this
+        method (first use) because the top-level import triggers heavy
+        PaddlePaddle framework initialization (~10-30s).
+
         Args:
             lang: PaddleOCR language code (e.g. ``"en"``, ``"ch"``).
 
@@ -678,7 +696,9 @@ class PaddleOcrEngine:
             A ``PaddleOCR`` instance.
         """
         if self._engine is None or self._engine_lang != lang:
-            self._engine = _PaddleOCR(
+            from paddleocr import PaddleOCR  # lazy — heavy init
+
+            self._engine = PaddleOCR(
                 use_angle_cls=self._use_angle_cls,
                 lang=lang,
                 use_gpu=self._use_gpu,
