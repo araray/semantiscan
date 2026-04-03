@@ -944,9 +944,7 @@ class RichDocumentIngestor:
 
         try:
             texts = [c.content for c in chunks]
-            embeddings = await self.embedder.embed_batch(
-                texts, collection=self.collection,
-            )
+            embeddings = await self.embedder.embed(texts)
             result.chunks_embedded = len(embeddings)
 
             sr = StageResult(
@@ -1089,19 +1087,29 @@ class RichDocumentIngestor:
         # --- Vector store ---
         if self.storage and embeddings and len(embeddings) == len(chunks):
             try:
-                # Build storage records
-                records = []
-                for chunk, embedding in zip(chunks, embeddings):
-                    record = chunk.to_storage_dict()
-                    record["embedding"] = embedding
-                    records.append(record)
+                # Decompose chunks + embeddings into parallel lists
+                # matching VectorStoreProtocol.add() signature
+                ids: list[str] = []
+                docs: list[str] = []
+                embs: list[list[float]] = []
+                metas: list[dict[str, Any]] = []
 
-                await self.storage.upsert(
+                for chunk, embedding in zip(chunks, embeddings):
+                    storage_dict = chunk.to_storage_dict()
+                    ids.append(storage_dict["id"])
+                    docs.append(storage_dict["document"])
+                    embs.append(embedding)
+                    metas.append(storage_dict.get("metadata", {}))
+
+                await self.storage.add(
                     collection=self.collection,
-                    items=records,
+                    ids=ids,
+                    embeddings=embs,
+                    documents=docs,
+                    metadatas=metas,
                 )
-                stored = len(records)
-                diagnostics.append(f"Vector store: {stored} chunks upserted")
+                stored = len(ids)
+                diagnostics.append(f"Vector store: {stored} chunks stored")
 
                 # Emit per-chunk events
                 for chunk in chunks:

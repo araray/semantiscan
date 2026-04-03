@@ -156,7 +156,7 @@ def bus() -> MockEventBus:
 def mock_embedder() -> AsyncMock:
     """Mock embedder returning fixed-size vectors."""
     embedder = AsyncMock()
-    embedder.embed_batch = AsyncMock(
+    embedder.embed = AsyncMock(
         side_effect=lambda texts, **kw: [[0.1] * 8 for _ in texts]
     )
     return embedder
@@ -166,7 +166,7 @@ def mock_embedder() -> AsyncMock:
 def mock_storage() -> AsyncMock:
     """Mock vector store."""
     storage = AsyncMock()
-    storage.upsert = AsyncMock(return_value=None)
+    storage.add = AsyncMock(return_value=None)
     storage.create_collection = AsyncMock(return_value=None)
     return storage
 
@@ -678,7 +678,7 @@ class TestStageEmbed:
     def test_embed_failure(self, bus) -> None:
         """Embedder exception → stage failure, not pipeline crash."""
         bad_embedder = AsyncMock()
-        bad_embedder.embed_batch = AsyncMock(side_effect=RuntimeError("API down"))
+        bad_embedder.embed = AsyncMock(side_effect=RuntimeError("API down"))
 
         chunks = _make_rich_chunks(2)
         ingestor = RichDocumentIngestor(
@@ -720,7 +720,7 @@ class TestStageStore:
         )
 
         assert stored == 2
-        mock_storage.upsert.assert_awaited_once()
+        mock_storage.add.assert_awaited_once()
         assert bus.has_event(EventType.CHUNK_INGESTED)
 
     def test_store_no_storage(self, bus) -> None:
@@ -871,7 +871,7 @@ class TestFullPipeline:
         assert result.chunks_created > 0
         assert result.chunks_embedded == result.chunks_created
         assert result.chunks_stored == result.chunks_created
-        mock_storage.upsert.assert_awaited_once()
+        mock_storage.add.assert_awaited_once()
 
     def test_ingest_encrypted_epub_fails_fast(self, tmp_path, bus) -> None:
         """Encrypted EPUB → fail-fast, no extraction attempted."""

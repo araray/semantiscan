@@ -81,7 +81,7 @@ def single_html(tmp_path: Path) -> Path:
 @pytest.fixture
 def mock_embedder() -> AsyncMock:
     embedder = AsyncMock()
-    embedder.embed_batch = AsyncMock(
+    embedder.embed = AsyncMock(
         side_effect=lambda texts, **kw: [[0.1] * 8 for _ in texts]
     )
     return embedder
@@ -90,7 +90,7 @@ def mock_embedder() -> AsyncMock:
 @pytest.fixture
 def mock_storage() -> AsyncMock:
     storage = AsyncMock()
-    storage.upsert = AsyncMock(return_value=None)
+    storage.add = AsyncMock(return_value=None)
     storage.create_collection = AsyncMock(return_value=None)
     return storage
 
@@ -128,17 +128,17 @@ class TestEndToEndHTML:
         assert result.success is True
         assert result.chunks_stored > 0
         assert result.chunks_embedded == result.chunks_created
-        mock_storage.upsert.assert_awaited_once()
+        mock_storage.add.assert_awaited_once()
 
-        # Verify the upsert call contents
-        call_args = mock_storage.upsert.call_args
+        # Verify the add() call contents
+        call_args = mock_storage.add.call_args
         assert call_args.kwargs["collection"] == "test_docs"
-        items = call_args.kwargs["items"]
-        assert len(items) == result.chunks_stored
-        # Each item should have embedding
-        for item in items:
-            assert "embedding" in item
-            assert len(item["embedding"]) == 8
+        ids = call_args.kwargs["ids"]
+        embeddings = call_args.kwargs["embeddings"]
+        assert len(ids) == result.chunks_stored
+        # Each embedding should have correct dimension
+        for emb in embeddings:
+            assert len(emb) == 8
 
     def test_chunk_metadata(self, single_html) -> None:
         """Chunks have proper metadata set."""
