@@ -39,6 +39,7 @@ References:
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import io
 import logging
 import re
@@ -58,12 +59,16 @@ logger = logging.getLogger(__name__)
 # Optional dependency detection
 # ---------------------------------------------------------------------------
 
-try:
-    from DECIMER import predict_SMILES as _predict_smiles  # type: ignore[import-untyped]
-
-    _HAS_DECIMER = True
-except ImportError:
-    _HAS_DECIMER = False
+# DECIMER: detect availability WITHOUT importing the module.
+# `from DECIMER import predict_SMILES` pulls tensorflow which is
+# extremely heavy (~30s init) and can crash on version mismatches.
+# We use find_spec() for instant detection and defer the real import
+# to DecimerChemistryExtractor._recognize_sync().
+#
+# _predict_smiles is populated lazily on first use.  Tests can patch
+# it directly via @patch("..._predict_smiles", mock).
+_HAS_DECIMER = importlib.util.find_spec("DECIMER") is not None
+_predict_smiles: Any = None  # populated lazily; patchable by tests
 
 
 def has_decimer() -> bool:
@@ -180,6 +185,10 @@ class DecimerChemistryExtractor:
 
     def _recognize_sync(self, image_bytes: bytes) -> ChemResult:
         """Synchronous chemical recognition (runs in thread)."""
+        global _predict_smiles
+        if _predict_smiles is None:
+            from DECIMER import predict_SMILES  # lazy — pulls tensorflow
+            _predict_smiles = predict_SMILES
         # DECIMER.predict_SMILES expects a file path, so we write
         # the image to a temporary file.
         with tempfile.NamedTemporaryFile(suffix=".png", delete=True) as tmp:

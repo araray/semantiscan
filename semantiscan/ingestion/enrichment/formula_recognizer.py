@@ -35,6 +35,7 @@ References:
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import io
 import logging
 from functools import partial
@@ -48,12 +49,12 @@ logger = logging.getLogger(__name__)
 # Optional dependency detection
 # ---------------------------------------------------------------------------
 
-try:
-    from pix2tex.cli import LatexOCR as _LatexOCR
-
-    _HAS_PIX2TEX = True
-except ImportError:
-    _HAS_PIX2TEX = False
+# pix2tex: detect availability WITHOUT importing the module.
+# `from pix2tex.cli import LatexOCR` triggers `import timm` → `import
+# torchvision` which is heavy and crashes on torch/torchvision version
+# mismatches.  We use find_spec() for instant detection and defer the
+# real import to Pix2TexFormulaRecognizer._ensure_model().
+_HAS_PIX2TEX = importlib.util.find_spec("pix2tex") is not None
 
 
 def has_pix2tex() -> bool:
@@ -91,9 +92,16 @@ class Pix2TexFormulaRecognizer:
         self._model: Any = None  # lazy init
 
     def _ensure_model(self) -> Any:
-        """Lazily load the pix2tex model."""
+        """Lazily load the pix2tex model.
+
+        The actual ``from pix2tex.cli import LatexOCR`` is deferred to
+        this method because the top-level import pulls timm/torchvision
+        which is heavy and can crash on version mismatches.
+        """
         if self._model is None:
-            self._model = _LatexOCR()
+            from pix2tex.cli import LatexOCR  # lazy — pulls timm/torchvision
+
+            self._model = LatexOCR()
             logger.info("pix2tex model loaded (device=%s)", self._device)
         return self._model
 

@@ -41,6 +41,7 @@ References:
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import io
 import logging
 import time
@@ -59,12 +60,10 @@ logger = logging.getLogger(__name__)
 # Optional dependency detection
 # ---------------------------------------------------------------------------
 
-try:
-    from sentence_transformers import SentenceTransformer as _SentenceTransformer
-
-    _HAS_SENTENCE_TRANSFORMERS = True
-except ImportError:
-    _HAS_SENTENCE_TRANSFORMERS = False
+# sentence-transformers: detect availability WITHOUT importing.
+# `from sentence_transformers import SentenceTransformer` pulls torch
+# which is heavy (~5s) and can crash on version mismatches.
+_HAS_SENTENCE_TRANSFORMERS = importlib.util.find_spec("sentence_transformers") is not None
 
 try:
     from PIL import Image as PILImage
@@ -231,9 +230,16 @@ class ClipImageEmbedder:
         return 0
 
     def _ensure_model(self) -> Any:
-        """Lazily load the sentence-transformers CLIP model."""
+        """Lazily load the sentence-transformers CLIP model.
+
+        The actual ``from sentence_transformers import SentenceTransformer``
+        is deferred to this method because the import pulls torch which
+        is heavy and can crash on version mismatches.
+        """
         if self._model is None:
-            self._model = _SentenceTransformer(
+            from sentence_transformers import SentenceTransformer  # lazy
+
+            self._model = SentenceTransformer(
                 self._model_name, device=self._device,
             )
             self._dimension = self._model.get_sentence_embedding_dimension()
