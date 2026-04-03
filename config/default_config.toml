@@ -949,6 +949,27 @@ blob_store_path = "~/.local/share/semantiscan/blobs"
 # blob_store_region = ""              # AWS region (or empty for default)
 # blob_store_endpoint_url = ""        # Custom S3 endpoint (MinIO, B2, etc.)
 
+# ── Model Cache Directory ───────────────────────────────────────────────
+# Centralized directory for all auto-downloaded ML models.
+# Libraries that respect standard cache env vars (HF_HOME, TORCH_HOME,
+# PADDLE_HOME, etc.) will also be configured to use subdirectories here
+# when their own env vars are not already set.
+#
+# If empty, each library uses its own default:
+#   - Tesseract:            system package (no download)
+#   - EasyOCR:              ~/.EasyOCR/
+#   - PaddleOCR <3.0:       ~/.paddleocr/
+#   - PaddleOCR >=3.0:      ~/.paddlex/  (or PADDLE_PDX_CACHE_HOME)
+#   - sentence-transformers: ~/.cache/torch/sentence_transformers/
+#   - pix2tex:              ~/.cache/pix2tex/ (or HF_HOME)
+#   - DECIMER:              ~/.cache/DECIMER/ (or HF_HOME)
+#   - fastText LID:         see [semantiscan.document.lid].fasttext_model_path
+#   - HuggingFace models:   ~/.cache/huggingface/ (or HF_HOME)
+#
+# Set this to redirect ALL model downloads to a single directory:
+#   model_cache_dir = "/data/models/semantiscan"
+model_cache_dir = ""
+
 # Extract embedded images from documents.
 extract_images = true
 
@@ -1144,6 +1165,60 @@ enabled = false
 # Disabled by default — Phase 7+ implementation.
 [semantiscan.document.enrichment.ror]
 enabled = false
+
+
+# ── VLM (Vision-Language Model) ──────────────────────────────────────────
+# Generic VLM backend used as fallback by formula, table, chart, and
+# vision enrichers when their specialized engines are unavailable.
+# VLMs are accessed through llmcore's provider infrastructure.
+[semantiscan.document.vlm]
+enabled = false
+# llmcore provider name (e.g., "openai", "ollama", "deepseek").
+provider = "llmcore"
+# Model identifier.  Examples:
+#   "gpt-4o"           — OpenAI (API)
+#   "qwen2.5-vl-7b"   — Qwen VL (local via Ollama)
+#   "gemini-2.0-flash" — Google (API)
+model = ""
+device = "cpu"                          # "cpu" | "cuda" | "mps"
+
+
+# ── Formula Extraction ──────────────────────────────────────────────────
+# Converts equation images to LaTeX.  Primary: pix2tex (local).
+# Fallback: VLM with a LaTeX-extraction prompt.
+# Requires: pip install pix2tex (pulls torch, timm, ~1.5 GB)
+[semantiscan.document.formulas]
+enabled = false
+engine = "pix2tex"                      # "pix2tex" | "vlm"
+device = "cpu"                          # "cpu" | "cuda" | "mps"
+
+
+# ── Table Extraction ────────────────────────────────────────────────────
+# Extracts structured table data from PDF pages and images.
+# Primary: pdfplumber (rule-based, no model download).
+# Fallback: VLM with a table-extraction prompt.
+# Requires: pip install pdfplumber (lightweight, ~2 MB)
+[semantiscan.document.tables]
+enabled = false
+engine = "pdfplumber"                   # "pdfplumber" | "vlm"
+
+
+# ── Chart Linearization ─────────────────────────────────────────────────
+# Converts chart/graph images to tabular text representations.
+# Uses VLM with a chart-understanding prompt.
+[semantiscan.document.charts]
+enabled = false
+engine = "vlm"                          # "vlm" | "deplot"
+
+
+# ── Vision Captioning ───────────────────────────────────────────────────
+# Generates natural-language descriptions of images, diagrams, and
+# figures.  Accessed via llmcore's VLM provider infrastructure.
+# Requires: llmcore + a VLM-capable provider (OpenAI, Ollama, etc.)
+[semantiscan.document.vision]
+enabled = false
+model = ""                              # VLM model identifier (uses [vlm] defaults if empty)
+device = "cpu"                          # "cpu" | "cuda" | "mps"
 
 
 # ── Chemistry extraction ────────────────────────────────────────────────
