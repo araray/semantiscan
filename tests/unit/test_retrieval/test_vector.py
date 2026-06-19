@@ -64,7 +64,15 @@ class TestVectorRetriever:
                     "id": "chunk_1",
                     "document": "def authenticate(user): ...",
                     "score": 0.95,
-                    "metadata": {"file_path": "auth.py", "language": "python"},
+                    "metadata": {
+                        "file_path": "auth.py",
+                        "language": "python",
+                        "start_line": "10",
+                        "end_line": 18,
+                        "chunk_entity_id": "entity_1",
+                        "chunk_pid": "pid_1",
+                        "namespace": "repo:test",
+                    },
                 },
                 {
                     "id": "chunk_2",
@@ -86,6 +94,14 @@ class TestVectorRetriever:
         assert results[0].score == 0.95
         assert results[0].strategy == "vector"
         assert results[0].metadata["file_path"] == "auth.py"
+        assert results[0].citation is not None
+        assert results[0].citation.source == "auth.py"
+        assert results[0].citation.start_line == 10
+        assert results[0].citation.end_line == 18
+        assert results[0].citation.chunk_entity_id == "entity_1"
+        assert results[0].citation.chunk_pid == "pid_1"
+        assert results[0].citation.confidence == 0.95
+        assert results[0].citation.namespace == "repo:test"
 
     @pytest.mark.asyncio
     async def test_passes_correct_collection(self, storage_with_results):
@@ -136,3 +152,4 @@ class TestVectorRetriever:
         assert results[0].content == ""
         assert results[0].score == 0.0
         assert results[0].metadata == {}
+        assert results[0].citation is None
