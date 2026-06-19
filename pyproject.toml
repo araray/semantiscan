@@ -26,6 +26,7 @@ classifiers = [
 # Core dependencies - LIGHTWEIGHT (no torch, transformers, sentence-transformers, langchain)
 # Total install size: ~100MB vs previous ~4GB
 dependencies = [
+    "confy>=0.4.2",
     "pydantic>=2.0",
     "toml>=0.10.2",
     "gitpython>=3.1.0",

@@ -18,6 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from confy.tokens import EstimateCounter
+
 from ..chunking import ChunkerProtocol, detect_language, get_chunker
 from ..metastore.pid import pid_generator
 from ..models.chunks import ChunkMetadata, ProcessedChunk
@@ -25,6 +27,7 @@ from ..models.collections import IndexStats
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
 
 logger = logging.getLogger(__name__)
+_estimate_counter = EstimateCounter()
 
 
 # ======================================================================
@@ -33,8 +36,8 @@ logger = logging.getLogger(__name__)
 
 
 def _estimate_tokens(text: str) -> int:
-    """Estimate token count.  ~4 chars per token for mixed code/text."""
-    return len(text) // 4
+    """Estimate token count using the shared Confy fallback estimator."""
+    return _estimate_counter.count(text)
 
 
 def _get_embedding_max_tokens(config: dict[str, Any]) -> int:

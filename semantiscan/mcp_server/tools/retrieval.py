@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from confy.tokens import EstimateCounter
+
 from ..errors import MCPToolError, collection_not_found
 from ..pagination import paginate
 
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
     from ...api import SemantiscanAPI
 
 logger = logging.getLogger(__name__)
+_estimate_counter = EstimateCounter()
 
 
 def register_retrieval_tools(
@@ -175,7 +178,7 @@ def register_retrieval_tools(
         )
         return {
             "context": context,
-            "estimated_tokens": len(context) // 4,
+            "estimated_tokens": _estimate_counter.count(context),
             "collection": collection,
         }
 

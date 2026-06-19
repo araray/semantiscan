@@ -9,6 +9,8 @@ and other utility operations used by the query pipeline.
 import logging
 from collections.abc import Callable
 
+from confy.tokens import EstimateCounter
+
 # Import tokenizer library (optional)
 try:
     import tiktoken
@@ -16,6 +18,7 @@ except ImportError:
     tiktoken = None
 
 logger = logging.getLogger(__name__)
+_estimate_counter = EstimateCounter()
 
 
 def get_tokenizer(
@@ -38,7 +41,7 @@ def get_tokenizer(
 
     Returns:
         A callable function that takes a string and returns an integer token count.
-        Returns None if tiktoken is not available, in which case a simple heuristic
+        Returns None if tiktoken is not available, in which case the shared heuristic
         function will be used as fallback by the caller.
 
     Notes:
@@ -117,5 +120,4 @@ def estimate_tokens_heuristic(text: str) -> int:
         - Code (which can have different token densities)
         - Special characters and formatting
     """
-    # Simple heuristic: approximately 4 characters per token for English text
-    return max(1, len(text) // 4)
+    return _estimate_counter.count(text)

@@ -10,7 +10,10 @@ import json
 import logging
 from typing import Any
 
+from confy.tokens import EstimateCounter
+
 logger = logging.getLogger(__name__)
+_estimate_counter = EstimateCounter()
 
 
 def format_retrieved_context(
@@ -283,8 +286,7 @@ def truncate_context_to_token_limit(
         try:
             block_tokens = token_estimator(block)
         except Exception:
-            # Heuristic fallback: ~4 chars per token
-            block_tokens = len(block) // 4
+            block_tokens = _estimate_counter.count(block)
 
         if current_tokens + block_tokens > available and used_chunks:
             # Would exceed limit and we already have at least one chunk

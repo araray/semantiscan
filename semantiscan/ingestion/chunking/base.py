@@ -26,6 +26,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from confy.tokens import EstimateCounter
+
 from semantiscan.ingestion.models import Block, BlockType, DocumentIR
 from semantiscan.ingestion.normalize import NormalizationResult
 from semantiscan.models.chunks import ChunkMetadata, ContentType, RichChunk
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 # Try to import tiktoken for precise token counting; fall back to char-based.
 _tiktoken_enc = None
+_estimate_counter = EstimateCounter()
 
 try:
     import tiktoken as _tiktoken_mod  # noqa: F401
@@ -52,8 +55,7 @@ def estimate_tokens(text: str) -> int:
     """Estimate the token count for *text*.
 
     Uses tiktoken's ``cl100k_base`` encoding when available, otherwise
-    falls back to the ``len(text) // 4`` heuristic (consistent with
-    :attr:`ProcessedChunk.token_estimate`).
+    falls back to the shared Confy character estimator.
 
     Args:
         text: The text to measure.
@@ -65,7 +67,7 @@ def estimate_tokens(text: str) -> int:
         return 0
     if _tiktoken_enc is not None:
         return len(_tiktoken_enc.encode(text))
-    return max(1, len(text) // 4)
+    return _estimate_counter.count(text)
 
 
 # =============================================================================

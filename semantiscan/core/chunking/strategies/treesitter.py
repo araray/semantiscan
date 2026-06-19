@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from confy.tokens import EstimateCounter
+
 # Lazy import tree-sitter to allow graceful fallback
 TSL_AVAILABLE = False
 try:
@@ -45,6 +47,7 @@ except ImportError:
 from semantiscan.models.chunks import Chunk
 
 logger = logging.getLogger(__name__)
+_estimate_counter = EstimateCounter()
 
 
 # =============================================================================
@@ -883,8 +886,8 @@ class TreeSitterChunker:
     # -------------------------------------------------------------------------
 
     def _estimate_tokens(self, text: str) -> int:
-        """Estimate token count (~4 characters per token for code)."""
-        return len(text) // 4
+        """Estimate token count using the shared Confy fallback estimator."""
+        return _estimate_counter.count(text)
 
     def _generate_chunk_id(
         self,

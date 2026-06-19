@@ -3,7 +3,7 @@
 Unit tests for the query pipeline utility module.
 
 Covers:
-- estimate_tokens_heuristic(): basic estimation, minimum of 1, edge cases
+- estimate_tokens_heuristic(): shared Confy fallback estimation and edge cases
 - get_tokenizer(): fallback chain when tiktoken is/isn't available
 
 References:
@@ -14,7 +14,11 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+from confy.tokens import EstimateCounter
+
 from semantiscan.pipelines.query_utils import estimate_tokens_heuristic, get_tokenizer
+
+_estimate_counter = EstimateCounter()
 
 # ---------------------------------------------------------------------------
 # estimate_tokens_heuristic
@@ -29,8 +33,8 @@ class TestEstimateTokensHeuristic:
         assert estimate_tokens_heuristic("a" * 100) == 25
 
     def test_empty_string(self):
-        """Empty string should return 1 (minimum)."""
-        assert estimate_tokens_heuristic("") == 1
+        """Empty string should return 0 tokens."""
+        assert estimate_tokens_heuristic("") == 0
 
     def test_short_string(self):
         """Short strings (< 4 chars) should return 1 (minimum)."""
@@ -45,13 +49,13 @@ class TestEstimateTokensHeuristic:
         """Longer text should scale linearly."""
         text = "hello world this is a test sentence with some words "  # 51 chars
         result = estimate_tokens_heuristic(text)
-        assert result == len(text) // 4
+        assert result == _estimate_counter.count(text)
 
     def test_code_text(self):
         """Code should also use the same heuristic."""
         code = "def factorial(n):\n    return 1 if n <= 1 else n * factorial(n - 1)"
         result = estimate_tokens_heuristic(code)
-        assert result == len(code) // 4
+        assert result == _estimate_counter.count(code)
 
 
 # ---------------------------------------------------------------------------

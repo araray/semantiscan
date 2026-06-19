@@ -23,7 +23,10 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
+from confy.tokens import EstimateCounter
 from pydantic import BaseModel, Field
+
+_estimate_counter = EstimateCounter()
 
 # =========================================================================
 # Chunk — generic chunk (Pydantic)
@@ -209,8 +212,8 @@ class ProcessedChunk:
 
     @property
     def token_estimate(self) -> int:
-        """Estimate token count (~4 chars per token for code)."""
-        return len(self.content) // 4
+        """Estimate token count using the shared Confy fallback estimator."""
+        return _estimate_counter.count(self.content)
 
     @property
     def line_count(self) -> int:

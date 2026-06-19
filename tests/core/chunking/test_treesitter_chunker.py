@@ -284,9 +284,9 @@ class TestTokenEstimation:
         """Test code token estimation."""
         chunker = self.TreeSitterChunker()
         code = "def function_name(param1, param2):"  # 35 chars
-        # ~8 tokens expected (35 / 4 = 8.75 -> 8)
+        # Shared Confy fallback uses ceiling division (35 / 4 -> 9).
         result = chunker._estimate_tokens(code)
-        assert result == 8
+        assert result == 9
 
 
 class TestChunkIdGeneration:

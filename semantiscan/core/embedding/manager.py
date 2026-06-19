@@ -20,6 +20,8 @@ import os
 import time
 from collections.abc import Callable
 
+from confy.tokens import EstimateCounter
+
 # Import config models (at package level, not config/models)
 from semantiscan.config_models import EmbeddingModelConfig
 
@@ -85,6 +87,7 @@ except ImportError:
     TaskID = None
 
 logger = logging.getLogger(__name__)
+_estimate_counter = EstimateCounter()
 
 # --- Constants ---
 DEFAULT_OPENAI_BATCH_SIZE_COUNT = 128
@@ -247,8 +250,8 @@ class EmbeddingManager:
         if self.tokenizer:
             return lambda text: len(self.tokenizer.encode(text, disallowed_special=()))
         else:
-            logger.debug("Using fallback token estimator (char count / 4).")
-            return lambda text: max(1, len(text) // 4)
+            logger.debug("Using shared Confy fallback token estimator.")
+            return _estimate_counter.count
 
     def get_embedding(self, text: str) -> list[float]:
         """

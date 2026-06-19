@@ -38,6 +38,8 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from confy.tokens import EstimateCounter
+
 from .events import EventType, emit
 from .exceptions import (
     CollectionNotFoundError,
@@ -54,6 +56,7 @@ from .protocols import (
 )
 
 logger = logging.getLogger(__name__)
+_estimate_counter = EstimateCounter()
 
 
 # =============================================================================
@@ -707,7 +710,7 @@ async def ask(
             to no truncation if detection fails.
         tokenizer: Optional tokenizer implementing ``count_tokens(str) → int``.
             When provided, used for accurate token counting during context
-            truncation.  Falls back to a ``len(text) // 4`` heuristic.
+            truncation.  Falls back to the shared Confy character estimator.
 
     Returns:
         QueryResult with answer, sources, and diagnostics.
@@ -813,9 +816,8 @@ async def ask(
                 return tokenizer.count_tokens(text)
 
         else:
-            # Heuristic token estimator (≈4 chars/token)
             def _estimate_tokens(text: str) -> int:
-                return len(text) // 4
+                return _estimate_counter.count(text)
 
         used_chunks, context_text = truncate_context_to_token_limit(
             chunks_with_metadata=_chunk_dicts,
