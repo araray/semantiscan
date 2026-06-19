@@ -8,7 +8,7 @@ Verifies:
 - QueryResult end-to-end serialization
 """
 
-from semantiscan.models.queries import QueryResult, RetrievalBatch, RetrievalResult
+from semantiscan.models.queries import Citation, QueryResult, RetrievalBatch, RetrievalResult
 
 
 class TestRetrievalResult:
@@ -95,6 +95,45 @@ class TestRetrievalResult:
             metadata={"file_path": "new.py", "source_file": "legacy.py"},
         )
         assert result.source_file == "new.py"
+
+    def test_typed_citation_includes_metastore_provenance(self):
+        """Retrieval results expose typed citation metadata."""
+        result = RetrievalResult(
+            chunk_id="chunk-1",
+            content="code",
+            score=0.91,
+            metadata={
+                "file_path": "src/main.py",
+                "start_line": "7",
+                "end_line": 12,
+                "chunk_entity_id": "entity-1",
+                "chunk_pid": "pid-1",
+                "run_id": "run-1",
+                "provenance": {"namespace": "parser"},
+                "language": "python",
+                "chunk_type": "function",
+                "symbol_name": "main",
+            },
+            strategy="hybrid",
+        )
+
+        citation = result.citation
+
+        assert isinstance(citation, Citation)
+        assert citation.chunk_id == "chunk-1"
+        assert citation.source_file == "src/main.py"
+        assert citation.start_line == 7
+        assert citation.end_line == 12
+        assert citation.metastore_entity_id == "entity-1"
+        assert citation.metastore_pid == "pid-1"
+        assert citation.run_id == "run-1"
+        assert citation.provenance == {"namespace": "parser"}
+        assert citation.metadata == {
+            "strategy": "hybrid",
+            "language": "python",
+            "chunk_type": "function",
+            "symbol_name": "main",
+        }
 
 
 class TestRetrievalBatch:

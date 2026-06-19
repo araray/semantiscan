@@ -60,6 +60,87 @@ class RetrievalMethod(str, Enum):
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Citation:
+    """Typed source attribution for a retrieval result.
+
+    The MetaStore fields are optional because vector-only retrieval can still
+    cite file/line provenance without a graph metadata plane.
+    """
+
+    chunk_id: str
+    source_file: str = "unknown"
+    start_line: int = 0
+    end_line: int = 0
+    score: float = 0.0
+    document_id: str | None = None
+    uri: str | None = None
+    metastore_entity_id: str | None = None
+    metastore_pid: str | None = None
+    run_id: str | None = None
+    provenance: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_retrieval_result(cls, result: RetrievalResult) -> Citation:
+        """Build a citation from a retrieval result's canonical metadata."""
+        metadata = result.metadata
+        provenance = metadata.get("provenance")
+        if not isinstance(provenance, dict):
+            provenance = {}
+
+        return cls(
+            chunk_id=result.chunk_id,
+            source_file=result.source_file,
+            start_line=result.start_line,
+            end_line=result.end_line,
+            score=result.score,
+            document_id=_first_metadata(metadata, "document_id", "doc_id", "repo_name"),
+            uri=_first_metadata(metadata, "uri", "url"),
+            metastore_entity_id=_first_metadata(
+                metadata,
+                "chunk_entity_id",
+                "entity_id",
+                "metastore_entity_id",
+            ),
+            metastore_pid=_first_metadata(metadata, "chunk_pid", "pid", "metastore_pid"),
+            run_id=_first_metadata(metadata, "run_id", "source_run"),
+            provenance=provenance,
+            metadata={
+                "strategy": result.strategy,
+                "language": result.language,
+                "chunk_type": result.chunk_type,
+                "symbol_name": result.symbol_name,
+            },
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to a JSON-compatible dictionary."""
+        return {
+            "chunk_id": self.chunk_id,
+            "source_file": self.source_file,
+            "start_line": self.start_line,
+            "end_line": self.end_line,
+            "score": self.score,
+            "document_id": self.document_id,
+            "uri": self.uri,
+            "metastore_entity_id": self.metastore_entity_id,
+            "metastore_pid": self.metastore_pid,
+            "run_id": self.run_id,
+            "provenance": dict(self.provenance),
+            "metadata": dict(self.metadata),
+        }
+
+
+def _first_metadata(metadata: dict[str, Any], *keys: str) -> str | None:
+    """Return the first non-empty metadata value as a string."""
+    for key in keys:
+        value = metadata.get(key)
+        if value is not None and value != "":
+            return str(value)
+    return None
+
+
 @dataclass
 class RetrievalResult:
     """A single retrieval result from any strategy.
@@ -207,6 +288,15 @@ class RetrievalResult:
 
         parts.append(self.content)
         return "\n".join(parts)
+
+    def to_citation(self) -> Citation:
+        """Return a typed citation for this retrieval result."""
+        return Citation.from_retrieval_result(self)
+
+    @property
+    def citation(self) -> Citation:
+        """Typed source attribution for this retrieval result."""
+        return self.to_citation()
 
     # -- Metadata property shortcuts ------------------------------------------
 
