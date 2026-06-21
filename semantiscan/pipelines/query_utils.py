@@ -9,7 +9,7 @@ and other utility operations used by the query pipeline.
 import logging
 from collections.abc import Callable
 
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 
 # Import tokenizer library (optional)
 try:

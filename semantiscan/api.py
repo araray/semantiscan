@@ -38,7 +38,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 
 from .events import EventType, emit
 from .exceptions import (
@@ -710,7 +710,7 @@ async def ask(
             to no truncation if detection fails.
         tokenizer: Optional tokenizer implementing ``count_tokens(str) → int``.
             When provided, used for accurate token counting during context
-            truncation.  Falls back to the shared Confy character estimator.
+            truncation. Falls back to LLMCore's character estimator.
 
     Returns:
         QueryResult with answer, sources, and diagnostics.

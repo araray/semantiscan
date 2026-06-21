@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 
 # Lazy import tree-sitter to allow graceful fallback
 TSL_AVAILABLE = False
@@ -886,7 +886,7 @@ class TreeSitterChunker:
     # -------------------------------------------------------------------------
 
     def _estimate_tokens(self, text: str) -> int:
-        """Estimate token count using the shared Confy fallback estimator."""
+        """Estimate token count using LLMCore's fallback estimator."""
         return _estimate_counter.count(text)
 
     def _generate_chunk_id(

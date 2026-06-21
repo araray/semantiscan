@@ -3,7 +3,7 @@
 Unit tests for the query pipeline utility module.
 
 Covers:
-- estimate_tokens_heuristic(): shared Confy fallback estimation and edge cases
+- estimate_tokens_heuristic(): LLMCore fallback estimation and edge cases
 - get_tokenizer(): fallback chain when tiktoken is/isn't available
 
 References:
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 
 from semantiscan.pipelines.query_utils import estimate_tokens_heuristic, get_tokenizer
 

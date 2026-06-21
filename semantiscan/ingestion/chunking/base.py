@@ -26,7 +26,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 
 from semantiscan.ingestion.models import Block, BlockType, DocumentIR
 from semantiscan.ingestion.normalize import NormalizationResult
@@ -55,7 +55,7 @@ def estimate_tokens(text: str) -> int:
     """Estimate the token count for *text*.
 
     Uses tiktoken's ``cl100k_base`` encoding when available, otherwise
-    falls back to the shared Confy character estimator.
+    falls back to LLMCore's character estimator.
 
     Args:
         text: The text to measure.

@@ -10,7 +10,7 @@ import json
 import logging
 from typing import Any
 
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 
 logger = logging.getLogger(__name__)
 _estimate_counter = EstimateCounter()

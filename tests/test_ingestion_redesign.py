@@ -22,7 +22,7 @@ import textwrap
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 
 from semantiscan.chunking.markdown_header import MarkdownHeaderChunker
 from semantiscan.indexing.gitignore import GitIgnoreFilter, _matches_any

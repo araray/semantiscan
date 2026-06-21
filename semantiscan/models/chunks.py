@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 from pydantic import BaseModel, Field
 
 _estimate_counter = EstimateCounter()
@@ -212,7 +212,7 @@ class ProcessedChunk:
 
     @property
     def token_estimate(self) -> int:
-        """Estimate token count using the shared Confy fallback estimator."""
+        """Estimate token count using LLMCore's fallback estimator."""
         return _estimate_counter.count(self.content)
 
     @property

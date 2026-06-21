@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from confy.tokens import EstimateCounter
+from llmcore.tokens import EstimateCounter
 
 from ..errors import MCPToolError, collection_not_found
 from ..pagination import paginate

@@ -284,7 +284,7 @@ class TestTokenEstimation:
         """Test code token estimation."""
         chunker = self.TreeSitterChunker()
         code = "def function_name(param1, param2):"  # 35 chars
-        # Shared Confy fallback uses ceiling division (35 / 4 -> 9).
+        # LLMCore fallback uses ceiling division (35 / 4 -> 9).
         result = chunker._estimate_tokens(code)
         assert result == 9
 
