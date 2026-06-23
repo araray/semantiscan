@@ -45,8 +45,11 @@ References:
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import TYPE_CHECKING, Any
+
+from llmcore.tokens import count_tokens as llmcore_count_tokens
 
 from ..exceptions import (
     CollectionNotFoundError,
@@ -882,8 +885,8 @@ class LLMCoreLLMAdapter:
 class LLMCoreTokenizerAdapter:
     """Implements TokenizerProtocol using llmcore's token counting.
 
-    Uses llmcore's token counting utilities if available,
-    with a fallback to a simple word-based estimator.
+    Uses an injected llmcore instance when it exposes a synchronous
+    ``count_tokens`` method; otherwise it falls back to ``llmcore.tokens``.
 
     Args:
         llmcore_instance: An initialized LLMCore instance.
@@ -895,8 +898,8 @@ class LLMCoreTokenizerAdapter:
     def count_tokens(self, text: str) -> int:
         """Count tokens using llmcore's tokenizer.
 
-        Falls back to a word-based estimate (tokens ≈ words * 1.3)
-        if no tokenizer is available.
+        Falls back to llmcore's shared token utility if the injected facade
+        does not expose a synchronous token counter.
 
         Args:
             text: Text to count tokens for.
@@ -910,19 +913,22 @@ class LLMCoreTokenizerAdapter:
         try:
             # Try llmcore's count_tokens method
             if hasattr(self._llmcore, "count_tokens"):
-                return self._llmcore.count_tokens(text)
+                result = self._llmcore.count_tokens(text)
+                if not inspect.isawaitable(result):
+                    return int(result)
 
             # Try context manager's token counting
             if hasattr(self._llmcore, "_context_manager"):
                 cm = self._llmcore._context_manager
                 if hasattr(cm, "count_tokens"):
-                    return cm.count_tokens(text)
+                    result = cm.count_tokens(text)
+                    if not inspect.isawaitable(result):
+                        return int(result)
 
         except Exception as e:
             logger.debug(f"Token counting via llmcore failed: {e}")
 
-        # Fallback: word-based estimate (~1.3 tokens per word for English)
-        return int(len(text.split()) * 1.3)
+        return llmcore_count_tokens(text)
 
 
 # =============================================================================

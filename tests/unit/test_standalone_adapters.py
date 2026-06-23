@@ -405,13 +405,17 @@ class TestSimpleEmbedder:
 
 
 class TestSimpleTokenizer:
-    """Tests for the word-count tokenizer."""
+    """Tests for the llmcore-backed tokenizer facade."""
 
     def test_count_tokens_basic(self):
         """Basic token counting."""
+        from llmcore.tokens import count_tokens
+
         t = SimpleTokenizer()
-        count = t.count_tokens("hello world")
+        text = "hello world"
+        count = t.count_tokens(text)
         assert count > 0
+        assert count == count_tokens(text)
 
     def test_count_tokens_empty(self):
         """Empty string returns 0."""

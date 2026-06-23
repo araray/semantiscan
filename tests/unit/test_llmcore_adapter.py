@@ -333,12 +333,14 @@ class TestLLMCoreTokenizerAdapter:
         assert adapter.count_tokens("hello world") == 42
 
     def test_count_tokens_fallback(self):
-        """Falls back to word-based estimate."""
+        """Falls back to llmcore's shared token estimate."""
+        from llmcore.tokens import count_tokens
+
         mock = MagicMock(spec=[])  # no count_tokens method
         adapter = LLMCoreTokenizerAdapter(mock)
 
-        count = adapter.count_tokens("hello world foo bar")
-        assert count > 0  # Should be around 4 * 1.3 = 5
+        text = "hello world foo bar"
+        assert adapter.count_tokens(text) == count_tokens(text)
 
     def test_count_tokens_empty(self):
         """Empty string returns 0."""
