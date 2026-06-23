@@ -28,7 +28,7 @@ References:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field
 # ---------------------------------------------------------------------------
 
 
-class RetrievalMethod(str, Enum):
+class RetrievalMethod(StrEnum):
     """Retrieval strategy used to find a result.
 
     Members double as the canonical string values stored in
@@ -758,6 +758,11 @@ class RetrievedChunk(BaseModel):
     repo_name: str | None = Field(default=None, description="Repository name if available")
 
     commit_hash: str | None = Field(default=None, description="Git commit hash if available")
+
+    citation: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional typed source citation preserved from canonical retrieval results",
+    )
 
     def to_context_string(self, include_source_info: bool = True) -> str:
         """

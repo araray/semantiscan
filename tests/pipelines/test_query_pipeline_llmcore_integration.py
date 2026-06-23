@@ -342,6 +342,54 @@ class TestRetrieveMethod:
         assert chunks[0].score == 0.95
 
     @patch("semantiscan.api.retrieve_sync")
+    def test_retrieve_preserves_typed_citation(
+        self,
+        mock_api_retrieve,
+        minimal_config_dict,
+        mock_llmcore,
+    ):
+        """Legacy RetrievedChunk carries canonical citation dictionaries."""
+
+        class FakeCitation:
+            def to_dict(self):
+                return {
+                    "source": "src/auth.py",
+                    "source_file": "src/auth.py",
+                    "start_line": 7,
+                    "end_line": 11,
+                    "chunk_pid": "pid:chunk-auth",
+                    "chunk_entity_id": "entity-auth",
+                }
+
+        class CitedResult:
+            content = "auth code"
+            score = 0.95
+            metadata = {"file_path": "legacy.py", "start_line": 1, "end_line": 2}
+            source_file = "src/auth.py"
+            start_line = 7
+            end_line = 11
+
+            def to_citation(self):
+                return FakeCitation()
+
+        mock_api_retrieve.return_value = _FakeBatch(results=[CitedResult()])
+
+        pipeline = QueryPipeline(config=minimal_config_dict, llmcore_instance=mock_llmcore)
+        chunks = pipeline.retrieve("how does auth work?")
+
+        assert chunks[0].file_path == "src/auth.py"
+        assert chunks[0].start_line == 7
+        assert chunks[0].end_line == 11
+        assert chunks[0].citation == {
+            "source": "src/auth.py",
+            "source_file": "src/auth.py",
+            "start_line": 7,
+            "end_line": 11,
+            "chunk_pid": "pid:chunk-auth",
+            "chunk_entity_id": "entity-auth",
+        }
+
+    @patch("semantiscan.api.retrieve_sync")
     def test_retrieve_passes_top_k(self, mock_api_retrieve, minimal_config_dict, mock_llmcore):
         """retrieve() should forward top_k override."""
         mock_api_retrieve.return_value = _FakeBatch(results=[])

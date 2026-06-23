@@ -162,17 +162,58 @@ def _result_to_chunk(result: Any) -> RetrievedChunk:
     # Guard against non-dict metadata (e.g. MagicMock in tests).
     if not isinstance(meta, dict):
         meta = {}
+    citation = _citation_dict(result)
     return RetrievedChunk(
         content=result.content,
-        file_path=meta.get("file_path", meta.get("source_file", "unknown")),
-        start_line=int(meta.get("start_line", meta.get("line_start", 0))),
-        end_line=int(meta.get("end_line", meta.get("line_end", 0))),
+        file_path=str(
+            getattr(result, "source_file", None)
+            or meta.get("file_path", meta.get("source_file", "unknown"))
+        ),
+        start_line=_safe_int(
+            getattr(result, "start_line", None),
+            meta.get("start_line", meta.get("line_start", 0)),
+        ),
+        end_line=_safe_int(
+            getattr(result, "end_line", None),
+            meta.get("end_line", meta.get("line_end", 0)),
+        ),
         score=result.score,
         chunk_type=meta.get("chunk_type"),
         language=meta.get("language"),
         repo_name=meta.get("repo_name"),
         commit_hash=meta.get("commit_hash"),
+        citation=citation,
     )
+
+
+def _citation_dict(result: Any) -> dict[str, Any] | None:
+    """Return a JSON-safe citation dictionary from a canonical retrieval result."""
+    citation = None
+    to_citation = getattr(result, "to_citation", None)
+    if callable(to_citation):
+        citation = to_citation()
+    if citation is None:
+        citation = getattr(result, "citation", None)
+
+    if citation is None:
+        return None
+    if isinstance(citation, dict):
+        return dict(citation)
+
+    to_dict = getattr(citation, "to_dict", None)
+    if callable(to_dict):
+        data = to_dict()
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _safe_int(primary: Any, fallback: Any = 0) -> int:
+    value = primary if primary not in (None, "") else fallback
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _sources_from_query_result(result: Any) -> list[dict[str, Any]]:
