@@ -313,6 +313,25 @@ def _source_from_retrieval_result(result: RetrievalResult) -> dict[str, Any]:
     return source
 
 
+def _retrieval_config_with_as_of(
+    retrieval_config: dict[str, Any] | None,
+    as_of: str | None,
+) -> dict[str, Any] | None:
+    """Return a retrieval config carrying top-level temporal scope."""
+    if as_of is None:
+        return retrieval_config
+
+    if retrieval_config is None:
+        return {"as_of": as_of}
+
+    if retrieval_config.get("as_of") == as_of:
+        return retrieval_config
+
+    merged = dict(retrieval_config)
+    merged.setdefault("as_of", as_of)
+    return merged
+
+
 async def retrieve(
     query: str,
     *,
@@ -457,13 +476,18 @@ async def retrieve(
                 llm=llm,
             )
         else:
+            retriever_config = (
+                _retrieval_config_with_as_of(retrieval_config, as_of)
+                if strategy == "graph_enhanced"
+                else retrieval_config
+            )
             retriever = get_retriever(
                 strategy,
                 embedder=embedder,
                 storage=storage,
                 collection=collection,
                 llm=llm,
-                config=retrieval_config,
+                config=retriever_config,
                 graph_store=graph_store,
                 meta_store=metadata_store,
             )
@@ -1219,8 +1243,12 @@ async def get_context_for_query(
     filters: dict[str, Any] | None = None,
     llm: LLMProtocol | None = None,
     max_tokens: int | None = None,
+    retrieval_config: dict[str, Any] | None = None,
     metadata_store: Any | None = None,
     graph_store: Any | None = None,
+    as_of: str | None = None,
+    actor_id: str | None = None,
+    workspace: str | None = None,
 ) -> str:
     """Retrieve and assemble context for prompt injection.
 
@@ -1237,9 +1265,13 @@ async def get_context_for_query(
         filters: Optional metadata filters.
         llm: LLM backend (for advanced strategies).
         max_tokens: Optional token budget (approximate char limit × 4).
+        retrieval_config: Optional strategy-specific config dict.
         metadata_store: Optional MetaStoreProtocol for result enrichment.
         graph_store: Optional ``GraphStoreProtocol`` for graph-enhanced
             retrieval.
+        as_of: ISO timestamp or commit SHA for temporal filtering.
+        actor_id: Acting user/agent identifier for ACL filtering.
+        workspace: Workspace/tenant scope for multi-tenant ACL.
     """
     batch = await retrieve(
         query,
@@ -1250,8 +1282,12 @@ async def get_context_for_query(
         strategy=strategy,
         filters=filters,
         llm=llm,
+        retrieval_config=retrieval_config,
         metadata_store=metadata_store,
         graph_store=graph_store,
+        as_of=as_of,
+        actor_id=actor_id,
+        workspace=workspace,
     )
 
     if not batch.results:
@@ -1557,6 +1593,10 @@ class SemantiscanAPI:
         strategy: str = "vector",
         filters: dict[str, Any] | None = None,
         max_tokens: int | None = None,
+        retrieval_config: dict[str, Any] | None = None,
+        as_of: str | None = None,
+        actor_id: str | None = None,
+        workspace: str | None = None,
     ) -> str:
         """Retrieve and format context for LLM prompt injection.
 
@@ -1567,6 +1607,10 @@ class SemantiscanAPI:
             strategy: Retrieval strategy.
             filters: Optional metadata filters.
             max_tokens: Token budget (approximate).
+            retrieval_config: Strategy-specific config.
+            as_of: ISO timestamp or commit SHA for temporal filtering.
+            actor_id: Actor identifier for ACL filtering.
+            workspace: Workspace/tenant scope for multi-tenant ACL.
 
         Returns:
             Formatted context string with source annotations.
@@ -1581,8 +1625,12 @@ class SemantiscanAPI:
             filters=filters,
             llm=self._llm,
             max_tokens=max_tokens,
+            retrieval_config=retrieval_config,
             metadata_store=self._meta_store,
             graph_store=self._graph_store,
+            as_of=as_of,
+            actor_id=actor_id,
+            workspace=workspace,
         )
 
     # -- RAG Q&A --------------------------------------------------------------

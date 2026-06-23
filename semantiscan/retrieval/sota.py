@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ..events import EventType, emit
@@ -447,10 +447,15 @@ async def sota_retrieve(
         o_start = time.monotonic()
         try:
             pre_count = len(results)
+            graph_config = (
+                replace(cfg.graph_expansion, as_of=as_of)
+                if as_of is not None and cfg.graph_expansion.as_of is None
+                else cfg.graph_expansion
+            )
             results = await expand_results_with_graph(
                 results,
                 graph_store,
-                cfg.graph_expansion,
+                graph_config,
                 meta_store=meta_store,
             )
             o_added = len(results) - pre_count

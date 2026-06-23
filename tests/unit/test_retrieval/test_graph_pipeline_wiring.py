@@ -209,6 +209,66 @@ class TestRetrieveGraphForwarding:
             call_kwargs = mock_factory.call_args.kwargs
             assert call_kwargs["meta_store"] is meta_store
 
+    @pytest.mark.asyncio
+    async def test_retrieve_merges_as_of_into_graph_config(
+        self,
+        embedder: StubEmbedder,
+        storage: StubStorage,
+        graph_store: StubGraphStore,
+    ) -> None:
+        """Top-level as_of scopes graph_enhanced traversal config."""
+        mock_retriever = AsyncMock()
+        mock_retriever.retrieve.return_value = []
+        retrieval_config = {"max_depth": 3}
+
+        with patch(
+            "semantiscan.retrieval.get_retriever", return_value=mock_retriever
+        ) as mock_factory:
+            await retrieve(
+                "query",
+                collection="test",
+                storage=storage,
+                embedder=embedder,
+                strategy="graph_enhanced",
+                retrieval_config=retrieval_config,
+                graph_store=graph_store,
+                as_of="2026-06-01T00:00:00Z",
+            )
+
+            call_kwargs = mock_factory.call_args.kwargs
+            assert call_kwargs["config"] == {
+                "max_depth": 3,
+                "as_of": "2026-06-01T00:00:00Z",
+            }
+            assert retrieval_config == {"max_depth": 3}
+
+    @pytest.mark.asyncio
+    async def test_retrieve_preserves_explicit_config_as_of(
+        self,
+        embedder: StubEmbedder,
+        storage: StubStorage,
+        graph_store: StubGraphStore,
+    ) -> None:
+        """Explicit retrieval_config as_of wins over the top-level default."""
+        mock_retriever = AsyncMock()
+        mock_retriever.retrieve.return_value = []
+
+        with patch(
+            "semantiscan.retrieval.get_retriever", return_value=mock_retriever
+        ) as mock_factory:
+            await retrieve(
+                "query",
+                collection="test",
+                storage=storage,
+                embedder=embedder,
+                strategy="graph_enhanced",
+                retrieval_config={"as_of": "config-sha"},
+                graph_store=graph_store,
+                as_of="top-level-sha",
+            )
+
+            assert mock_factory.call_args.kwargs["config"] == {"as_of": "config-sha"}
+
 
 # ===========================================================================
 # 2. Standalone ask() forwards graph_store
@@ -273,7 +333,7 @@ class TestGetContextGraphForwarding:
         with patch(
             "semantiscan.retrieval.get_retriever", return_value=mock_retriever
         ) as mock_factory:
-            result = await get_context_for_query(
+            context = await get_context_for_query(
                 "query",
                 collection="test",
                 storage=storage,
@@ -286,6 +346,41 @@ class TestGetContextGraphForwarding:
             call_kwargs = mock_factory.call_args.kwargs
             assert call_kwargs["graph_store"] is graph_store
             assert call_kwargs["meta_store"] is meta_store
+            assert context == ""
+
+    @pytest.mark.asyncio
+    async def test_get_context_forwards_retrieval_scope(
+        self,
+        embedder: StubEmbedder,
+        storage: StubStorage,
+        graph_store: StubGraphStore,
+        meta_store: StubMetaStore,
+    ) -> None:
+        """Context assembly preserves retrieval config and temporal scope."""
+        with patch("semantiscan.api.retrieve", new_callable=AsyncMock) as mock_retrieve:
+            mock_retrieve.return_value = RetrievalBatch(results=[], query="query")
+
+            await get_context_for_query(
+                "query",
+                collection="test",
+                storage=storage,
+                embedder=embedder,
+                strategy="sota",
+                retrieval_config={"graph_expansion": {"max_depth": 1}},
+                graph_store=graph_store,
+                metadata_store=meta_store,
+                as_of="2026-06-01T00:00:00Z",
+                actor_id="agent-7",
+                workspace="repo-main",
+            )
+
+            call_kwargs = mock_retrieve.call_args.kwargs
+            assert call_kwargs["retrieval_config"] == {"graph_expansion": {"max_depth": 1}}
+            assert call_kwargs["graph_store"] is graph_store
+            assert call_kwargs["metadata_store"] is meta_store
+            assert call_kwargs["as_of"] == "2026-06-01T00:00:00Z"
+            assert call_kwargs["actor_id"] == "agent-7"
+            assert call_kwargs["workspace"] == "repo-main"
 
 
 # ===========================================================================

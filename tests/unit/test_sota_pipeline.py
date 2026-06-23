@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from semantiscan.models.queries import RetrievalBatch, RetrievalResult
+from semantiscan.retrieval.graph_expansion import GraphExpansionConfig
 from semantiscan.retrieval.sota import (
     SOTAConfig,
     apply_auth_filter,
@@ -444,6 +445,70 @@ class TestSOTARetrieve:
         assert len(batch.results) == 2
 
     @pytest.mark.asyncio
+    async def test_o_axis_uses_top_level_as_of(
+        self, mock_storage, mock_embedder, mock_graph_store
+    ):
+        """Top-level as_of also scopes SOTA graph traversal."""
+        seed = [_make_result("c1", 0.9)]
+
+        with (
+            patch("semantiscan.retrieval.get_retriever") as mock_factory,
+            patch(
+                "semantiscan.retrieval.sota.expand_results_with_graph",
+                new_callable=AsyncMock,
+            ) as mock_expand,
+        ):
+            mock_ret = AsyncMock()
+            mock_ret.retrieve.return_value = seed
+            mock_factory.return_value = mock_ret
+            mock_expand.return_value = seed
+
+            await sota_retrieve(
+                "q",
+                collection="c",
+                storage=mock_storage,
+                embedder=mock_embedder,
+                graph_store=mock_graph_store,
+                as_of="2026-06-01T00:00:00Z",
+            )
+
+        graph_config = mock_expand.call_args.args[2]
+        assert graph_config.as_of == "2026-06-01T00:00:00Z"
+
+    @pytest.mark.asyncio
+    async def test_o_axis_preserves_explicit_graph_as_of(
+        self, mock_storage, mock_embedder, mock_graph_store
+    ):
+        """Explicit graph expansion as_of overrides the top-level default."""
+        seed = [_make_result("c1", 0.9)]
+        cfg = SOTAConfig(graph_expansion=GraphExpansionConfig(as_of="config-sha"))
+
+        with (
+            patch("semantiscan.retrieval.get_retriever") as mock_factory,
+            patch(
+                "semantiscan.retrieval.sota.expand_results_with_graph",
+                new_callable=AsyncMock,
+            ) as mock_expand,
+        ):
+            mock_ret = AsyncMock()
+            mock_ret.retrieve.return_value = seed
+            mock_factory.return_value = mock_ret
+            mock_expand.return_value = seed
+
+            await sota_retrieve(
+                "q",
+                collection="c",
+                storage=mock_storage,
+                embedder=mock_embedder,
+                graph_store=mock_graph_store,
+                config=cfg,
+                as_of="top-level-sha",
+            )
+
+        graph_config = mock_expand.call_args.args[2]
+        assert graph_config.as_of == "config-sha"
+
+    @pytest.mark.asyncio
     async def test_o_axis_skipped_when_no_graph_store(self, mock_storage, mock_embedder):
         """O axis is skipped when graph_store is None."""
         seed = [_make_result("c1", 0.9)]
@@ -488,7 +553,7 @@ class TestSOTARetrieve:
             mock_factory.return_value = mock_ret
             mock_temporal.return_value = seed
 
-            batch = await sota_retrieve(
+            await sota_retrieve(
                 "q",
                 collection="c",
                 storage=mock_storage,
@@ -547,7 +612,7 @@ class TestSOTARetrieve:
             mock_factory.return_value = mock_ret
             mock_auth.return_value = seed
 
-            batch = await sota_retrieve(
+            await sota_retrieve(
                 "q",
                 collection="c",
                 storage=mock_storage,
@@ -798,10 +863,6 @@ class TestSOTARetrieve:
             )
 
         assert batch.duration_ms >= 0
-
-
-# Need GraphExpansionConfig for the disabled-graph test
-from semantiscan.retrieval.graph_expansion import GraphExpansionConfig
 
 # =============================================================================
 # API Layer Wiring

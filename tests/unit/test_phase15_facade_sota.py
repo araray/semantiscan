@@ -402,12 +402,24 @@ class TestSemantiscanAPIRetrieval:
         async def _test():
             with patch("semantiscan.api.get_context_for_query", new_callable=AsyncMock) as mock_gc:
                 mock_gc.return_value = "formatted context"
-                result = await api.get_context_for_query("test", collection="c", max_tokens=4000)
+                result = await api.get_context_for_query(
+                    "test",
+                    collection="c",
+                    max_tokens=4000,
+                    retrieval_config={"graph_expansion": {"max_depth": 1}},
+                    as_of="2026-06-01",
+                    actor_id="agent-7",
+                    workspace="repo-main",
+                )
                 assert result == "formatted context"
                 kw = mock_gc.call_args.kwargs
                 assert kw["max_tokens"] == 4000
+                assert kw["retrieval_config"] == {"graph_expansion": {"max_depth": 1}}
                 assert kw["metadata_store"] is api._meta_store
                 assert kw["graph_store"] is api._graph_store
+                assert kw["as_of"] == "2026-06-01"
+                assert kw["actor_id"] == "agent-7"
+                assert kw["workspace"] == "repo-main"
 
         asyncio.run(_test())
 
@@ -432,6 +444,7 @@ class TestSemantiscanAPIIndexing:
                     collection="test_coll",
                     mode="snapshot",
                 )
+                assert result is mock_ic.return_value
                 mock_ic.assert_awaited_once()
                 kw = mock_ic.call_args.kwargs
                 assert kw["collection"] == "test_coll"
@@ -540,6 +553,7 @@ class TestSemantiscanAPIMemory:
 
         async def _test():
             result = await api.memory_search("auth", top_k=5)
+            assert result is svc.search.return_value
             svc.search.assert_awaited_once()
             query = svc.search.call_args[0][0]
             assert query.text == "auth"
@@ -1006,7 +1020,6 @@ class TestSOTASmokeE2E:
 
             # If _run_query was called, the Click params were accepted
             if mock_rq.called:
-                kw = mock_rq.call_args
                 # Check positional or keyword args contain sota params
                 assert result.exit_code == 0 or mock_rq.called
 
