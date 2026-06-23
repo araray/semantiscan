@@ -13,12 +13,15 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from semantiscan.models.queries import RetrievalResult
 from semantiscan.retrieval.reranker import (
+    CrossEncoderReranker,
+    clear_cross_encoder_reranker_cache,
     rerank_with_cross_encoder,
     rerank_with_llm,
 )
@@ -45,6 +48,12 @@ def _make_results(n: int = 5) -> list[RetrievalResult]:
 
 class TestRerankWithCrossEncoder:
     """Tests for cross-encoder reranking function."""
+
+    @pytest.fixture(autouse=True)
+    def clear_reranker_cache(self):
+        clear_cross_encoder_reranker_cache()
+        yield
+        clear_cross_encoder_reranker_cache()
 
     @pytest.mark.asyncio
     async def test_empty_results(self):
@@ -136,6 +145,66 @@ class TestRerankWithCrossEncoder:
 
         assert len(reranked) == 3
         assert reranked[0].chunk_id == "chunk_0"
+
+    @pytest.mark.asyncio
+    async def test_cross_encoder_warm_up_is_idempotent(self):
+        """Explicit warm-up loads the cross-encoder exactly once."""
+        mock_model = MagicMock()
+
+        with (
+            patch("semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True),
+            patch(
+                "semantiscan.retrieval.reranker._CrossEncoder",
+                return_value=mock_model,
+                create=True,
+            ) as mock_cross_encoder,
+        ):
+            reranker = CrossEncoderReranker("test-reranker")
+            await reranker.warm_up()
+            await reranker.warm_up()
+
+        assert reranker.is_warmed_up is True
+        mock_cross_encoder.assert_called_once_with("test-reranker")
+
+    @pytest.mark.asyncio
+    async def test_cross_encoder_warm_up_is_concurrency_safe(self):
+        """Concurrent warm-up calls share one model load."""
+        mock_model = MagicMock()
+
+        with (
+            patch("semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True),
+            patch(
+                "semantiscan.retrieval.reranker._CrossEncoder",
+                return_value=mock_model,
+                create=True,
+            ) as mock_cross_encoder,
+        ):
+            reranker = CrossEncoderReranker("test-reranker")
+            await asyncio.gather(*(reranker.warm_up() for _ in range(10)))
+
+        assert reranker.is_warmed_up is True
+        mock_cross_encoder.assert_called_once_with("test-reranker")
+
+    @pytest.mark.asyncio
+    async def test_helper_reuses_cached_cross_encoder_model(self):
+        """Module-level helper reuses the same warmed model across calls."""
+        results = _make_results(2)
+        mock_model = MagicMock()
+        mock_model.predict.return_value = [0.2, 0.8]
+
+        with (
+            patch("semantiscan.retrieval.reranker.HAS_CROSS_ENCODER", True),
+            patch(
+                "semantiscan.retrieval.reranker._CrossEncoder",
+                return_value=mock_model,
+                create=True,
+            ) as mock_cross_encoder,
+        ):
+            await rerank_with_cross_encoder("q", results, model_name="cached-model", top_k=1)
+            await rerank_with_cross_encoder("q", results, model_name="cached-model", top_k=1)
+
+        mock_cross_encoder.assert_called_once_with("cached-model")
+        assert mock_model.predict.call_count == 2
 
 
 # ---------------------------------------------------------------------------

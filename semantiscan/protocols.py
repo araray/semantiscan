@@ -85,6 +85,10 @@ class EmbedderProtocol(Protocol):
         """
         ...
 
+    async def warm_up(self) -> None:
+        """Optionally preload heavy embedding resources before first use."""
+        ...
+
 
 # =============================================================================
 # VECTOR STORE PROTOCOL

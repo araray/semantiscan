@@ -18,6 +18,7 @@ P0-1 consolidation (v0.27.0): Reduced from 916 LOC to ~120 LOC shim.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import warnings
 from typing import Any
@@ -52,6 +53,13 @@ class _ConfigEmbedder:
         if vecs and self._dim is None:
             self._dim = len(vecs[0])
         return vecs
+
+    async def warm_up(self) -> None:
+        warm_up = getattr(self._manager, "warm_up", None)
+        if callable(warm_up):
+            result = warm_up()
+            if inspect.isawaitable(result):
+                await result
 
     @property
     def dimension(self) -> int:

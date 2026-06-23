@@ -110,6 +110,15 @@ class EmbeddingManager:
         self.tokenizer = None  # For token counting (loaded if needed)
         self._load_model()
 
+    async def warm_up(self) -> None:
+        """Compatibility warm-up hook.
+
+        This manager currently loads its resources during construction, so the
+        hook is intentionally a no-op. It gives config-driven adapters the same
+        lifecycle surface as llmcore-backed embedders.
+        """
+        return None
+
     def _load_model(self):
         # (Load model logic remains the same)
         provider = self.config.provider

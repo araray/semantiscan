@@ -119,6 +119,17 @@ class TestLLMCoreEmbedderAdapter:
         with pytest.raises(EmbeddingError, match="API timeout"):
             await adapter.embed(["test"])
 
+    @pytest.mark.asyncio
+    async def test_warm_up_delegates_to_embedding_manager(self):
+        """warm_up() calls llmcore's embedding manager hook when available."""
+        mock = _make_mock_llmcore()
+        mock._embedding_manager.warm_up = AsyncMock(return_value=None)
+        adapter = LLMCoreEmbedderAdapter(mock)
+
+        await adapter.warm_up()
+
+        mock._embedding_manager.warm_up.assert_awaited_once()
+
     def test_dimension_from_manager(self):
         """dimension property reads from embedding manager."""
         mock = _make_mock_llmcore()

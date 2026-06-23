@@ -151,6 +151,16 @@ class LLMCoreEmbedderAdapter:
                 details={"text_count": len(texts)},
             ) from e
 
+    async def warm_up(self) -> None:
+        """Warm llmcore's embedding manager when it exposes a warm-up hook."""
+        warm_up = getattr(self._embedding_manager, "warm_up", None)
+        if not callable(warm_up):
+            return None
+        result = warm_up()
+        if inspect.isawaitable(result):
+            await result
+        return None
+
     @property
     def dimension(self) -> int:
         """Return embedding dimension from llmcore's embedding manager.

@@ -286,6 +286,10 @@ class SimpleEmbedder:
 
         return [self._hash_embed(text) for text in texts]
 
+    async def warm_up(self) -> None:
+        """No-op warm-up for the deterministic in-memory embedder."""
+        return None
+
     @property
     def dimension(self) -> int:
         """Return configured dimension."""
