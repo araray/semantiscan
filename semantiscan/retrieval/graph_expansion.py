@@ -117,6 +117,7 @@ class GraphExpansionConfig:
     Attributes:
         enabled:            Master switch for graph expansion.
         max_seed_chunks:    Maximum number of seed results to expand.
+        expansion_rounds:   Number of bounded expansion frontier rounds.
         max_depth:          Graph traversal depth per seed.
         max_graph_results:  Cap on graph-expanded results appended.
         edge_types:         Edge types to follow during traversal.
@@ -130,6 +131,7 @@ class GraphExpansionConfig:
 
     enabled: bool = True
     max_seed_chunks: int = 5
+    expansion_rounds: int = 1
     max_depth: int = 2
     max_graph_results: int = 10
     edge_types: list[str] = field(
@@ -158,6 +160,7 @@ class GraphExpansionConfig:
         return cls(
             enabled=cfg.get("enabled", True),
             max_seed_chunks=cfg.get("max_seed_chunks", 5),
+            expansion_rounds=cfg.get("expansion_rounds", 1),
             max_depth=cfg.get("max_depth", cfg.get("max_hops", 2)),
             max_graph_results=cfg.get("max_graph_results", 10),
             edge_types=cfg.get("edge_types", _default_edge_types),
@@ -227,81 +230,122 @@ async def expand_results_with_graph(
         results=results[: config.max_seed_chunks],
     )
 
-    seeds_processed = 0
-
+    frontier: list[_FrontierNode] = []
     for seed in results[: config.max_seed_chunks]:
         entity_id = entity_map.get(seed.chunk_id)
-        if not entity_id:
+        if entity_id:
+            frontier.append(
+                _FrontierNode(
+                    entity_id=entity_id,
+                    score=seed.score,
+                    seed_chunk_id=seed.chunk_id,
+                    depth=0,
+                )
+            )
+        else:
             logger.debug(
                 "No entity mapping for chunk_id=%s; skipping graph expansion",
                 seed.chunk_id,
             )
-            continue
 
-        try:
-            neighbors = await graph_store.traverse(
-                entity_id,
-                rel_types=config.edge_types or None,
-                direction=config.direction,
-                max_depth=config.max_depth,
-                expansion_limit=config.max_graph_results * 2,  # over-fetch
-                min_confidence=config.min_confidence,
-                as_of=config.as_of,
-            )
-        except Exception:
-            logger.warning(
-                "Graph traversal failed for seed entity_id=%s (chunk_id=%s)",
-                entity_id,
-                seed.chunk_id,
-                exc_info=True,
-            )
-            continue
+    seeds_processed = 0
+    expanded_entity_ids = {node.entity_id for node in frontier}
+    max_rounds = max(config.expansion_rounds, 1)
 
-        seeds_processed += 1
-        neighbors = _filter_neighbors_by_rules(neighbors, config.rule_filters)
+    for expansion_round in range(1, max_rounds + 1):
+        if not frontier or len(graph_results) >= config.max_graph_results:
+            break
 
-        for neighbor in neighbors:
-            neighbor_entity_id = neighbor.get("entity_id", "")
-            if not neighbor_entity_id:
+        next_frontier: list[_FrontierNode] = []
+
+        for frontier_node in frontier:
+            if len(graph_results) >= config.max_graph_results:
+                break
+
+            try:
+                neighbors = await graph_store.traverse(
+                    frontier_node.entity_id,
+                    rel_types=config.edge_types or None,
+                    direction=config.direction,
+                    max_depth=config.max_depth,
+                    expansion_limit=config.max_graph_results * 2,  # over-fetch
+                    min_confidence=config.min_confidence,
+                    as_of=config.as_of,
+                )
+            except Exception:
+                logger.warning(
+                    "Graph traversal failed for entity_id=%s (seed_chunk_id=%s)",
+                    frontier_node.entity_id,
+                    frontier_node.seed_chunk_id,
+                    exc_info=True,
+                )
                 continue
 
-            # Find chunk(s) associated with this neighbor entity
-            neighbor_chunks = await _find_chunks_for_entity(
-                neighbor_entity_id,
-                meta_store=meta_store,
-                neighbor_data=neighbor,
-            )
+            seeds_processed += 1
+            neighbors = _filter_neighbors_by_rules(neighbors, config.rule_filters)
 
-            for nchunk in neighbor_chunks:
-                chunk_id = nchunk.get("chunk_id", "")
-                if not chunk_id or chunk_id in expanded_chunk_ids:
+            for neighbor in neighbors:
+                if len(graph_results) >= config.max_graph_results:
+                    break
+
+                neighbor_entity_id = neighbor.get("entity_id", "")
+                if not neighbor_entity_id:
                     continue
 
-                expanded_chunk_ids.add(chunk_id)
-                depth = neighbor.get("depth", 1)
-                decayed_score = seed.score * (config.graph_score_decay**depth)
+                depth = _neighbor_depth(neighbor)
+                total_depth = frontier_node.depth + depth
+                decayed_score = frontier_node.score * (config.graph_score_decay**depth)
 
-                graph_results.append(
-                    RetrievalResult(
-                        chunk_id=chunk_id,
-                        content=nchunk.get("content", neighbor.get("content", "")),
-                        score=decayed_score,
-                        metadata={
-                            **nchunk,
-                            "source": "graph",
-                            "graph_depth": depth,
-                            "graph_rel_type": neighbor.get("rel_type", ""),
-                            "graph_direction": neighbor.get("direction", ""),
-                            "graph_entity_id": neighbor_entity_id,
-                            "seed_chunk_id": seed.chunk_id,
-                        },
-                        strategy="graph_expansion",
-                    )
+                neighbor_chunks = await _find_chunks_for_entity(
+                    neighbor_entity_id,
+                    meta_store=meta_store,
+                    neighbor_data=neighbor,
                 )
 
-        # Early exit if we've collected enough
-        if len(graph_results) >= config.max_graph_results:
-            break
+                added_result = False
+                for nchunk in neighbor_chunks:
+                    chunk_id = nchunk.get("chunk_id", "")
+                    if not chunk_id or chunk_id in expanded_chunk_ids:
+                        continue
+
+                    expanded_chunk_ids.add(chunk_id)
+                    added_result = True
+
+                    graph_results.append(
+                        RetrievalResult(
+                            chunk_id=chunk_id,
+                            content=nchunk.get("content", neighbor.get("content", "")),
+                            score=decayed_score,
+                            metadata={
+                                **nchunk,
+                                "source": "graph",
+                                "graph_depth": total_depth,
+                                "graph_round": expansion_round,
+                                "graph_rel_type": neighbor.get("rel_type", ""),
+                                "graph_direction": neighbor.get("direction", ""),
+                                "graph_entity_id": neighbor_entity_id,
+                                "seed_chunk_id": frontier_node.seed_chunk_id,
+                            },
+                            strategy="graph_expansion",
+                        )
+                    )
+
+                if (
+                    expansion_round < max_rounds
+                    and added_result
+                    and neighbor_entity_id not in expanded_entity_ids
+                ):
+                    expanded_entity_ids.add(neighbor_entity_id)
+                    next_frontier.append(
+                        _FrontierNode(
+                            entity_id=neighbor_entity_id,
+                            score=decayed_score,
+                            seed_chunk_id=frontier_node.seed_chunk_id,
+                            depth=total_depth,
+                        )
+                    )
+
+        frontier = next_frontier
 
     # Sort graph results by score, cap, combine
     graph_results.sort(key=lambda r: r.score, reverse=True)
@@ -330,6 +374,14 @@ async def expand_results_with_graph(
     )
 
     return combined
+
+
+@dataclass(frozen=True)
+class _FrontierNode:
+    entity_id: str
+    score: float
+    seed_chunk_id: str
+    depth: int
 
 
 def _parse_rule_filters(raw_rules: Any) -> list[GraphRuleFilter]:
@@ -451,6 +503,14 @@ def _compare(actual: Any, expected: Any, op: str) -> bool:
     if op == "lt":
         return left < right
     return left <= right
+
+
+def _neighbor_depth(neighbor: dict[str, Any]) -> int:
+    try:
+        depth = int(neighbor.get("depth", 1))
+    except (TypeError, ValueError):
+        depth = 1
+    return max(depth, 1)
 
 
 # =============================================================================

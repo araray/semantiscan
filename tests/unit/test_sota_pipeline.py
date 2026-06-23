@@ -107,6 +107,7 @@ class TestSOTAConfig:
         assert cfg.rerank is False
         assert cfg.initial_k_multiplier == 3
         assert cfg.graph_expansion.enabled is True
+        assert cfg.graph_expansion.expansion_rounds == 1
 
     def test_from_config_dict_defaults(self):
         """Empty dict produces sensible defaults."""
@@ -127,6 +128,7 @@ class TestSOTAConfig:
                 "rerank_model": "my-reranker",
                 "graph_expansion": {
                     "enabled": False,
+                    "expansion_rounds": 2,
                     "max_depth": 3,
                 },
             }
@@ -138,6 +140,7 @@ class TestSOTAConfig:
         assert cfg.rerank is True
         assert cfg.rerank_model == "my-reranker"
         assert cfg.graph_expansion.enabled is False
+        assert cfg.graph_expansion.expansion_rounds == 2
         assert cfg.graph_expansion.max_depth == 3
 
     def test_from_config_dict_graph_key_alias(self):

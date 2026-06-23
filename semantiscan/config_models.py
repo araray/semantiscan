@@ -973,6 +973,12 @@ class GraphExpansionAppConfig(BaseModel):
         le=50,
         description="Maximum seed results to graph-expand.",
     )
+    expansion_rounds: int = Field(
+        default=1,
+        ge=1,
+        le=5,
+        description="Bounded frontier expansion rounds.",
+    )
     max_depth: int = Field(
         default=2,
         ge=1,

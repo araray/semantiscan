@@ -266,6 +266,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Graph expansion for retrieval (§74.3)
         "expansion": {
             "max_seed_chunks": 5,  # Maximum seed results to graph-expand
+            "expansion_rounds": 1,  # Bounded graph expansion frontier rounds
             "max_depth": 2,  # Graph traversal depth per seed chunk
             "max_graph_results": 10,  # Cap on graph-expanded results
             "edge_types": ["DEFINES", "CALLS", "IMPORTS", "CONTAINS"],

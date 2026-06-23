@@ -238,6 +238,7 @@ class TestGraphExpansionAppConfig:
 
         cfg = GraphExpansionAppConfig()
         assert cfg.max_seed_chunks == 5
+        assert cfg.expansion_rounds == 1
         assert cfg.max_depth == 2
         assert cfg.max_graph_results == 10
         assert cfg.graph_score_decay == 0.7
@@ -287,6 +288,7 @@ class TestGraphExpansionAppConfig:
                 "enabled": True,
                 "expansion": {
                     "max_seed_chunks": 10,
+                    "expansion_rounds": 2,
                     "graph_score_decay": 0.5,
                     "rule_filters": [
                         {"field": "entity_type", "op": "not_in", "value": ["commit"]}
@@ -296,6 +298,7 @@ class TestGraphExpansionAppConfig:
         )
         assert cfg.graph.enabled is True
         assert cfg.graph.expansion.max_seed_chunks == 10
+        assert cfg.graph.expansion.expansion_rounds == 2
         assert cfg.graph.expansion.graph_score_decay == 0.5
         assert cfg.graph.expansion.rule_filters[0].field == "entity_type"
         assert cfg.graph.expansion.rule_filters[0].op == "not_in"
@@ -310,6 +313,8 @@ class TestGraphExpansionAppConfig:
 
         with pytest.raises(ValidationError):
             GraphExpansionAppConfig(max_seed_chunks=0)  # ge=1
+        with pytest.raises(ValidationError):
+            GraphExpansionAppConfig(expansion_rounds=0)  # ge=1
         with pytest.raises(ValidationError):
             GraphExpansionAppConfig(graph_score_decay=1.5)  # le=1.0
         with pytest.raises(ValidationError):
@@ -338,6 +343,7 @@ class TestDefaultConfigCompleteness:
         assert "expansion" in default_config["graph"]
         exp = default_config["graph"]["expansion"]
         assert exp["max_seed_chunks"] == 5
+        assert exp["expansion_rounds"] == 1
         assert exp["max_depth"] == 2
         assert exp["max_graph_results"] == 10
         assert exp["graph_score_decay"] == 0.7
@@ -580,6 +586,7 @@ class TestReferenceTOML:
         """Reference TOML has [graph.expansion] section."""
         assert "[graph.expansion]" in toml_content
         assert "max_seed_chunks" in toml_content
+        assert "expansion_rounds" in toml_content
         assert "graph_score_decay" in toml_content
         assert "rule_filters" in toml_content
 
