@@ -183,7 +183,7 @@ class TestLLMCoreVectorStoreAdapter:
         with patch(
             "semantiscan.adapters.llmcore_adapter.LLMCoreVectorStoreAdapter._vector_storage",
             new_callable=PropertyMock,
-        ) as mock_vs:
+        ):
             # Simplified: just verify the adapter doesn't crash
             adapter = LLMCoreVectorStoreAdapter(mock)
             vs = mock._storage_manager.vector_storage
@@ -243,6 +243,30 @@ class TestLLMCoreLLMAdapter:
         call_kwargs = mock.chat.call_args.kwargs
         assert call_kwargs["message"] == "Hello, world!"
         assert call_kwargs["enable_rag"] is False  # external RAG pattern
+
+    @pytest.mark.asyncio
+    async def test_chat_forces_external_rag_when_caller_passes_true(self):
+        """Caller-provided enable_rag=True must not reach llmcore."""
+        mock = _make_mock_llmcore()
+        adapter = LLMCoreLLMAdapter(mock)
+
+        await adapter.chat("Hello, world!", enable_rag=True)
+
+        call_kwargs = mock.chat.call_args.kwargs
+        assert call_kwargs["enable_rag"] is False
+
+    @pytest.mark.asyncio
+    async def test_chat_stream_forces_external_rag_when_caller_passes_true(self):
+        """Streaming calls also preserve Semantiscan's external RAG contract."""
+        mock = _make_mock_llmcore()
+        adapter = LLMCoreLLMAdapter(mock)
+
+        chunks = [chunk async for chunk in adapter.chat_stream("Hello", enable_rag=True)]
+
+        assert chunks == ["LLM response text"]
+        call_kwargs = mock.chat.call_args.kwargs
+        assert call_kwargs["enable_rag"] is False
+        assert call_kwargs["stream"] is True
 
     @pytest.mark.asyncio
     async def test_chat_passes_system_prompt(self):

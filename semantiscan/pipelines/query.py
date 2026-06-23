@@ -87,7 +87,7 @@ class _ChatOnlyLLM:
             message,
             system_message=system,
             session_id=session_id,
-            enable_rag=enable_rag,
+            enable_rag=False,
             save_session=save_session,
             stream=stream,
             **kwargs,

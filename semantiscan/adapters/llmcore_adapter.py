@@ -273,8 +273,10 @@ class LLMCoreVectorStoreAdapter:
 
             await self._vector_storage.add_documents(context_docs, collection_name=collection)
 
-        except ImportError:
-            raise StorageError("llmcore package not found. Install with: pip install llmcore")
+        except ImportError as e:
+            raise StorageError(
+                "llmcore package not found. Install with: pip install llmcore"
+            ) from e
         except Exception as e:
             logger.error(
                 f"Failed to add {n} documents to collection '{collection}': {e}",
@@ -659,7 +661,7 @@ class LLMCoreVectorStoreAdapter:
 class LLMCoreLLMAdapter:
     """Implements LLMProtocol by delegating to llmcore.chat().
 
-    All calls use enable_rag=False by default (external RAG pattern).
+    All calls enforce enable_rag=False (external RAG pattern).
 
     Args:
         llmcore_instance: An initialized LLMCore instance.
@@ -699,7 +701,7 @@ class LLMCoreLLMAdapter:
             message: User message.
             system: Optional system prompt.
             session_id: Optional session for follow-ups.
-            enable_rag: Always False for external RAG pattern.
+            enable_rag: Ignored; Semantiscan always owns retrieval for these calls.
             save_session: Whether to persist conversation.
             stream: If True, use streaming internally (still returns full str).
             provider: Provider override.
@@ -718,7 +720,7 @@ class LLMCoreLLMAdapter:
                 message,
                 system=system,
                 session_id=session_id,
-                enable_rag=enable_rag,
+                enable_rag=False,
                 save_session=save_session,
                 provider=provider,
                 model=model,
@@ -730,7 +732,7 @@ class LLMCoreLLMAdapter:
             # Build kwargs for llmcore.chat()
             kwargs: dict[str, Any] = {
                 "message": message,
-                "enable_rag": enable_rag,
+                "enable_rag": False,
                 "save_session": save_session,
             }
 
@@ -768,7 +770,7 @@ class LLMCoreLLMAdapter:
         save_session: bool = False,
         provider: str | None = None,
         model: str | None = None,
-    ) -> "AsyncIterator[str]":
+    ) -> AsyncIterator[str]:
         """Stream a chat response via llmcore, yielding text chunks.
 
         This is the true streaming interface for consumers that need
@@ -778,7 +780,7 @@ class LLMCoreLLMAdapter:
             message: User message.
             system: Optional system prompt.
             session_id: Optional session for follow-ups.
-            enable_rag: Always False for external RAG pattern.
+            enable_rag: Ignored; Semantiscan always owns retrieval for these calls.
             save_session: Whether to persist conversation.
             provider: Provider override.
             model: Model override.
@@ -792,7 +794,7 @@ class LLMCoreLLMAdapter:
         try:
             kwargs: dict[str, Any] = {
                 "message": message,
-                "enable_rag": enable_rag,
+                "enable_rag": False,
                 "save_session": save_session,
                 "stream": True,
             }

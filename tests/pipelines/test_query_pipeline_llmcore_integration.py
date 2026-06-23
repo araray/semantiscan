@@ -22,9 +22,10 @@ from dataclasses import dataclass, field
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from semantiscan.config_models import AppConfig
-from semantiscan.pipelines.query import QueryPipeline
+from semantiscan.pipelines.query import QueryPipeline, _ChatOnlyLLM
 
 # ==============================================================================
 # Mock LLMCore Implementation
@@ -286,7 +287,7 @@ class TestQueryPipelineConstructor:
         """Test that constructor validates configuration."""
         invalid_config = {"database": {}}
 
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             QueryPipeline(config=invalid_config, llmcore_instance=mock_llmcore)
 
 
@@ -476,8 +477,8 @@ class TestExternalRAGPattern:
     ):
         """The shim delegates to api.ask_sync which calls llm.chat(enable_rag=False).
 
-        The shim itself doesn't need to enforce this — api.ask() does.
-        This test verifies the delegation chain is intact.
+        The query shim also wraps llmcore with an adapter that enforces this
+        contract when the normal adapter factory is unavailable.
         """
         mock_api_ask.return_value = _FakeQueryResult()
 
@@ -490,3 +491,13 @@ class TestExternalRAGPattern:
         call_kwargs = mock_api_ask.call_args[1]
         assert "llm" in call_kwargs
         assert call_kwargs["llm"] is not None
+
+    @pytest.mark.asyncio
+    async def test_fallback_chat_adapter_overrides_enable_rag_true(self):
+        """The config fallback adapter must not pass enable_rag=True to llmcore."""
+        llmcore = MockLLMCore()
+        adapter = _ChatOnlyLLM(llmcore)
+
+        await adapter.chat("test query", enable_rag=True)
+
+        assert llmcore.chat_calls[-1]["enable_rag"] is False

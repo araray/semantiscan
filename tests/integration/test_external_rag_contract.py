@@ -131,7 +131,7 @@ async def populated_storage(storage, embedder):
 # =============================================================================
 
 
-class TestLevel1_ApiAskEnforcement:
+class TestLevel1ApiAskEnforcement:
     """§158.3 Level 1: api.ask() hardcodes enable_rag=False in llm.chat()."""
 
     @pytest.mark.asyncio
@@ -210,7 +210,7 @@ class TestLevel1_ApiAskEnforcement:
 # =============================================================================
 
 
-class TestLevel2_AdapterEnforcement:
+class TestLevel2AdapterEnforcement:
     """§158.3 Level 2: LLMCoreLLMAdapter always passes enable_rag=False."""
 
     @pytest.mark.asyncio
@@ -243,17 +243,8 @@ class TestLevel2_AdapterEnforcement:
         assert call_kwargs.kwargs.get("enable_rag") is False
 
     @pytest.mark.asyncio
-    async def test_adapter_caller_enable_rag_true_passthrough(self):
-        """Adapter passes caller's enable_rag value to llmcore.
-
-        Note: The adapter does NOT forcibly override enable_rag=True to False.
-        The defense-in-depth comes from api.ask() never passing True, and
-        the adapter defaulting to False. If a library consumer explicitly
-        passes True, the adapter respects their intent (they are not using
-        the External RAG pattern — they want llmcore's internal RAG).
-
-        The contract is that *semantiscan's own code* never passes True.
-        """
+    async def test_adapter_overrides_caller_enable_rag_true(self):
+        """Adapter enforces external RAG even if a caller passes enable_rag=True."""
         from semantiscan.adapters.llmcore_adapter import LLMCoreLLMAdapter
 
         mock_llmcore = MagicMock()
@@ -263,9 +254,7 @@ class TestLevel2_AdapterEnforcement:
         await adapter.chat("Hello", enable_rag=True)
 
         call_kwargs = mock_llmcore.chat.call_args
-        # Adapter passes the caller's value; the contract is that semantiscan
-        # code never passes True (enforced at Level 1 and Level 3)
-        assert "enable_rag" in call_kwargs.kwargs
+        assert call_kwargs.kwargs.get("enable_rag") is False
 
 
 # =============================================================================
@@ -273,7 +262,7 @@ class TestLevel2_AdapterEnforcement:
 # =============================================================================
 
 
-class TestLevel3_EndToEndContract:
+class TestLevel3EndToEndContract:
     """§158.3 Level 3: End-to-end — no LLM call ever uses enable_rag=True."""
 
     @pytest.mark.asyncio
@@ -342,7 +331,7 @@ class TestExternalRAGPatterns:
         """
         from semantiscan.api import ask
 
-        result = await ask(
+        await ask(
             "How does authentication work?",
             collection="test-project",
             storage=populated_storage,

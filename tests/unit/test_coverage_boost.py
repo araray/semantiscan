@@ -155,6 +155,24 @@ class TestLLMCoreLLMAdapterDeeper:
         result = adapter.generate_with_messages(messages)
         assert isinstance(result, str)
 
+    def test_generate_with_messages_forces_external_rag(self):
+        adapter, llmcore = self._make_adapter()
+        llmcore.chat = AsyncMock(return_value="response")
+        messages = [{"role": "user", "content": "hello"}]
+
+        adapter.generate_with_messages(messages, enable_rag=True)
+
+        assert llmcore.chat.call_args.kwargs["enable_rag"] is False
+
+    @pytest.mark.asyncio
+    async def test_complete_async_forces_external_rag(self):
+        adapter, llmcore = self._make_adapter()
+        llmcore.chat = AsyncMock(return_value="completion")
+
+        await adapter.complete_async("test")
+
+        assert llmcore.chat.call_args.kwargs["enable_rag"] is False
+
     def test_complete_with_params(self):
         adapter, llmcore = self._make_adapter()
         llmcore.chat = AsyncMock(return_value="completion")
@@ -401,7 +419,7 @@ class TestEvalDeeper:
             json.dump(judgements, f)
             f.flush()
             runner = CliRunner()
-            result = runner.invoke(eval_group, ["ir", f.name], obj=MagicMock())
+            runner.invoke(eval_group, ["ir", f.name], obj=MagicMock())
             # Will fail without proper context but exercises code paths
             os.unlink(f.name)
 

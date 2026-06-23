@@ -211,13 +211,16 @@ class LLMCoreLLMAdapter:
             # Check for different llmcore API patterns
             if hasattr(self.llmcore, "chat"):
                 # Modern llmcore with chat method
+                chat_kwargs = dict(kwargs)
+                chat_kwargs["enable_rag"] = False
+
                 async def _generate():
                     response = await self.llmcore.chat(
                         messages=messages,
                         model=self._model,
                         max_tokens=max_tokens,
                         temperature=temperature,
-                        **kwargs,
+                        **chat_kwargs,
                     )
                     if hasattr(response, "content"):
                         return response.content
@@ -336,6 +339,7 @@ class LLMCoreLLMAdapter:
                 model=self._model,
                 max_tokens=max_tokens,
                 temperature=temperature,
+                enable_rag=False,
             )
             if hasattr(response, "content"):
                 return response.content
