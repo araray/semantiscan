@@ -34,6 +34,7 @@ References:
 
 from __future__ import annotations
 
+import inspect
 import logging
 from datetime import datetime
 from typing import Any
@@ -48,7 +49,7 @@ from .exceptions import (
     SemantiscanError,
 )
 from .models.collections import CollectionInfo, IndexStats
-from .models.queries import QueryResult, RetrievalBatch
+from .models.queries import Citation, QueryResult, RetrievalBatch, RetrievalResult
 from .protocols import (
     EmbedderProtocol,
     LLMProtocol,
@@ -209,6 +210,107 @@ def _assess_retrieval_confidence(results: list[Any]) -> float:
     scores = [getattr(r, "score", 0.0) for r in results]
     signal = assess_retrieval_confidence(scores)
     return signal.score
+
+
+async def _maybe_await(value: Any) -> Any:
+    """Await coroutine-like values while preserving sync legacy adapters."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+async def _load_metadata_batch(
+    metadata_store: Any,
+    chunk_ids: list[str],
+) -> dict[str, dict[str, Any]]:
+    """Load chunk metadata from MetaStore v2 or the legacy metadata store."""
+    if not chunk_ids:
+        return {}
+
+    if hasattr(metadata_store, "get_resolved_chunk_metadata"):
+        resolved = await _maybe_await(metadata_store.get_resolved_chunk_metadata(chunk_ids))
+    elif hasattr(metadata_store, "get_metadata_batch"):
+        resolved = await _maybe_await(metadata_store.get_metadata_batch(chunk_ids))
+    else:
+        return {}
+
+    if not isinstance(resolved, dict):
+        return {}
+    return {str(key): value for key, value in resolved.items() if isinstance(value, dict)}
+
+
+def _merge_citation(existing: Citation | None, candidate: Citation | None) -> Citation | None:
+    """Merge citation metadata without discarding explicit backend citations."""
+    if existing is None:
+        return candidate
+    if candidate is None:
+        return existing
+
+    return Citation(
+        source=candidate.source or existing.source,
+        start_line=candidate.start_line if candidate.start_line is not None else existing.start_line,
+        end_line=candidate.end_line if candidate.end_line is not None else existing.end_line,
+        chunk_id=candidate.chunk_id or existing.chunk_id,
+        document_id=candidate.document_id or existing.document_id,
+        uri=candidate.uri or existing.uri,
+        chunk_pid=candidate.chunk_pid or existing.chunk_pid,
+        chunk_entity_id=candidate.chunk_entity_id or existing.chunk_entity_id,
+        file_entity_id=candidate.file_entity_id or existing.file_entity_id,
+        repo_entity_id=candidate.repo_entity_id or existing.repo_entity_id,
+        run_id=candidate.run_id or existing.run_id,
+        valid_from=candidate.valid_from or existing.valid_from,
+        valid_to=candidate.valid_to or existing.valid_to,
+        confidence=(
+            existing.confidence if existing.confidence is not None else candidate.confidence
+        ),
+        namespace=candidate.namespace or existing.namespace,
+        provenance={**existing.provenance, **candidate.provenance},
+        metadata={**existing.metadata, **candidate.metadata},
+    )
+
+
+async def _enrich_results_with_metadata(
+    results: list[RetrievalResult],
+    metadata_store: Any,
+) -> int:
+    """Merge stored chunk metadata into retrieval results and refresh citations."""
+    chunk_ids = [r.chunk_id for r in results if r.chunk_id]
+    stored = await _load_metadata_batch(metadata_store, chunk_ids)
+    enriched = 0
+
+    for result in results:
+        if not result.chunk_id:
+            continue
+        stored_metadata = stored.get(result.chunk_id)
+        if not stored_metadata:
+            continue
+
+        result.metadata.update(stored_metadata)
+        candidate = Citation.from_metadata(
+            result.metadata,
+            chunk_id=result.chunk_id,
+            score=result.score,
+            strategy=result.strategy,
+        )
+        result.citation = _merge_citation(result.citation, candidate)
+        enriched += 1
+
+    return enriched
+
+
+def _source_from_retrieval_result(result: RetrievalResult) -> dict[str, Any]:
+    """Build a public source dictionary from a retrieval result."""
+    source = {
+        "source_file": result.source_file,
+        "start_line": result.start_line,
+        "end_line": result.end_line,
+        "score": result.score,
+        "chunk_id": result.chunk_id,
+    }
+    citation = result.to_citation()
+    if citation is not None:
+        source["citation"] = citation.to_dict()
+    return source
 
 
 async def retrieve(
@@ -384,18 +486,11 @@ async def retrieve(
         # Phase 2: Enrich results with stored metadata
         if metadata_store and results:
             try:
-                chunk_ids = [r.chunk_id for r in results if r.chunk_id]
-                if chunk_ids:
-                    stored = metadata_store.get_metadata_batch(chunk_ids)
-                    enriched = 0
-                    for r in results:
-                        if r.chunk_id and r.chunk_id in stored:
-                            r.metadata.update(stored[r.chunk_id])
-                            enriched += 1
-                    if enriched:
-                        logger.debug(
-                            "Enriched %d/%d results with stored metadata", enriched, len(results)
-                        )
+                enriched = await _enrich_results_with_metadata(results, metadata_store)
+                if enriched:
+                    logger.debug(
+                        "Enriched %d/%d results with stored metadata", enriched, len(results)
+                    )
             except Exception as e:
                 logger.warning("Metadata enrichment failed, returning unenriched results: %s", e)
 
@@ -416,8 +511,8 @@ async def retrieve(
         confidence = _assess_retrieval_confidence(results)
         batch.metadata["retrieval_confidence"] = confidence
 
-        from .retrieval.crag import KNOWLEDGE_GAP_THRESHOLD, detect_knowledge_gap
         from .retrieval.crag import assess_retrieval_confidence as _crag_assess
+        from .retrieval.crag import detect_knowledge_gap
 
         scores = [getattr(r, "score", 0.0) for r in results]
         signal = _crag_assess(scores)
@@ -797,10 +892,13 @@ async def ask(
         # Build chunk dicts in the format expected by the truncation fn
         _chunk_dicts = []
         for r in batch.results:
+            citation = r.to_citation()
             _chunk_dicts.append(
                 {
+                    "chunk_id": r.chunk_id,
                     "content": r.content,
                     "score": r.score,
+                    "citation": citation.to_dict() if citation else None,
                     "metadata": {
                         "file_path": r.source_file,
                         "line_start": r.start_line,
@@ -830,15 +928,16 @@ async def ask(
         # Build sources from the actually-used chunks
         for chunk in used_chunks:
             meta = chunk.get("metadata", {})
-            sources.append(
-                {
-                    "source_file": meta.get("file_path", "unknown"),
-                    "start_line": meta.get("line_start"),
-                    "end_line": meta.get("line_end"),
-                    "score": chunk.get("score"),
-                    "chunk_id": chunk.get("chunk_id"),
-                }
-            )
+            source = {
+                "source_file": meta.get("file_path", "unknown"),
+                "start_line": meta.get("line_start"),
+                "end_line": meta.get("line_end"),
+                "score": chunk.get("score"),
+                "chunk_id": chunk.get("chunk_id"),
+            }
+            if chunk.get("citation"):
+                source["citation"] = chunk["citation"]
+            sources.append(source)
 
         if len(used_chunks) < len(batch.results):
             logger.debug(
@@ -855,15 +954,7 @@ async def ask(
                 f"--- {r.source_file}:{r.start_line}-{r.end_line} "
                 f"(score: {r.score:.3f}) ---\n{r.content}"
             )
-            sources.append(
-                {
-                    "source_file": r.source_file,
-                    "start_line": r.start_line,
-                    "end_line": r.end_line,
-                    "score": r.score,
-                    "chunk_id": r.chunk_id,
-                }
-            )
+            sources.append(_source_from_retrieval_result(r))
 
         context_text = "\n\n".join(context_parts)
 

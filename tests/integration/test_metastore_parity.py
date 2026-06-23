@@ -481,6 +481,12 @@ class TestChunkLinkage:
 
         metadata = await meta_store.get_resolved_chunk_metadata([chunk_id])
         assert chunk_id in metadata
+        assert metadata[chunk_id]["chunk_id"] == chunk_id
+        assert metadata[chunk_id]["chunk_entity_id"] == eid
+        assert metadata[chunk_id]["file_path"] == "src/main.py"
+        assert metadata[chunk_id]["language"] == "python"
+        assert metadata[chunk_id]["start_line"] == 10
+        assert metadata[chunk_id]["end_line"] == 30
         assert metadata[chunk_id]["code.language"] == "python"
         assert metadata[chunk_id]["git.author"] == "alice"
 
@@ -552,7 +558,7 @@ class TestPatchAPI:
             },
         }
 
-        r1 = await meta_store.apply_patch(patch)
+        _r1 = await meta_store.apply_patch(patch)
         r2 = await meta_store.apply_patch(patch)
 
         # Second apply should find duplicate facts and not insert them
@@ -612,7 +618,7 @@ class TestEventLog:
     async def test_get_events_since(self, meta_store):
         """META-PAR-23: get_events with since_event_id filters correctly."""
         e1 = await meta_store.emit_event("A", {"n": 1})
-        e2 = await meta_store.emit_event("B", {"n": 2})
+        _e2 = await meta_store.emit_event("B", {"n": 2})
         _e3 = await meta_store.emit_event("C", {"n": 3})
 
         events = await meta_store.get_events(since_event_id=e1)
