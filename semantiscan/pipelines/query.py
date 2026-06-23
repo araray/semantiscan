@@ -379,6 +379,7 @@ class QueryPipeline:
     def run(
         self,
         query: str,
+        top_k: int | None = None,
         output_format: str = "text",
         where_filter: dict[str, Any] | None = None,
         prompt_template_values: dict[str, Any] | None = None,
@@ -390,6 +391,7 @@ class QueryPipeline:
 
         Args:
             query: The user query.
+            top_k: Number of chunks to retrieve (overrides config).
             output_format: ``"text"`` or ``"json"``.
             where_filter: Optional metadata filters.
             prompt_template_values: Optional template variable dict.
@@ -412,6 +414,7 @@ class QueryPipeline:
             template_vars = {k: str(v) for k, v in prompt_template_values.items()}
 
         rewrite = bool(self.config.llm and self.config.llm.enable_query_rewriting)
+        effective_top_k = top_k if top_k is not None else self.config.retrieval.top_k
 
         try:
             result = ask_sync(
@@ -420,7 +423,7 @@ class QueryPipeline:
                 storage=self._storage,
                 embedder=self._embedder,
                 llm=self._llm,
-                top_k=self.config.retrieval.top_k,
+                top_k=effective_top_k,
                 strategy=self.config.retrieval.strategy,
                 filters=where_filter,
                 rerank=self.config.retrieval.rerank,

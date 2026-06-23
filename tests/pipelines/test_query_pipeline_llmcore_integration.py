@@ -449,6 +449,16 @@ class TestRunMethod:
         assert "auth module handles authentication" in result
 
     @patch("semantiscan.api.ask_sync")
+    def test_run_passes_top_k_override(self, mock_api_ask, minimal_config_dict, mock_llmcore):
+        """run() should forward top_k override to api.ask_sync."""
+        mock_api_ask.return_value = _FakeQueryResult()
+
+        pipeline = QueryPipeline(config=minimal_config_dict, llmcore_instance=mock_llmcore)
+        pipeline.run(query="how does authentication work?", top_k=3)
+
+        assert mock_api_ask.call_args[1]["top_k"] == 3
+
+    @patch("semantiscan.api.ask_sync")
     def test_run_json_output(self, mock_api_ask, minimal_config_dict, mock_llmcore):
         """run() with output_format='json' should return valid JSON."""
         mock_api_ask.return_value = _FakeQueryResult(answer="Test answer")
