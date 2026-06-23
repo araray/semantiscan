@@ -35,7 +35,7 @@ from .bm25 import BM25Index
 from .contextual import enrich_chunks_with_context
 from .cross_collection import cross_collection_retrieve
 from .fusion import reciprocal_rank_fusion
-from .graph_expansion import GraphExpansionConfig, expand_results_with_graph
+from .graph_expansion import GraphExpansionConfig, GraphRuleFilter, expand_results_with_graph
 from .graph_fusion import parallel_graph_fusion
 from .hybrid import HybridRetriever
 from .hyde import HyDERetriever
@@ -81,6 +81,7 @@ __all__ = [
     "enrich_chunks_with_context",
     # Phase 9C: Graph-enhanced retrieval
     "GraphExpansionConfig",
+    "GraphRuleFilter",
     "expand_results_with_graph",
     "parallel_graph_fusion",
     # Phase 13: SOTA pipeline

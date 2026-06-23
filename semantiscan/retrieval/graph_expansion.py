@@ -31,6 +31,7 @@ References:
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -44,6 +45,65 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 # CONFIGURATION
 # =============================================================================
+
+_MISSING = object()
+_RULE_OPS = frozenset(
+    {
+        "eq",
+        "neq",
+        "in",
+        "not_in",
+        "exists",
+        "missing",
+        "contains",
+        "not_contains",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "prefix",
+        "suffix",
+        "regex",
+        "matches",
+    }
+)
+
+
+@dataclass(frozen=True)
+class GraphRuleFilter:
+    """Declarative post-traversal filter for graph neighbors.
+
+    Rules are evaluated against the neighbor dict returned by a graph backend.
+    ``field`` may reference a top-level key (for example ``"entity_type"``),
+    a dotted path (``"properties.language"``), or a key inside the
+    ``properties`` payload (``"language"``).
+    """
+
+    field: str
+    op: str = "eq"
+    value: Any = None
+
+    def __post_init__(self) -> None:
+        op = self.op.strip().lower()
+        if not self.field.strip():
+            raise ValueError("GraphRuleFilter.field must not be empty")
+        if op not in _RULE_OPS:
+            raise ValueError(f"Unsupported graph rule filter op: {self.op!r}")
+        object.__setattr__(self, "field", self.field.strip())
+        object.__setattr__(self, "op", op)
+
+    @classmethod
+    def from_config(cls, value: GraphRuleFilter | dict[str, Any]) -> GraphRuleFilter:
+        """Build a rule from a dataclass instance or config dictionary."""
+        if isinstance(value, GraphRuleFilter):
+            return value
+        if not isinstance(value, dict):
+            raise TypeError("graph rule filters must be dictionaries")
+        return cls(
+            field=str(value.get("field", "")),
+            op=str(value.get("op", "eq")),
+            value=value.get("value"),
+        )
 
 
 @dataclass
@@ -64,6 +124,8 @@ class GraphExpansionConfig:
         graph_score_decay:  Score multiplier per hop (``seed.score × decay^depth``).
         min_confidence:     Minimum edge confidence threshold.
         as_of:              ISO timestamp for temporal filtering (Pattern 5).
+        rule_filters:       Declarative post-traversal filters applied to graph
+                            neighbors before they become retrieval results.
     """
 
     enabled: bool = True
@@ -77,6 +139,7 @@ class GraphExpansionConfig:
     graph_score_decay: float = 0.7
     min_confidence: float = 0.5
     as_of: str | None = None
+    rule_filters: list[GraphRuleFilter] = field(default_factory=list)
 
     @classmethod
     def from_config_dict(cls, cfg: dict[str, Any]) -> GraphExpansionConfig:
@@ -105,6 +168,7 @@ class GraphExpansionConfig:
             ),
             min_confidence=cfg.get("min_confidence", 0.5),
             as_of=cfg.get("as_of"),
+            rule_filters=_parse_rule_filters(cfg.get("rule_filters", cfg.get("rules", []))),
         )
 
 
@@ -194,6 +258,7 @@ async def expand_results_with_graph(
             continue
 
         seeds_processed += 1
+        neighbors = _filter_neighbors_by_rules(neighbors, config.rule_filters)
 
         for neighbor in neighbors:
             neighbor_entity_id = neighbor.get("entity_id", "")
@@ -265,6 +330,127 @@ async def expand_results_with_graph(
     )
 
     return combined
+
+
+def _parse_rule_filters(raw_rules: Any) -> list[GraphRuleFilter]:
+    """Parse graph rule filters from config data."""
+    if raw_rules is None:
+        return []
+    if isinstance(raw_rules, GraphRuleFilter):
+        return [raw_rules]
+    if isinstance(raw_rules, dict):
+        return [GraphRuleFilter.from_config(raw_rules)]
+    if isinstance(raw_rules, list | tuple):
+        return [GraphRuleFilter.from_config(rule) for rule in raw_rules]
+    raise TypeError("graph rule filters must be a dict or list of dicts")
+
+
+def _filter_neighbors_by_rules(
+    neighbors: list[dict[str, Any]],
+    rules: list[GraphRuleFilter],
+) -> list[dict[str, Any]]:
+    """Return neighbors that satisfy every configured graph rule filter."""
+    if not rules:
+        return neighbors
+    return [neighbor for neighbor in neighbors if all(_matches_rule(neighbor, rule) for rule in rules)]
+
+
+def _matches_rule(neighbor: dict[str, Any], rule: GraphRuleFilter) -> bool:
+    actual = _get_rule_field(neighbor, rule.field)
+    expected = rule.value
+
+    if rule.op == "exists":
+        return actual is not _MISSING and actual is not None
+    if rule.op == "missing":
+        return actual is _MISSING or actual is None
+    if actual is _MISSING:
+        return False
+    if rule.op == "eq":
+        return actual == expected
+    if rule.op == "neq":
+        return actual != expected
+    if rule.op == "in":
+        return _value_in_expected(actual, expected)
+    if rule.op == "not_in":
+        return not _value_in_expected(actual, expected)
+    if rule.op == "contains":
+        return _contains(actual, expected)
+    if rule.op == "not_contains":
+        return not _contains(actual, expected)
+    if rule.op in {"gt", "gte", "lt", "lte"}:
+        return _compare(actual, expected, rule.op)
+    if rule.op == "prefix":
+        return isinstance(actual, str) and isinstance(expected, str) and actual.startswith(expected)
+    if rule.op == "suffix":
+        return isinstance(actual, str) and isinstance(expected, str) and actual.endswith(expected)
+    if rule.op in {"regex", "matches"}:
+        if not isinstance(actual, str) or not isinstance(expected, str):
+            return False
+        try:
+            return re.search(expected, actual) is not None
+        except re.error:
+            return False
+    return False
+
+
+def _get_rule_field(neighbor: dict[str, Any], field: str) -> Any:
+    """Resolve a rule field from top-level neighbor data or properties."""
+    if field in neighbor:
+        return neighbor[field]
+
+    value = _deep_get(neighbor, field.split("."))
+    if value is not _MISSING:
+        return value
+
+    properties = neighbor.get("properties")
+    if isinstance(properties, dict):
+        if field in properties:
+            return properties[field]
+        return _deep_get(properties, field.split("."))
+
+    return _MISSING
+
+
+def _deep_get(data: dict[str, Any], parts: list[str]) -> Any:
+    current: Any = data
+    for part in parts:
+        if not isinstance(current, dict) or part not in current:
+            return _MISSING
+        current = current[part]
+    return current
+
+
+def _value_in_expected(actual: Any, expected: Any) -> bool:
+    if not isinstance(expected, list | tuple | set | frozenset):
+        expected = [expected]
+    if isinstance(actual, list | tuple | set | frozenset):
+        return any(item in expected for item in actual)
+    return actual in expected
+
+
+def _contains(actual: Any, expected: Any) -> bool:
+    if isinstance(actual, str):
+        return isinstance(expected, str) and expected in actual
+    if isinstance(actual, dict):
+        return expected in actual or expected in actual.values()
+    if isinstance(actual, list | tuple | set | frozenset):
+        return expected in actual
+    return False
+
+
+def _compare(actual: Any, expected: Any, op: str) -> bool:
+    try:
+        left = float(actual)
+        right = float(expected)
+    except (TypeError, ValueError):
+        return False
+    if op == "gt":
+        return left > right
+    if op == "gte":
+        return left >= right
+    if op == "lt":
+        return left < right
+    return left <= right
 
 
 # =============================================================================

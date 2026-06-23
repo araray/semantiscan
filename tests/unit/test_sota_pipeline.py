@@ -150,6 +150,21 @@ class TestSOTAConfig:
         assert cfg.graph_expansion.max_depth == 4
         assert cfg.graph_expansion.direction == "outgoing"
 
+    def test_from_config_dict_graph_rule_filters(self):
+        """Graph rule filters are preserved through SOTA config parsing."""
+        cfg = SOTAConfig.from_config_dict(
+            {
+                "graph_expansion": {
+                    "rule_filters": [
+                        {"field": "entity_type", "op": "not_in", "value": ["commit"]}
+                    ]
+                }
+            }
+        )
+        assert len(cfg.graph_expansion.rule_filters) == 1
+        assert cfg.graph_expansion.rule_filters[0].field == "entity_type"
+        assert cfg.graph_expansion.rule_filters[0].op == "not_in"
+
 
 # =============================================================================
 # apply_temporal_filter  (T axis)
@@ -474,6 +489,47 @@ class TestSOTARetrieve:
 
         graph_config = mock_expand.call_args.args[2]
         assert graph_config.as_of == "2026-06-01T00:00:00Z"
+
+    @pytest.mark.asyncio
+    async def test_o_axis_preserves_rule_filters(
+        self, mock_storage, mock_embedder, mock_graph_store
+    ):
+        """SOTA O axis passes graph rule filters into graph expansion."""
+        seed = [_make_result("c1", 0.9)]
+        cfg = SOTAConfig.from_config_dict(
+            {
+                "graph_expansion": {
+                    "rule_filters": [
+                        {"field": "entity_type", "op": "not_in", "value": ["commit"]}
+                    ]
+                }
+            }
+        )
+
+        with (
+            patch("semantiscan.retrieval.get_retriever") as mock_factory,
+            patch(
+                "semantiscan.retrieval.sota.expand_results_with_graph",
+                new_callable=AsyncMock,
+            ) as mock_expand,
+        ):
+            mock_ret = AsyncMock()
+            mock_ret.retrieve.return_value = seed
+            mock_factory.return_value = mock_ret
+            mock_expand.return_value = seed
+
+            await sota_retrieve(
+                "q",
+                collection="c",
+                storage=mock_storage,
+                embedder=mock_embedder,
+                graph_store=mock_graph_store,
+                config=cfg,
+            )
+
+        graph_config = mock_expand.call_args.args[2]
+        assert graph_config.rule_filters[0].field == "entity_type"
+        assert graph_config.rule_filters[0].op == "not_in"
 
     @pytest.mark.asyncio
     async def test_o_axis_preserves_explicit_graph_as_of(

@@ -702,6 +702,17 @@ graph_score_decay = 0.7
 # Minimum edge confidence threshold to traverse.
 min_confidence = 0.5
 
+# Optional post-traversal neighbor filters. Rules are ANDed together.
+rule_filters = []
+
+# Rule example:
+# Supported ops: eq, neq, in, not_in, exists, missing, contains,
+# not_contains, gt, gte, lt, lte, prefix, suffix, regex.
+# [[graph.expansion.rule_filters]]
+# field = "entity_type"
+# op = "not_in"
+# value = ["commit"]
+
 
 # -----------------------------------------------------------------------------
 # [memory]  —  Cognitive memory configuration (§8.12, Phase 7C)
