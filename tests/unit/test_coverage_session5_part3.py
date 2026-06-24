@@ -434,13 +434,8 @@ class TestEmbeddingManagerBatchDeeper:
         mgr.config.tokenizer_name = "cl100k_base"
         mgr.config.model_name = "text-embedding-3-small"
 
-        mock_tiktoken = MagicMock()
-        mock_encoding = MagicMock()
-        mock_tiktoken.get_encoding.return_value = mock_encoding
-
-        with patch("semantiscan.core.embedding.manager.tiktoken", mock_tiktoken):
-            mgr._load_tokenizer_if_needed()
-            assert mgr.tokenizer is mock_encoding
+        mgr._load_tokenizer_if_needed()
+        assert mgr.tokenizer is None
 
     def test_load_tokenizer_generic_error(self):
         from semantiscan.core.embedding.manager import EmbeddingManager
@@ -452,13 +447,8 @@ class TestEmbeddingManagerBatchDeeper:
         mgr.config.tokenizer_name = None
         mgr.config.model_name = "test"
 
-        mock_tiktoken = MagicMock()
-        mock_tiktoken.encoding_for_model.side_effect = Exception("generic error")
-        mock_tiktoken.get_encoding.return_value = MagicMock()
-
-        with patch("semantiscan.core.embedding.manager.tiktoken", mock_tiktoken):
-            mgr._load_tokenizer_if_needed()
-            # Should fall back to cl100k_base
+        mgr._load_tokenizer_if_needed()
+        assert mgr.tokenizer is None
 
 
 # ────────────────────────────────────────────────────────────────

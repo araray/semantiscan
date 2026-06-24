@@ -36,7 +36,6 @@ dependencies = [
     "tree-sitter>=0.25.0",
     #"tree-sitter-languages>=1.10.0",
     "langchain-text-splitters>=0.3.0",
-    "tiktoken>=0.5.0",
     "xxhash>=3.4.0",
     "tqdm>=4.66.0",
     "tabulate>=0.9.0",
@@ -172,11 +171,9 @@ doc_web = [
 
 # Domain-adaptive semantic chunking (Level 1 — optional for embedding-based
 # topic-shift detection in semantic_cluster strategy)
-# NOTE: tiktoken is optional for precise token counting; falls back to
-# len(text) // 4 heuristic when not installed.
-doc_chunking = [
-    "tiktoken>=0.7",
-]
+# NOTE: token counting is provided by llmcore.tokens. This extra is retained
+# for compatibility with existing install commands.
+doc_chunking = []
 # For full semantic clustering with topic-shift detection, also install:
 #   pip install sentence-transformers
 # This pulls ~500MB of models and torch — not included as a pip dep.

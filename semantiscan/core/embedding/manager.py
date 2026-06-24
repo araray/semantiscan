@@ -20,7 +20,7 @@ import os
 import time
 from collections.abc import Callable
 
-from llmcore.tokens import EstimateCounter
+from llmcore.tokens import count_tokens
 
 # Import config models (at package level, not config/models)
 from semantiscan.config_models import EmbeddingModelConfig
@@ -61,12 +61,6 @@ except ImportError:
         "Ollama library not installed. Ollama embeddings will not be available. Run 'pip install ollama'"
     )
 
-# Tiktoken (for OpenAI token counting)
-try:
-    import tiktoken
-except ImportError:
-    tiktoken = None
-
 # --- Helper Libraries ---
 try:
     import numpy as np
@@ -87,7 +81,6 @@ except ImportError:
     TaskID = None
 
 logger = logging.getLogger(__name__)
-_estimate_counter = EstimateCounter()
 
 # --- Constants ---
 DEFAULT_OPENAI_BATCH_SIZE_COUNT = 128
@@ -107,7 +100,7 @@ class EmbeddingManager:
         self.model: SentenceTransformer | None = None
         self.openai_client: OpenAI | None = None
         self.ollama_client: ollama.Client | None = None
-        self.tokenizer = None  # For token counting (loaded if needed)
+        self.tokenizer = None  # Deprecated compatibility attribute.
         self._load_model()
 
     async def warm_up(self) -> None:
@@ -202,65 +195,13 @@ class EmbeddingManager:
             )
 
     def _load_tokenizer_if_needed(self):
-        """Loads tokenizer on demand if not already loaded."""
-        # (Logic unchanged)
-        if self.tokenizer:
-            return
-
-        tokenizer_name = self.config.tokenizer_name
-        provider = self.config.provider
-        model_name = self.config.model_name
-
-        if provider == "openai" or tokenizer_name:
-            if tiktoken is None:
-                logger.warning("tiktoken not installed, cannot perform token estimation.")
-                return
-            try:
-                resolved_tokenizer_name = tokenizer_name
-                if not resolved_tokenizer_name and provider == "openai":
-                    try:
-                        encoding = tiktoken.encoding_for_model(model_name)
-                        self.tokenizer = encoding
-                        logger.info(f"Loaded tiktoken tokenizer inferred for model: {model_name}")
-                        return
-                    except KeyError:
-                        logger.warning(
-                            f"No specific tiktoken tokenizer found for model '{model_name}'. Trying 'cl100k_base'."
-                        )
-                        resolved_tokenizer_name = "cl100k_base"
-                    except Exception as e:
-                        logger.error(
-                            f"Error loading tiktoken tokenizer for model '{model_name}': {e}",
-                            exc_info=True,
-                        )
-                        resolved_tokenizer_name = "cl100k_base"
-
-                if resolved_tokenizer_name:
-                    try:
-                        self.tokenizer = tiktoken.get_encoding(resolved_tokenizer_name)
-                        logger.info(f"Loaded tiktoken tokenizer: {resolved_tokenizer_name}")
-                    except Exception as e:
-                        logger.error(
-                            f"Failed to load specified tiktoken tokenizer '{resolved_tokenizer_name}': {e}",
-                            exc_info=True,
-                        )
-                        self.tokenizer = None
-                else:
-                    logger.debug(f"No tokenizer specified or needed for provider '{provider}'.")
-
-            except Exception as e:
-                logger.error(f"Failed to load tiktoken tokenizer: {e}", exc_info=True)
-                self.tokenizer = None
+        """Compatibility no-op; LLMCore owns token counter selection."""
+        return None
 
     def get_token_estimator(self) -> Callable[[str], int]:
-        """Returns a function to estimate tokens, loading tokenizer if needed."""
-        # (Logic unchanged)
-        self._load_tokenizer_if_needed()
-        if self.tokenizer:
-            return lambda text: len(self.tokenizer.encode(text, disallowed_special=()))
-        else:
-            logger.debug("Using LLMCore fallback token estimator.")
-            return _estimate_counter.count
+        """Return a token counter backed by LLMCore."""
+        model_name = getattr(self.config, "model_name", None)
+        return lambda text: count_tokens(text, model=model_name)
 
     def get_embedding(self, text: str) -> list[float]:
         """
@@ -448,19 +389,20 @@ class EmbeddingManager:
         elif self.openai_client:
             if not self.openai_client:
                 raise RuntimeError("OpenAI client not loaded.")
-            self._load_tokenizer_if_needed()
             token_estimator = self.get_token_estimator()
             max_req_tokens = self.config.max_request_tokens or DEFAULT_OPENAI_MAX_TOKENS
-            use_token_limit = (self.tokenizer is not None) and max_req_tokens > 0
+            use_token_limit = max_req_tokens > 0
 
             logger.info(f"Generating OpenAI embeddings for {len(texts_to_process)} texts.")
             if use_token_limit:
                 logger.info(
-                    f"Using token-aware batching for API calls with limit: {max_req_tokens} tokens per request."
+                    "Using LLMCore token-aware batching for API calls with "
+                    f"limit: {max_req_tokens} tokens per request."
                 )
             else:
                 logger.info(
-                    f"Using count-based batching for API calls (size: {DEFAULT_OPENAI_BATCH_SIZE_COUNT}) - tiktoken unavailable/disabled or limit not set."
+                    "Using count-based batching for API calls "
+                    f"(size: {DEFAULT_OPENAI_BATCH_SIZE_COUNT}); token limit not set."
                 )
 
             current_batch_texts: list[str] = []

@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from llmcore.tokens import EstimateCounter
+from llmcore.tokens import count_tokens
 
 from ..errors import MCPToolError, collection_not_found
 from ..pagination import paginate
@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from ...api import SemantiscanAPI
 
 logger = logging.getLogger(__name__)
-_estimate_counter = EstimateCounter()
 
 
 def register_retrieval_tools(
@@ -178,7 +177,7 @@ def register_retrieval_tools(
         )
         return {
             "context": context,
-            "estimated_tokens": _estimate_counter.count(context),
+            "estimated_tokens": count_tokens(context),
             "collection": collection,
         }
 

@@ -23,10 +23,8 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
-from llmcore.tokens import EstimateCounter
+from llmcore.tokens import count_tokens
 from pydantic import BaseModel, Field
-
-_estimate_counter = EstimateCounter()
 
 # =========================================================================
 # Chunk — generic chunk (Pydantic)
@@ -212,8 +210,8 @@ class ProcessedChunk:
 
     @property
     def token_estimate(self) -> int:
-        """Estimate token count using LLMCore's fallback estimator."""
-        return _estimate_counter.count(self.content)
+        """Count tokens using LLMCore's shared primitive."""
+        return count_tokens(self.content)
 
     @property
     def line_count(self) -> int:

@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from llmcore.tokens import EstimateCounter
+from llmcore.tokens import count_tokens
 
 # Lazy import tree-sitter to allow graceful fallback
 TSL_AVAILABLE = False
@@ -47,7 +47,6 @@ except ImportError:
 from semantiscan.models.chunks import Chunk
 
 logger = logging.getLogger(__name__)
-_estimate_counter = EstimateCounter()
 
 
 # =============================================================================
@@ -886,8 +885,8 @@ class TreeSitterChunker:
     # -------------------------------------------------------------------------
 
     def _estimate_tokens(self, text: str) -> int:
-        """Estimate token count using LLMCore's fallback estimator."""
-        return _estimate_counter.count(text)
+        """Count tokens using LLMCore's shared primitive."""
+        return count_tokens(text)
 
     def _generate_chunk_id(
         self,

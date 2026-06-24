@@ -10,10 +10,9 @@ import json
 import logging
 from typing import Any
 
-from llmcore.tokens import EstimateCounter
+from llmcore.tokens import count_tokens
 
 logger = logging.getLogger(__name__)
-_estimate_counter = EstimateCounter()
 
 
 def format_retrieved_context(
@@ -286,7 +285,7 @@ def truncate_context_to_token_limit(
         try:
             block_tokens = token_estimator(block)
         except Exception:
-            block_tokens = _estimate_counter.count(block)
+            block_tokens = count_tokens(block)
 
         if current_tokens + block_tokens > available and used_chunks:
             # Would exceed limit and we already have at least one chunk

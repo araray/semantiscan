@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from llmcore.tokens import EstimateCounter
+from llmcore.tokens import count_tokens
 
 from ..chunking import ChunkerProtocol, detect_language, get_chunker
 from ..metastore.pid import pid_generator
@@ -27,7 +27,6 @@ from ..models.collections import IndexStats
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
 
 logger = logging.getLogger(__name__)
-_estimate_counter = EstimateCounter()
 
 
 # ======================================================================
@@ -36,8 +35,8 @@ _estimate_counter = EstimateCounter()
 
 
 def _estimate_tokens(text: str) -> int:
-    """Estimate token count using LLMCore's fallback estimator."""
-    return _estimate_counter.count(text)
+    """Count tokens using LLMCore's shared primitive."""
+    return count_tokens(text)
 
 
 def _get_embedding_max_tokens(config: dict[str, Any]) -> int:

@@ -242,9 +242,9 @@ class TestEmbeddingManagerInit:
 
 
 class TestEmbeddingManagerTokenizer:
-    """Cover tokenizer loading paths."""
+    """Cover token estimator compatibility paths."""
 
-    def test_load_tokenizer_no_tiktoken(self):
+    def test_load_tokenizer_is_noop(self):
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         mgr = EmbeddingManager.__new__(EmbeddingManager)
@@ -254,11 +254,10 @@ class TestEmbeddingManagerTokenizer:
         mgr.config.tokenizer_name = None
         mgr.config.model_name = "text-embedding-3-small"
 
-        with patch("semantiscan.core.embedding.manager.tiktoken", None):
-            mgr._load_tokenizer_if_needed()
-            assert mgr.tokenizer is None
+        mgr._load_tokenizer_if_needed()
+        assert mgr.tokenizer is None
 
-    def test_load_tokenizer_tiktoken_success(self):
+    def test_load_tokenizer_does_not_load_local_tokenizer(self):
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         mgr = EmbeddingManager.__new__(EmbeddingManager)
@@ -268,55 +267,48 @@ class TestEmbeddingManagerTokenizer:
         mgr.config.tokenizer_name = None
         mgr.config.model_name = "text-embedding-3-small"
 
-        mock_tiktoken = MagicMock()
-        mock_encoding = MagicMock()
-        mock_tiktoken.encoding_for_model.return_value = mock_encoding
+        mgr._load_tokenizer_if_needed()
+        assert mgr.tokenizer is None
 
-        with patch("semantiscan.core.embedding.manager.tiktoken", mock_tiktoken):
-            mgr._load_tokenizer_if_needed()
-            assert mgr.tokenizer is mock_encoding
-
-    def test_load_tokenizer_tiktoken_key_error_fallback(self):
+    def test_load_tokenizer_ignores_legacy_name(self):
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         mgr = EmbeddingManager.__new__(EmbeddingManager)
         mgr.tokenizer = None
         mgr.config = MagicMock()
         mgr.config.provider = "openai"
-        mgr.config.tokenizer_name = None
+        mgr.config.tokenizer_name = "cl100k_base"
         mgr.config.model_name = "unknown-model"
 
-        mock_tiktoken = MagicMock()
-        mock_tiktoken.encoding_for_model.side_effect = KeyError("not found")
-        mock_fallback = MagicMock()
-        mock_tiktoken.get_encoding.return_value = mock_fallback
-
-        with patch("semantiscan.core.embedding.manager.tiktoken", mock_tiktoken):
-            mgr._load_tokenizer_if_needed()
-            assert mgr.tokenizer is mock_fallback
+        mgr._load_tokenizer_if_needed()
+        assert mgr.tokenizer is None
 
     def test_load_tokenizer_already_loaded(self):
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         mgr = EmbeddingManager.__new__(EmbeddingManager)
-        mgr.tokenizer = MagicMock()
+        tokenizer = MagicMock()
+        mgr.tokenizer = tokenizer
         mgr._load_tokenizer_if_needed()
-        # Shouldn't change
+        assert mgr.tokenizer is tokenizer
 
-    def test_get_token_estimator_with_tokenizer(self):
+    def test_get_token_estimator_uses_llmcore_with_model(self):
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         mgr = EmbeddingManager.__new__(EmbeddingManager)
-        mock_tok = MagicMock()
-        mock_tok.encode.return_value = [1, 2, 3]
-        mgr.tokenizer = mock_tok
+        mgr.tokenizer = MagicMock()
         mgr.config = MagicMock()
         mgr.config.provider = "openai"
         mgr.config.tokenizer_name = None
-        estimator = mgr.get_token_estimator()
-        assert estimator("hello") == 3
+        mgr.config.model_name = "text-embedding-3-small"
 
-    def test_get_token_estimator_fallback(self):
+        with patch("semantiscan.core.embedding.manager.count_tokens", return_value=3) as mock_count:
+            estimator = mgr.get_token_estimator()
+            assert estimator("hello") == 3
+
+        mock_count.assert_called_once_with("hello", model="text-embedding-3-small")
+
+    def test_get_token_estimator_uses_llmcore_without_model(self):
         from semantiscan.core.embedding.manager import EmbeddingManager
 
         mgr = EmbeddingManager.__new__(EmbeddingManager)
@@ -324,11 +316,13 @@ class TestEmbeddingManagerTokenizer:
         mgr.config = MagicMock()
         mgr.config.provider = "other"
         mgr.config.tokenizer_name = None
+        mgr.config.model_name = None
 
-        with patch("semantiscan.core.embedding.manager.tiktoken", None):
+        with patch("semantiscan.core.embedding.manager.count_tokens", return_value=4) as mock_count:
             estimator = mgr.get_token_estimator()
-            # Fallback: len(text) // 4
-            assert estimator("hello world 1234") == max(1, len("hello world 1234") // 4)
+            assert estimator("hello world 1234") == 4
+
+        mock_count.assert_called_once_with("hello world 1234", model=None)
 
 
 class TestEmbeddingManagerGetEmbedding:

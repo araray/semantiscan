@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from llmcore.tokens import count_tokens
 
 
 def load_module(module_path: str, module_name: str):
@@ -277,16 +278,15 @@ class TestTokenEstimation:
     def test_short_text(self):
         """Test short text token estimation."""
         chunker = self.TreeSitterChunker()
-        # 12 chars -> ~3 tokens
-        assert chunker._estimate_tokens("hello world!") == 3
+        text = "hello world!"
+        assert chunker._estimate_tokens(text) == count_tokens(text)
 
     def test_code_text(self):
         """Test code token estimation."""
         chunker = self.TreeSitterChunker()
         code = "def function_name(param1, param2):"  # 35 chars
-        # LLMCore fallback uses ceiling division (35 / 4 -> 9).
         result = chunker._estimate_tokens(code)
-        assert result == 9
+        assert result == count_tokens(code)
 
 
 class TestChunkIdGeneration:

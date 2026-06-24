@@ -26,10 +26,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from llmcore.tokens import EstimateCounter
+from llmcore.tokens import count_tokens
 
 from semantiscan.ingestion.models import Block, BlockType, DocumentIR
-from semantiscan.ingestion.normalize import NormalizationResult
 from semantiscan.models.chunks import ChunkMetadata, ContentType, RichChunk
 
 logger = logging.getLogger(__name__)
@@ -39,23 +38,11 @@ logger = logging.getLogger(__name__)
 # TOKEN ESTIMATION
 # =============================================================================
 
-# Try to import tiktoken for precise token counting; fall back to char-based.
-_tiktoken_enc = None
-_estimate_counter = EstimateCounter()
-
-try:
-    import tiktoken as _tiktoken_mod  # noqa: F401
-
-    _tiktoken_enc = _tiktoken_mod.get_encoding("cl100k_base")
-except Exception:
-    pass
-
-
 def estimate_tokens(text: str) -> int:
     """Estimate the token count for *text*.
 
-    Uses tiktoken's ``cl100k_base`` encoding when available, otherwise
-    falls back to LLMCore's character estimator.
+    Delegates to LLMCore's shared token primitive, which uses tokenizer-backed
+    counting when available and a deterministic estimate otherwise.
 
     Args:
         text: The text to measure.
@@ -63,11 +50,7 @@ def estimate_tokens(text: str) -> int:
     Returns:
         Estimated number of tokens.
     """
-    if not text:
-        return 0
-    if _tiktoken_enc is not None:
-        return len(_tiktoken_enc.encode(text))
-    return _estimate_counter.count(text)
+    return count_tokens(text)
 
 
 # =============================================================================

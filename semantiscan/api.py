@@ -39,7 +39,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from llmcore.tokens import EstimateCounter
+from llmcore.tokens import count_tokens
 
 from .events import EventType, emit
 from .exceptions import (
@@ -57,7 +57,6 @@ from .protocols import (
 )
 
 logger = logging.getLogger(__name__)
-_estimate_counter = EstimateCounter()
 
 
 # =============================================================================
@@ -939,7 +938,7 @@ async def ask(
 
         else:
             def _estimate_tokens(text: str) -> int:
-                return _estimate_counter.count(text)
+                return count_tokens(text)
 
         used_chunks, context_text = truncate_context_to_token_limit(
             chunks_with_metadata=_chunk_dicts,
