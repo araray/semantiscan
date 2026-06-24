@@ -15,6 +15,7 @@ Commands::
     semantiscan meta traverse <ENTITY_KEY> --depth 2  # Multi-hop traversal
     semantiscan meta apply-patch <file.json>          # Apply metadata patch
     semantiscan meta export-patch --run <RUN_ID>      # Export patch
+    semantiscan meta events --federated               # Export P-01 event envelope
     semantiscan meta stats                            # MetaStore statistics
     semantiscan meta entity <ENTITY_KEY>              # Show entity details
 
@@ -35,9 +36,9 @@ from typing import Any
 
 import click
 
-logger = logging.getLogger(__name__)
-
 from semantiscan.cli.error_handler import exit_code_for_exception
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # HELPERS
@@ -200,7 +201,64 @@ async def _meta_stats(ctx):
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
-        raise SystemExit(exit_code_for_exception(e))
+        raise SystemExit(exit_code_for_exception(e)) from e
+
+
+# =============================================================================
+# meta events
+# =============================================================================
+
+
+@meta_group.command("events")
+@click.option("--event-type", default=None, help="Filter by MetaStore event type.")
+@click.option("--since-event-id", type=int, default=None, help="Return events after this ID.")
+@click.option("--limit", type=int, default=100, show_default=True, help="Maximum events to return.")
+@click.option("--federated", is_flag=True, help="Emit P-01 federated event envelopes.")
+@click.pass_obj
+def meta_events(ctx, event_type, since_event_id, limit, federated):
+    """Show MetaStore event-log records."""
+    asyncio.run(_meta_events(ctx, event_type, since_event_id, limit, federated))
+
+
+async def _meta_events(ctx, event_type, since_event_id, limit, federated):
+    console = ctx.console
+    try:
+        store = await _get_meta_store(ctx)
+        try:
+            events = await store.get_events(
+                event_type=event_type,
+                since_event_id=since_event_id,
+                limit=limit,
+            )
+            if federated:
+                from semantiscan.federation import federate_metastore_events
+
+                output = [event.to_dict() for event in federate_metastore_events(events)]
+            else:
+                output = events
+
+            if ctx.json_output:
+                click.echo(json.dumps(output, indent=2, default=str))
+                return
+
+            if not output:
+                console.print("[dim]No MetaStore events found[/dim]")
+                return
+
+            title = "Federated MetaStore Events" if federated else "MetaStore Events"
+            console.print(f"[bold]{title}[/bold]")
+            for event in output:
+                event_id = event.get("event_id", "?")
+                event_type_value = event.get("event_type", "?")
+                created_at = event.get("created_at") or event.get("timestamp") or "?"
+                run_id = event.get("run_id") or event.get("execution_id") or "-"
+                console.print(f"  {event_id}: {event_type_value} run={run_id} at={created_at}")
+        finally:
+            await store.close()
+
+    except Exception as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(exit_code_for_exception(e)) from e
 
 
 # =============================================================================
