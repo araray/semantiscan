@@ -22,9 +22,10 @@ from dataclasses import dataclass, field
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from semantiscan.config_models import AppConfig
-from semantiscan.pipelines.query import QueryPipeline
+from semantiscan.pipelines.query import QueryPipeline, _ChatOnlyLLM
 
 # ==============================================================================
 # Mock LLMCore Implementation
@@ -286,7 +287,7 @@ class TestQueryPipelineConstructor:
         """Test that constructor validates configuration."""
         invalid_config = {"database": {}}
 
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             QueryPipeline(config=invalid_config, llmcore_instance=mock_llmcore)
 
 
@@ -339,6 +340,54 @@ class TestRetrieveMethod:
         assert len(chunks) == 1
         assert chunks[0].content == "auth code"
         assert chunks[0].score == 0.95
+
+    @patch("semantiscan.api.retrieve_sync")
+    def test_retrieve_preserves_typed_citation(
+        self,
+        mock_api_retrieve,
+        minimal_config_dict,
+        mock_llmcore,
+    ):
+        """Legacy RetrievedChunk carries canonical citation dictionaries."""
+
+        class FakeCitation:
+            def to_dict(self):
+                return {
+                    "source": "src/auth.py",
+                    "source_file": "src/auth.py",
+                    "start_line": 7,
+                    "end_line": 11,
+                    "chunk_pid": "pid:chunk-auth",
+                    "chunk_entity_id": "entity-auth",
+                }
+
+        class CitedResult:
+            content = "auth code"
+            score = 0.95
+            metadata = {"file_path": "legacy.py", "start_line": 1, "end_line": 2}
+            source_file = "src/auth.py"
+            start_line = 7
+            end_line = 11
+
+            def to_citation(self):
+                return FakeCitation()
+
+        mock_api_retrieve.return_value = _FakeBatch(results=[CitedResult()])
+
+        pipeline = QueryPipeline(config=minimal_config_dict, llmcore_instance=mock_llmcore)
+        chunks = pipeline.retrieve("how does auth work?")
+
+        assert chunks[0].file_path == "src/auth.py"
+        assert chunks[0].start_line == 7
+        assert chunks[0].end_line == 11
+        assert chunks[0].citation == {
+            "source": "src/auth.py",
+            "source_file": "src/auth.py",
+            "start_line": 7,
+            "end_line": 11,
+            "chunk_pid": "pid:chunk-auth",
+            "chunk_entity_id": "entity-auth",
+        }
 
     @patch("semantiscan.api.retrieve_sync")
     def test_retrieve_passes_top_k(self, mock_api_retrieve, minimal_config_dict, mock_llmcore):
@@ -398,6 +447,16 @@ class TestRunMethod:
         assert mock_api_ask.called
         assert result is not None
         assert "auth module handles authentication" in result
+
+    @patch("semantiscan.api.ask_sync")
+    def test_run_passes_top_k_override(self, mock_api_ask, minimal_config_dict, mock_llmcore):
+        """run() should forward top_k override to api.ask_sync."""
+        mock_api_ask.return_value = _FakeQueryResult()
+
+        pipeline = QueryPipeline(config=minimal_config_dict, llmcore_instance=mock_llmcore)
+        pipeline.run(query="how does authentication work?", top_k=3)
+
+        assert mock_api_ask.call_args[1]["top_k"] == 3
 
     @patch("semantiscan.api.ask_sync")
     def test_run_json_output(self, mock_api_ask, minimal_config_dict, mock_llmcore):
@@ -476,8 +535,8 @@ class TestExternalRAGPattern:
     ):
         """The shim delegates to api.ask_sync which calls llm.chat(enable_rag=False).
 
-        The shim itself doesn't need to enforce this — api.ask() does.
-        This test verifies the delegation chain is intact.
+        The query shim also wraps llmcore with an adapter that enforces this
+        contract when the normal adapter factory is unavailable.
         """
         mock_api_ask.return_value = _FakeQueryResult()
 
@@ -490,3 +549,13 @@ class TestExternalRAGPattern:
         call_kwargs = mock_api_ask.call_args[1]
         assert "llm" in call_kwargs
         assert call_kwargs["llm"] is not None
+
+    @pytest.mark.asyncio
+    async def test_fallback_chat_adapter_overrides_enable_rag_true(self):
+        """The config fallback adapter must not pass enable_rag=True to llmcore."""
+        llmcore = MockLLMCore()
+        adapter = _ChatOnlyLLM(llmcore)
+
+        await adapter.chat("test query", enable_rag=True)
+
+        assert llmcore.chat_calls[-1]["enable_rag"] is False

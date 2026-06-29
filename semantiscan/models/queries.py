@@ -28,7 +28,7 @@ References:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field
 # ---------------------------------------------------------------------------
 
 
-class RetrievalMethod(str, Enum):
+class RetrievalMethod(StrEnum):
     """Retrieval strategy used to find a result.
 
     Members double as the canonical string values stored in
@@ -68,65 +68,166 @@ class Citation:
     cite file/line provenance without a graph metadata plane.
     """
 
-    chunk_id: str
-    source_file: str = "unknown"
-    start_line: int = 0
-    end_line: int = 0
-    score: float = 0.0
+    source: str | None = None
+    start_line: int | None = None
+    end_line: int | None = None
+    chunk_id: str | None = None
     document_id: str | None = None
     uri: str | None = None
-    metastore_entity_id: str | None = None
-    metastore_pid: str | None = None
+    chunk_pid: str | None = None
+    chunk_entity_id: str | None = None
+    file_entity_id: str | None = None
+    repo_entity_id: str | None = None
     run_id: str | None = None
+    valid_from: str | None = None
+    valid_to: str | None = None
+    confidence: float | None = None
+    namespace: str | None = None
     provenance: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_retrieval_result(cls, result: RetrievalResult) -> Citation:
+    def from_retrieval_result(cls, result: RetrievalResult) -> Citation | None:
         """Build a citation from a retrieval result's canonical metadata."""
-        metadata = result.metadata
+        if result.citation is not None:
+            return result.citation
+        return cls.from_metadata(
+            result.metadata,
+            chunk_id=result.chunk_id,
+            score=result.score,
+            strategy=result.strategy,
+        )
+
+    @classmethod
+    def from_metadata(
+        cls,
+        metadata: dict[str, Any],
+        *,
+        chunk_id: str | None = None,
+        score: float | None = None,
+        strategy: str | None = None,
+    ) -> Citation | None:
+        """Build a citation from legacy metadata keys when any are present."""
         provenance = metadata.get("provenance")
         if not isinstance(provenance, dict):
             provenance = {}
 
-        return cls(
-            chunk_id=result.chunk_id,
-            source_file=result.source_file,
-            start_line=result.start_line,
-            end_line=result.end_line,
-            score=result.score,
-            document_id=_first_metadata(metadata, "document_id", "doc_id", "repo_name"),
-            uri=_first_metadata(metadata, "uri", "url"),
-            metastore_entity_id=_first_metadata(
+        source = _first_metadata(metadata, "file_path", "source_file", "source", "path", "uri", "url")
+        start_line = _optional_int(metadata.get("start_line"))
+        end_line = _optional_int(metadata.get("end_line"))
+        citation_values = {
+            "source": source,
+            "start_line": start_line,
+            "end_line": end_line,
+            "chunk_id": chunk_id or _first_metadata(metadata, "chunk_id", "id"),
+            "document_id": _first_metadata(metadata, "document_id", "doc_id", "repo_name"),
+            "uri": _first_metadata(metadata, "uri", "url"),
+            "chunk_pid": _first_metadata(metadata, "chunk_pid", "pid", "metastore_pid"),
+            "chunk_entity_id": _first_metadata(
                 metadata,
                 "chunk_entity_id",
                 "entity_id",
                 "metastore_entity_id",
             ),
-            metastore_pid=_first_metadata(metadata, "chunk_pid", "pid", "metastore_pid"),
-            run_id=_first_metadata(metadata, "run_id", "source_run"),
+            "file_entity_id": _first_metadata(metadata, "file_entity_id"),
+            "repo_entity_id": _first_metadata(metadata, "repo_entity_id"),
+            "run_id": _first_metadata(metadata, "run_id", "source_run"),
+            "valid_from": _first_metadata(metadata, "valid_from"),
+            "valid_to": _first_metadata(metadata, "valid_to"),
+            "confidence": _optional_float(metadata.get("confidence", score)),
+            "namespace": _first_metadata(metadata, "namespace"),
+        }
+        provenance_fields = {
+            key: value
+            for key, value in citation_values.items()
+            if key not in {"chunk_id", "confidence"} and value is not None
+        }
+
+        if not provenance_fields and not provenance:
+            return None
+
+        return cls(
+            **citation_values,
             provenance=provenance,
             metadata={
-                "strategy": result.strategy,
-                "language": result.language,
-                "chunk_type": result.chunk_type,
-                "symbol_name": result.symbol_name,
+                key: value
+                for key, value in {
+                    "strategy": strategy,
+                    "language": metadata.get("language"),
+                    "chunk_type": metadata.get("chunk_type"),
+                    "symbol_name": metadata.get("symbol_name"),
+                }.items()
+                if value is not None
             },
         )
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> Citation | None:
+        """Deserialize an optional citation dictionary."""
+        if not data:
+            return None
+        return cls(
+            source=data.get("source", data.get("source_file")),
+            start_line=_optional_int(data.get("start_line")),
+            end_line=_optional_int(data.get("end_line")),
+            chunk_id=data.get("chunk_id"),
+            document_id=data.get("document_id"),
+            uri=data.get("uri"),
+            chunk_pid=data.get("chunk_pid", data.get("metastore_pid")),
+            chunk_entity_id=data.get("chunk_entity_id", data.get("metastore_entity_id")),
+            file_entity_id=data.get("file_entity_id"),
+            repo_entity_id=data.get("repo_entity_id"),
+            run_id=data.get("run_id"),
+            valid_from=data.get("valid_from"),
+            valid_to=data.get("valid_to"),
+            confidence=_optional_float(data.get("confidence", data.get("score"))),
+            namespace=data.get("namespace"),
+            provenance=data.get("provenance", {}) if isinstance(data.get("provenance"), dict) else {},
+            metadata=data.get("metadata", {}) if isinstance(data.get("metadata"), dict) else {},
+        )
+
+    @property
+    def source_file(self) -> str:
+        """Backward-compatible source label for older consumers."""
+        return self.source or "unknown"
+
+    @property
+    def metastore_entity_id(self) -> str | None:
+        """Alias for llmcore's older adapter naming."""
+        return self.chunk_entity_id
+
+    @property
+    def metastore_pid(self) -> str | None:
+        """Alias for llmcore's older adapter naming."""
+        return self.chunk_pid
+
+    @property
+    def score(self) -> float:
+        """Backward-compatible alias for older citation consumers."""
+        return self.confidence or 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-compatible dictionary."""
         return {
-            "chunk_id": self.chunk_id,
+            "source": self.source,
             "source_file": self.source_file,
             "start_line": self.start_line,
             "end_line": self.end_line,
-            "score": self.score,
+            "chunk_id": self.chunk_id,
             "document_id": self.document_id,
             "uri": self.uri,
+            "chunk_pid": self.chunk_pid,
+            "chunk_entity_id": self.chunk_entity_id,
+            "file_entity_id": self.file_entity_id,
+            "repo_entity_id": self.repo_entity_id,
             "metastore_entity_id": self.metastore_entity_id,
             "metastore_pid": self.metastore_pid,
             "run_id": self.run_id,
+            "valid_from": self.valid_from,
+            "valid_to": self.valid_to,
+            "confidence": self.confidence,
+            "score": self.score,
+            "namespace": self.namespace,
             "provenance": dict(self.provenance),
             "metadata": dict(self.metadata),
         }
@@ -139,6 +240,24 @@ def _first_metadata(metadata: dict[str, Any], *keys: str) -> str | None:
         if value is not None and value != "":
             return str(value)
     return None
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 @dataclass
@@ -173,6 +292,7 @@ class RetrievalResult:
     bm25_score: float | None = None
     rerank_score: float | None = None
     explanation: str | None = None
+    citation: Citation | None = None
 
     # -- Serialization -------------------------------------------------------
 
@@ -198,6 +318,8 @@ class RetrievalResult:
             d["rerank_score"] = self.rerank_score
         if self.explanation is not None:
             d["explanation"] = self.explanation
+        if self.citation is not None:
+            d["citation"] = self.citation.to_dict()
         return d
 
     @classmethod
@@ -223,6 +345,7 @@ class RetrievalResult:
             bm25_score=data.get("bm25_score"),
             rerank_score=data.get("rerank_score"),
             explanation=data.get("explanation"),
+            citation=Citation.from_dict(data.get("citation")),
         )
 
     @classmethod
@@ -259,6 +382,13 @@ class RetrievalResult:
             metadata=raw.get("metadata", {}),
             strategy=method,
             distance=distance,
+            citation=Citation.from_dict(raw.get("citation"))
+            or Citation.from_metadata(
+                raw.get("metadata", {}),
+                chunk_id=raw.get("chunk_id", raw.get("id", "")),
+                score=score,
+                strategy=method,
+            ),
         )
 
     # -- Context formatting ---------------------------------------------------
@@ -289,14 +419,9 @@ class RetrievalResult:
         parts.append(self.content)
         return "\n".join(parts)
 
-    def to_citation(self) -> Citation:
+    def to_citation(self) -> Citation | None:
         """Return a typed citation for this retrieval result."""
         return Citation.from_retrieval_result(self)
-
-    @property
-    def citation(self) -> Citation:
-        """Typed source attribution for this retrieval result."""
-        return self.to_citation()
 
     # -- Metadata property shortcuts ------------------------------------------
 
@@ -307,17 +432,23 @@ class RetrievalResult:
         All chunking strategies store the file path under the ``file_path``
         metadata key.  Legacy data may use ``source_file``, so both are tried.
         """
+        if self.citation is not None and self.citation.source:
+            return self.citation.source
         return self.metadata.get("file_path", self.metadata.get("source_file", "unknown"))
 
     @property
     def start_line(self) -> int:
         """Shortcut to metadata['start_line'] or 0."""
-        return int(self.metadata.get("start_line", 0))
+        if self.citation is not None and self.citation.start_line is not None:
+            return self.citation.start_line
+        return _optional_int(self.metadata.get("start_line")) or 0
 
     @property
     def end_line(self) -> int:
         """Shortcut to metadata['end_line'] or 0."""
-        return int(self.metadata.get("end_line", 0))
+        if self.citation is not None and self.citation.end_line is not None:
+            return self.citation.end_line
+        return _optional_int(self.metadata.get("end_line")) or 0
 
     @property
     def language(self) -> str:
@@ -627,6 +758,11 @@ class RetrievedChunk(BaseModel):
     repo_name: str | None = Field(default=None, description="Repository name if available")
 
     commit_hash: str | None = Field(default=None, description="Git commit hash if available")
+
+    citation: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional typed source citation preserved from canonical retrieval results",
+    )
 
     def to_context_string(self, include_source_info: bool = True) -> str:
         """

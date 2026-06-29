@@ -18,6 +18,7 @@ P0-1 consolidation (v0.27.0): Reduced from 916 LOC to ~120 LOC shim.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import warnings
 from typing import Any
@@ -53,6 +54,13 @@ class _ConfigEmbedder:
             self._dim = len(vecs[0])
         return vecs
 
+    async def warm_up(self) -> None:
+        warm_up = getattr(self._manager, "warm_up", None)
+        if callable(warm_up):
+            result = warm_up()
+            if inspect.isawaitable(result):
+                await result
+
     @property
     def dimension(self) -> int:
         if self._dim is not None:
@@ -87,7 +95,7 @@ class _ChatOnlyLLM:
             message,
             system_message=system,
             session_id=session_id,
-            enable_rag=enable_rag,
+            enable_rag=False,
             save_session=save_session,
             stream=stream,
             **kwargs,
@@ -154,17 +162,58 @@ def _result_to_chunk(result: Any) -> RetrievedChunk:
     # Guard against non-dict metadata (e.g. MagicMock in tests).
     if not isinstance(meta, dict):
         meta = {}
+    citation = _citation_dict(result)
     return RetrievedChunk(
         content=result.content,
-        file_path=meta.get("file_path", meta.get("source_file", "unknown")),
-        start_line=int(meta.get("start_line", meta.get("line_start", 0))),
-        end_line=int(meta.get("end_line", meta.get("line_end", 0))),
+        file_path=str(
+            getattr(result, "source_file", None)
+            or meta.get("file_path", meta.get("source_file", "unknown"))
+        ),
+        start_line=_safe_int(
+            getattr(result, "start_line", None),
+            meta.get("start_line", meta.get("line_start", 0)),
+        ),
+        end_line=_safe_int(
+            getattr(result, "end_line", None),
+            meta.get("end_line", meta.get("line_end", 0)),
+        ),
         score=result.score,
         chunk_type=meta.get("chunk_type"),
         language=meta.get("language"),
         repo_name=meta.get("repo_name"),
         commit_hash=meta.get("commit_hash"),
+        citation=citation,
     )
+
+
+def _citation_dict(result: Any) -> dict[str, Any] | None:
+    """Return a JSON-safe citation dictionary from a canonical retrieval result."""
+    citation = None
+    to_citation = getattr(result, "to_citation", None)
+    if callable(to_citation):
+        citation = to_citation()
+    if citation is None:
+        citation = getattr(result, "citation", None)
+
+    if citation is None:
+        return None
+    if isinstance(citation, dict):
+        return dict(citation)
+
+    to_dict = getattr(citation, "to_dict", None)
+    if callable(to_dict):
+        data = to_dict()
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _safe_int(primary: Any, fallback: Any = 0) -> int:
+    value = primary if primary not in (None, "") else fallback
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _sources_from_query_result(result: Any) -> list[dict[str, Any]]:
@@ -330,6 +379,7 @@ class QueryPipeline:
     def run(
         self,
         query: str,
+        top_k: int | None = None,
         output_format: str = "text",
         where_filter: dict[str, Any] | None = None,
         prompt_template_values: dict[str, Any] | None = None,
@@ -341,6 +391,7 @@ class QueryPipeline:
 
         Args:
             query: The user query.
+            top_k: Number of chunks to retrieve (overrides config).
             output_format: ``"text"`` or ``"json"``.
             where_filter: Optional metadata filters.
             prompt_template_values: Optional template variable dict.
@@ -363,6 +414,7 @@ class QueryPipeline:
             template_vars = {k: str(v) for k, v in prompt_template_values.items()}
 
         rewrite = bool(self.config.llm and self.config.llm.enable_query_rewriting)
+        effective_top_k = top_k if top_k is not None else self.config.retrieval.top_k
 
         try:
             result = ask_sync(
@@ -371,7 +423,7 @@ class QueryPipeline:
                 storage=self._storage,
                 embedder=self._embedder,
                 llm=self._llm,
-                top_k=self.config.retrieval.top_k,
+                top_k=effective_top_k,
                 strategy=self.config.retrieval.strategy,
                 filters=where_filter,
                 rerank=self.config.retrieval.rerank,

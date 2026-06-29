@@ -17,11 +17,8 @@ References:
 
 from __future__ import annotations
 
-import asyncio
-import os
 from pathlib import Path
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -241,12 +238,14 @@ class TestGraphExpansionAppConfig:
 
         cfg = GraphExpansionAppConfig()
         assert cfg.max_seed_chunks == 5
+        assert cfg.expansion_rounds == 1
         assert cfg.max_depth == 2
         assert cfg.max_graph_results == 10
         assert cfg.graph_score_decay == 0.7
         assert cfg.min_confidence == 0.5
         assert cfg.direction == "both"
         assert cfg.edge_types == ["DEFINES", "CALLS", "IMPORTS", "CONTAINS"]
+        assert cfg.rule_filters == []
 
     def test_graph_config_has_expansion_field(self):
         """GraphConfig has an 'expansion' field of type GraphExpansionAppConfig."""
@@ -289,13 +288,20 @@ class TestGraphExpansionAppConfig:
                 "enabled": True,
                 "expansion": {
                     "max_seed_chunks": 10,
+                    "expansion_rounds": 2,
                     "graph_score_decay": 0.5,
+                    "rule_filters": [
+                        {"field": "entity_type", "op": "not_in", "value": ["commit"]}
+                    ],
                 },
             },
         )
         assert cfg.graph.enabled is True
         assert cfg.graph.expansion.max_seed_chunks == 10
+        assert cfg.graph.expansion.expansion_rounds == 2
         assert cfg.graph.expansion.graph_score_decay == 0.5
+        assert cfg.graph.expansion.rule_filters[0].field == "entity_type"
+        assert cfg.graph.expansion.rule_filters[0].op == "not_in"
         # Defaults for unset fields
         assert cfg.graph.expansion.max_depth == 2
 
@@ -308,9 +314,13 @@ class TestGraphExpansionAppConfig:
         with pytest.raises(ValidationError):
             GraphExpansionAppConfig(max_seed_chunks=0)  # ge=1
         with pytest.raises(ValidationError):
+            GraphExpansionAppConfig(expansion_rounds=0)  # ge=1
+        with pytest.raises(ValidationError):
             GraphExpansionAppConfig(graph_score_decay=1.5)  # le=1.0
         with pytest.raises(ValidationError):
             GraphExpansionAppConfig(min_confidence=-0.1)  # ge=0.0
+        with pytest.raises(ValidationError):
+            GraphExpansionAppConfig(rule_filters=[{"field": "entity_type", "op": "eval"}])
 
 
 # =============================================================================
@@ -333,12 +343,14 @@ class TestDefaultConfigCompleteness:
         assert "expansion" in default_config["graph"]
         exp = default_config["graph"]["expansion"]
         assert exp["max_seed_chunks"] == 5
+        assert exp["expansion_rounds"] == 1
         assert exp["max_depth"] == 2
         assert exp["max_graph_results"] == 10
         assert exp["graph_score_decay"] == 0.7
         assert exp["min_confidence"] == 0.5
         assert exp["direction"] == "both"
         assert "edge_types" in exp
+        assert exp["rule_filters"] == []
 
     def test_auth_fail_closed_in_sota_config(self, default_config):
         """DEFAULT_CONFIG has sota.auth_fail_closed."""
@@ -574,7 +586,9 @@ class TestReferenceTOML:
         """Reference TOML has [graph.expansion] section."""
         assert "[graph.expansion]" in toml_content
         assert "max_seed_chunks" in toml_content
+        assert "expansion_rounds" in toml_content
         assert "graph_score_decay" in toml_content
+        assert "rule_filters" in toml_content
 
     def test_auth_fail_closed_in_sota(self, toml_content):
         """Reference TOML has auth_fail_closed in [sota] section."""

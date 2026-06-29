@@ -684,6 +684,10 @@ max_lag_events = 1000
 # Maximum number of seed results to graph-expand.
 max_seed_chunks = 5
 
+# Number of bounded frontier expansion rounds. Keep at 1 for the classic
+# graph-enhanced vector search pattern; raise for iterative local exploration.
+expansion_rounds = 1
+
 # Graph traversal depth per seed chunk (1 = direct neighbors only).
 max_depth = 2
 
@@ -701,6 +705,17 @@ graph_score_decay = 0.7
 
 # Minimum edge confidence threshold to traverse.
 min_confidence = 0.5
+
+# Optional post-traversal neighbor filters. Rules are ANDed together.
+rule_filters = []
+
+# Rule example:
+# Supported ops: eq, neq, in, not_in, exists, missing, contains,
+# not_contains, gt, gte, lt, lte, prefix, suffix, regex.
+# [[graph.expansion.rule_filters]]
+# field = "entity_type"
+# op = "not_in"
+# value = ["commit"]
 
 
 # -----------------------------------------------------------------------------

@@ -305,7 +305,7 @@ class TestLLMCoreLLMAdapter:
         adapter = LLMCoreLLMAdapter(llmcore, default_provider="openai", default_model="gpt-4")
 
         async def _run():
-            result = await adapter.chat(
+            await adapter.chat(
                 "question",
                 system="Be helpful",
                 session_id="sess-1",
@@ -471,21 +471,25 @@ class TestLLMCoreTokenizerAdapter:
         assert adapter.count_tokens("hello world") == 15
 
     def test_fallback_word_estimate(self):
+        from llmcore.tokens import count_tokens
+
         from semantiscan.adapters.llmcore_adapter import LLMCoreTokenizerAdapter
 
         llmcore = MagicMock(spec=[])  # No count_tokens or _context_manager
         adapter = LLMCoreTokenizerAdapter(llmcore)
-        result = adapter.count_tokens("hello world foo bar")
-        assert result == int(4 * 1.3)  # 4 words * 1.3
+        text = "hello world foo bar"
+        assert adapter.count_tokens(text) == count_tokens(text)
 
     def test_llmcore_error_falls_back(self):
+        from llmcore.tokens import count_tokens
+
         from semantiscan.adapters.llmcore_adapter import LLMCoreTokenizerAdapter
 
         llmcore = MagicMock()
         llmcore.count_tokens = MagicMock(side_effect=RuntimeError("nope"))
         adapter = LLMCoreTokenizerAdapter(llmcore)
-        result = adapter.count_tokens("one two three")
-        assert result == int(3 * 1.3)
+        text = "one two three"
+        assert adapter.count_tokens(text) == count_tokens(text)
 
 
 class TestCreateAdaptersFromLLMCore:
@@ -656,7 +660,6 @@ class TestGitIgnoreHelpers:
             f.write("!negation\n")  # negation (skipped)
             f.write("__pycache__/\n")
             f.write("trailing   \n")  # trailing spaces stripped
-            f.name
 
         patterns = _parse_gitignore_file(Path(f.name))
         assert "*.pyc" in patterns
@@ -1055,7 +1058,7 @@ class TestMCPRetrievalTools:
         api.retrieve = AsyncMock(return_value=MagicMock(results=[]))
 
         async def _run():
-            result = await tools["search"]("test query", collection="proj")
+            await tools["search"]("test query", collection="proj")
             api.retrieve.assert_awaited_once()
 
         asyncio.run(_run())
@@ -1065,7 +1068,7 @@ class TestMCPRetrievalTools:
         api.ask = AsyncMock(return_value=MagicMock(answer="42", sources=[]))
 
         async def _run():
-            result = await tools["ask"]("question", collection="proj")
+            await tools["ask"]("question", collection="proj")
             api.ask.assert_awaited_once()
 
         asyncio.run(_run())

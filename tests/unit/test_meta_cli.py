@@ -16,6 +16,7 @@ References:
 from __future__ import annotations
 
 import asyncio
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -119,6 +120,72 @@ class TestMetaStats:
                 await store.close()
 
         asyncio.run(_test())
+
+
+class TestMetaEvents:
+    """Test ``semantiscan meta events``."""
+
+    def test_events_json_output(self, capsys):
+        """meta events emits raw MetaStore event records as JSON."""
+
+        async def _test():
+            from semantiscan.cli.commands.meta import _meta_events
+            from semantiscan.metastore.sqlite_store import SqliteMetaStore
+
+            store = SqliteMetaStore(":memory:")
+            await store.ensure_schema()
+            run_id = await store.begin_run("manual", "test", "test-cli")
+            await store.emit_event(
+                "CHUNK_INGESTED",
+                {"chunk_id": "chunk-1"},
+                run_id=run_id,
+            )
+            ctx = MagicMock()
+            ctx.json_output = True
+            ctx.console = MagicMock()
+
+            with patch("semantiscan.cli.commands.meta._get_meta_store", return_value=store):
+                await _meta_events(ctx, "CHUNK_INGESTED", None, 10, False)
+
+        asyncio.run(_test())
+        payload = json.loads(capsys.readouterr().out)
+
+        assert len(payload) == 1
+        assert payload[0]["event_type"] == "CHUNK_INGESTED"
+        assert payload[0]["payload"]["chunk_id"] == "chunk-1"
+
+    def test_events_federated_json_output(self, capsys):
+        """meta events --federated emits P-01 event envelopes."""
+
+        async def _test():
+            from semantiscan.cli.commands.meta import _meta_events
+            from semantiscan.metastore.sqlite_store import SqliteMetaStore
+
+            store = SqliteMetaStore(":memory:")
+            await store.ensure_schema()
+            run_id = await store.begin_run("manual", "test", "test-cli")
+            await store.emit_event(
+                "ENTITY_CREATED",
+                {"entity_id": "entity-1"},
+                run_id=run_id,
+            )
+            ctx = MagicMock()
+            ctx.json_output = True
+            ctx.console = MagicMock()
+
+            with patch("semantiscan.cli.commands.meta._get_meta_store", return_value=store):
+                await _meta_events(ctx, None, None, 10, True)
+
+        asyncio.run(_test())
+        payload = json.loads(capsys.readouterr().out)
+
+        assert len(payload) == 1
+        assert payload[0]["source_system"] == "semantiscan"
+        assert payload[0]["source_component"] == "metastore"
+        assert payload[0]["category"] == "metastore"
+        assert payload[0]["event_type"] == "ENTITY_CREATED"
+        assert payload[0]["execution_id"]
+        assert payload[0]["payload"]["entity_id"] == "entity-1"
 
 
 class TestMetaFacts:

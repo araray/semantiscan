@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from llmcore.tokens import count_tokens
+
 # Lazy import tree-sitter to allow graceful fallback
 TSL_AVAILABLE = False
 try:
@@ -883,8 +885,8 @@ class TreeSitterChunker:
     # -------------------------------------------------------------------------
 
     def _estimate_tokens(self, text: str) -> int:
-        """Estimate token count (~4 characters per token for code)."""
-        return len(text) // 4
+        """Count tokens using LLMCore's shared primitive."""
+        return count_tokens(text)
 
     def _generate_chunk_id(
         self,

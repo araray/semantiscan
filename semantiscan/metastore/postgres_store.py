@@ -419,11 +419,16 @@ class PostgresMetaStore(MetaStoreProtocol):
         result: dict[str, dict[str, Any]] = {}
         for cid in chunk_ids:
             row = await self._fetchrow(
-                "SELECT chunk_entity_id FROM meta_chunks WHERE chunk_id = $1", cid
+                "SELECT * FROM meta_chunks WHERE chunk_id = $1", cid
             )
             if row:
                 resolved = await self.get_resolved_facts([row["chunk_entity_id"]])
-                result[cid] = resolved.get(row["chunk_entity_id"], {})
+                base = {
+                    key: value.isoformat() if isinstance(value, datetime) else value
+                    for key, value in row.items()
+                    if value is not None
+                }
+                result[cid] = {**base, **resolved.get(row["chunk_entity_id"], {})}
             else:
                 result[cid] = {}
         return result
@@ -973,7 +978,7 @@ class PostgresMetaStore(MetaStoreProtocol):
         3. PID match for code entities — registers alias on match.
         4. Create new entity.
         """
-        _CODE_TYPES = frozenset({"function", "class", "method", "chunk"})
+        _code_types = frozenset({"function", "class", "method", "chunk"})
 
         # 1. Exact natural_key
         row = await self._fetchrow(
@@ -989,7 +994,7 @@ class PostgresMetaStore(MetaStoreProtocol):
             return alias["entity_id"]
 
         # 3. PID match (code entities only)
-        if pid and entity_type in _CODE_TYPES:
+        if pid and entity_type in _code_types:
             pid_row = await self._fetchrow(
                 "SELECT entity_id FROM meta_entities WHERE pid = $1 AND entity_type = $2 LIMIT 1",
                 pid,

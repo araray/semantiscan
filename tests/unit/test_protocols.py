@@ -11,6 +11,8 @@ References:
     - SEMANTISCAN_SPECIFICATION.md Section 3.2 (Integration Contracts)
 """
 
+import pytest
+
 from semantiscan.adapters.standalone import (
     InMemoryVectorStore,
     SimpleEmbedder,
@@ -85,6 +87,20 @@ class TestProtocolMethodSignatures:
         # Protocols define it; check it's accessible on implementations
         embedder = SimpleEmbedder(dim=256)
         assert embedder.dimension == 256
+
+    def test_embedder_has_warm_up_method(self):
+        """EmbedderProtocol must define optional warm_up()."""
+        import inspect
+
+        sig = inspect.signature(EmbedderProtocol.warm_up)
+        assert "self" in sig.parameters
+
+    @pytest.mark.asyncio
+    async def test_simple_embedder_warm_up_is_noop(self):
+        """SimpleEmbedder exposes a no-op warm-up hook."""
+        embedder = SimpleEmbedder(dim=256)
+
+        assert await embedder.warm_up() is None
 
     def test_vector_store_has_all_methods(self):
         """VectorStoreProtocol must define all CRUD methods."""

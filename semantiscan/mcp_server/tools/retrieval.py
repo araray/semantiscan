@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from llmcore.tokens import count_tokens
+
 from ..errors import MCPToolError, collection_not_found
 from ..pagination import paginate
 
@@ -175,7 +177,7 @@ def register_retrieval_tools(
         )
         return {
             "context": context,
-            "estimated_tokens": len(context) // 4,
+            "estimated_tokens": count_tokens(context),
             "collection": collection,
         }
 

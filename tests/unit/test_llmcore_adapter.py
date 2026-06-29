@@ -119,6 +119,17 @@ class TestLLMCoreEmbedderAdapter:
         with pytest.raises(EmbeddingError, match="API timeout"):
             await adapter.embed(["test"])
 
+    @pytest.mark.asyncio
+    async def test_warm_up_delegates_to_embedding_manager(self):
+        """warm_up() calls llmcore's embedding manager hook when available."""
+        mock = _make_mock_llmcore()
+        mock._embedding_manager.warm_up = AsyncMock(return_value=None)
+        adapter = LLMCoreEmbedderAdapter(mock)
+
+        await adapter.warm_up()
+
+        mock._embedding_manager.warm_up.assert_awaited_once()
+
     def test_dimension_from_manager(self):
         """dimension property reads from embedding manager."""
         mock = _make_mock_llmcore()
@@ -183,7 +194,7 @@ class TestLLMCoreVectorStoreAdapter:
         with patch(
             "semantiscan.adapters.llmcore_adapter.LLMCoreVectorStoreAdapter._vector_storage",
             new_callable=PropertyMock,
-        ) as mock_vs:
+        ):
             # Simplified: just verify the adapter doesn't crash
             adapter = LLMCoreVectorStoreAdapter(mock)
             vs = mock._storage_manager.vector_storage
@@ -243,6 +254,30 @@ class TestLLMCoreLLMAdapter:
         call_kwargs = mock.chat.call_args.kwargs
         assert call_kwargs["message"] == "Hello, world!"
         assert call_kwargs["enable_rag"] is False  # external RAG pattern
+
+    @pytest.mark.asyncio
+    async def test_chat_forces_external_rag_when_caller_passes_true(self):
+        """Caller-provided enable_rag=True must not reach llmcore."""
+        mock = _make_mock_llmcore()
+        adapter = LLMCoreLLMAdapter(mock)
+
+        await adapter.chat("Hello, world!", enable_rag=True)
+
+        call_kwargs = mock.chat.call_args.kwargs
+        assert call_kwargs["enable_rag"] is False
+
+    @pytest.mark.asyncio
+    async def test_chat_stream_forces_external_rag_when_caller_passes_true(self):
+        """Streaming calls also preserve Semantiscan's external RAG contract."""
+        mock = _make_mock_llmcore()
+        adapter = LLMCoreLLMAdapter(mock)
+
+        chunks = [chunk async for chunk in adapter.chat_stream("Hello", enable_rag=True)]
+
+        assert chunks == ["LLM response text"]
+        call_kwargs = mock.chat.call_args.kwargs
+        assert call_kwargs["enable_rag"] is False
+        assert call_kwargs["stream"] is True
 
     @pytest.mark.asyncio
     async def test_chat_passes_system_prompt(self):
@@ -309,12 +344,14 @@ class TestLLMCoreTokenizerAdapter:
         assert adapter.count_tokens("hello world") == 42
 
     def test_count_tokens_fallback(self):
-        """Falls back to word-based estimate."""
+        """Falls back to llmcore's shared token estimate."""
+        from llmcore.tokens import count_tokens
+
         mock = MagicMock(spec=[])  # no count_tokens method
         adapter = LLMCoreTokenizerAdapter(mock)
 
-        count = adapter.count_tokens("hello world foo bar")
-        assert count > 0  # Should be around 4 * 1.3 = 5
+        text = "hello world foo bar"
+        assert adapter.count_tokens(text) == count_tokens(text)
 
     def test_count_tokens_empty(self):
         """Empty string returns 0."""

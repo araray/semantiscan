@@ -49,7 +49,7 @@ def _row_to_dict(row: aiosqlite.Row, description: Any) -> dict[str, Any]:
     if row is None:
         return {}
     cols = [d[0] for d in description]
-    return dict(zip(cols, row))
+    return dict(zip(cols, row, strict=False))
 
 
 class SqliteMetaStore(MetaStoreProtocol):
@@ -420,13 +420,14 @@ class SqliteMetaStore(MetaStoreProtocol):
         result: dict[str, dict[str, Any]] = {}
         for cid in chunk_ids:
             chunk_row = await self._fetchone(
-                "SELECT chunk_entity_id FROM meta_chunks WHERE chunk_id = ?",
+                "SELECT * FROM meta_chunks WHERE chunk_id = ?",
                 (cid,),
             )
             if chunk_row:
                 entity_id = chunk_row["chunk_entity_id"]
                 resolved = await self.get_resolved_facts([entity_id])
-                result[cid] = resolved.get(entity_id, {})
+                base = {key: value for key, value in chunk_row.items() if value is not None}
+                result[cid] = {**base, **resolved.get(entity_id, {})}
             else:
                 result[cid] = {}
         return result
@@ -1007,7 +1008,7 @@ class SqliteMetaStore(MetaStoreProtocol):
         Returns:
             The ``entity_id`` of the resolved (or newly created) entity.
         """
-        _CODE_TYPES = frozenset({"function", "class", "method", "chunk"})
+        _code_types = frozenset({"function", "class", "method", "chunk"})
 
         # 1. Exact natural_key
         row = await self._fetchone(
@@ -1023,7 +1024,7 @@ class SqliteMetaStore(MetaStoreProtocol):
             return alias["entity_id"]
 
         # 3. PID match (code entities only)
-        if pid and entity_type in _CODE_TYPES:
+        if pid and entity_type in _code_types:
             pid_row = await self._fetchone(
                 "SELECT entity_id FROM meta_entities WHERE pid = ? AND entity_type = ? LIMIT 1",
                 (pid, entity_type),

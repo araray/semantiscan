@@ -266,12 +266,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Graph expansion for retrieval (§74.3)
         "expansion": {
             "max_seed_chunks": 5,  # Maximum seed results to graph-expand
+            "expansion_rounds": 1,  # Bounded graph expansion frontier rounds
             "max_depth": 2,  # Graph traversal depth per seed chunk
             "max_graph_results": 10,  # Cap on graph-expanded results
             "edge_types": ["DEFINES", "CALLS", "IMPORTS", "CONTAINS"],
             "direction": "both",  # outgoing | incoming | both
             "graph_score_decay": 0.7,  # Score multiplier per hop
             "min_confidence": 0.5,  # Minimum edge confidence threshold
+            "rule_filters": [],  # Optional post-traversal neighbor filters
         },
     },
     # Cognitive memory configuration (§8.12, Phase 7C)
@@ -603,11 +605,11 @@ def _get_default_value(section: str, key: str) -> Any:
     Returns a sentinel if the key is not found (so equality checks fail
     safely, preventing accidental overwrites).
     """
-    _MISSING = object()
+    missing = object()
     sec = DEFAULT_CONFIG.get(section)
     if isinstance(sec, dict):
-        return sec.get(key, _MISSING)
-    return _MISSING
+        return sec.get(key, missing)
+    return missing
 
 
 # =============================================================================

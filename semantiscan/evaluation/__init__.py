@@ -50,6 +50,7 @@ from .chunk_quality import (
     assess_information_density,
     assess_size_appropriateness,
 )
+from .kg_synthetic import KGBenchmarkGenerationConfig, generate_kg_benchmark_suite
 
 # ── IR Metrics ──────────────────────────────────────────────────────
 from .metrics import (
@@ -73,6 +74,8 @@ __all__ = [
     "BenchmarkReport",
     "CaseResult",
     "QualityThresholds",
+    "KGBenchmarkGenerationConfig",
+    "generate_kg_benchmark_suite",
     # IR metrics
     "precision_at_k",
     "recall_at_k",

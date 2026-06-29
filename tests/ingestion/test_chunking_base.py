@@ -3,7 +3,7 @@
 Tests for semantiscan.ingestion.chunking.base — foundation utilities.
 
 Covers:
-    - Token estimation (with/without tiktoken)
+    - LLMCore-backed token estimation
     - Sentence splitting (English, CJK, edge cases)
     - Stable chunk ID generation (§10.4)
     - Heading path builder

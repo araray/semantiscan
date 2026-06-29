@@ -29,6 +29,7 @@ import pytest
 from semantiscan.models.queries import RetrievalResult
 from semantiscan.retrieval.graph_expansion import (
     GraphExpansionConfig,
+    GraphRuleFilter,
     _find_chunks_for_entity,
     _resolve_chunk_entities,
     expand_results_with_graph,
@@ -90,6 +91,7 @@ class TestGraphExpansionConfig:
         cfg = GraphExpansionConfig()
         assert cfg.enabled is True
         assert cfg.max_seed_chunks == 5
+        assert cfg.expansion_rounds == 1
         assert cfg.max_depth == 2
         assert cfg.max_graph_results == 10
         assert cfg.graph_score_decay == 0.7
@@ -102,10 +104,16 @@ class TestGraphExpansionConfig:
     def test_from_config_dict_basic(self):
         """V-VIII-31: from_config_dict maps standard keys."""
         cfg = GraphExpansionConfig.from_config_dict(
-            {"max_depth": 3, "max_seed_chunks": 10, "min_confidence": 0.8}
+            {
+                "max_depth": 3,
+                "max_seed_chunks": 10,
+                "expansion_rounds": 2,
+                "min_confidence": 0.8,
+            }
         )
         assert cfg.max_depth == 3
         assert cfg.max_seed_chunks == 10
+        assert cfg.expansion_rounds == 2
         assert cfg.min_confidence == 0.8
 
     def test_from_config_dict_alt_keys(self):
@@ -118,6 +126,28 @@ class TestGraphExpansionConfig:
         """V-VIII-32: as_of is passed through."""
         cfg = GraphExpansionConfig.from_config_dict({"as_of": "2025-01-15T00:00:00Z"})
         assert cfg.as_of == "2025-01-15T00:00:00Z"
+
+    def test_from_config_dict_with_rule_filters(self):
+        """Rule filters are parsed from config dictionaries."""
+        cfg = GraphExpansionConfig.from_config_dict(
+            {
+                "rule_filters": [
+                    {"field": "entity_type", "op": "not_in", "value": ["commit"]},
+                    {"field": "properties.rank", "op": "gte", "value": 2},
+                ]
+            }
+        )
+        assert cfg.rule_filters == [
+            GraphRuleFilter("entity_type", "not_in", ["commit"]),
+            GraphRuleFilter("properties.rank", "gte", 2),
+        ]
+
+    def test_invalid_rule_filter_op_raises(self):
+        """Invalid rule operators are rejected at config parse time."""
+        with pytest.raises(ValueError, match="Unsupported graph rule filter op"):
+            GraphExpansionConfig.from_config_dict(
+                {"rule_filters": [{"field": "entity_type", "op": "eval", "value": "x"}]}
+            )
 
     def test_from_config_dict_empty(self):
         """Empty config produces defaults."""
@@ -364,6 +394,102 @@ class TestExpandResultsWithGraph:
         graph_results = [r for r in expanded if r.metadata.get("source") == "graph"]
         for gr in graph_results:
             assert gr.strategy == "graph_expansion"
+
+    @pytest.mark.asyncio
+    async def test_multi_round_expands_from_graph_frontier(self):
+        """Configured expansion_rounds lets graph neighbors become the next frontier."""
+        seed = _make_result("c1", 1.0, entity_id="e1")
+        graph_store = AsyncMock()
+        graph_store.traverse = AsyncMock(
+            side_effect=[
+                [
+                    {
+                        "entity_id": "n1",
+                        "entity_type": "function",
+                        "rel_type": "CALLS",
+                        "depth": 1,
+                        "confidence": 1.0,
+                        "content": "first hop",
+                        "properties": {},
+                    }
+                ],
+                [
+                    {
+                        "entity_id": "n2",
+                        "entity_type": "function",
+                        "rel_type": "CALLS",
+                        "depth": 1,
+                        "confidence": 1.0,
+                        "content": "second hop",
+                        "properties": {},
+                    }
+                ],
+            ]
+        )
+        config = GraphExpansionConfig(
+            expansion_rounds=2,
+            max_depth=1,
+            graph_score_decay=0.5,
+        )
+
+        expanded = await expand_results_with_graph([seed], graph_store, config)
+
+        graph_results = {r.chunk_id: r for r in expanded if r.metadata.get("source") == "graph"}
+        assert set(graph_results) == {"n1", "n2"}
+        assert graph_store.traverse.call_args_list[0].args[0] == "e1"
+        assert graph_store.traverse.call_args_list[1].args[0] == "n1"
+        assert graph_results["n1"].score == pytest.approx(0.5)
+        assert graph_results["n1"].metadata["graph_round"] == 1
+        assert graph_results["n1"].metadata["graph_depth"] == 1
+        assert graph_results["n2"].score == pytest.approx(0.25)
+        assert graph_results["n2"].metadata["graph_round"] == 2
+        assert graph_results["n2"].metadata["graph_depth"] == 2
+
+    @pytest.mark.asyncio
+    async def test_rule_filters_exclude_neighbors_before_result_creation(self):
+        """Rule filters drop matching graph neighbors before chunk resolution."""
+        seed = _make_result("c1", 0.9, entity_id="e1")
+        neighbors = [
+            {
+                "entity_id": "fn1",
+                "entity_type": "function",
+                "rel_type": "CALLS",
+                "depth": 1,
+                "confidence": 1.0,
+                "content": "function body",
+                "properties": {"rank": 3},
+            },
+            {
+                "entity_id": "commit1",
+                "entity_type": "commit",
+                "rel_type": "REFERENCES",
+                "depth": 1,
+                "confidence": 1.0,
+                "content": "commit body",
+                "properties": {"rank": 5},
+            },
+            {
+                "entity_id": "fn2",
+                "entity_type": "function",
+                "rel_type": "CALLS",
+                "depth": 1,
+                "confidence": 1.0,
+                "content": "low-rank function",
+                "properties": {"rank": 1},
+            },
+        ]
+        graph_store = _make_graph_store(neighbors)
+        config = GraphExpansionConfig(
+            rule_filters=[
+                GraphRuleFilter("entity_type", "not_in", ["commit"]),
+                GraphRuleFilter("rank", "gte", 2),
+            ]
+        )
+
+        expanded = await expand_results_with_graph([seed], graph_store, config)
+
+        graph_ids = {r.chunk_id for r in expanded if r.metadata.get("source") == "graph"}
+        assert graph_ids == {"fn1"}
 
 
 # ---------------------------------------------------------------------------

@@ -34,9 +34,12 @@ References:
 
 from __future__ import annotations
 
+import inspect
 import logging
 from datetime import datetime
 from typing import Any
+
+from llmcore.tokens import count_tokens
 
 from .events import EventType, emit
 from .exceptions import (
@@ -46,7 +49,7 @@ from .exceptions import (
     SemantiscanError,
 )
 from .models.collections import CollectionInfo, IndexStats
-from .models.queries import QueryResult, RetrievalBatch
+from .models.queries import Citation, QueryResult, RetrievalBatch, RetrievalResult
 from .protocols import (
     EmbedderProtocol,
     LLMProtocol,
@@ -208,6 +211,126 @@ def _assess_retrieval_confidence(results: list[Any]) -> float:
     return signal.score
 
 
+async def _maybe_await(value: Any) -> Any:
+    """Await coroutine-like values while preserving sync legacy adapters."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+async def _load_metadata_batch(
+    metadata_store: Any,
+    chunk_ids: list[str],
+) -> dict[str, dict[str, Any]]:
+    """Load chunk metadata from MetaStore v2 or the legacy metadata store."""
+    if not chunk_ids:
+        return {}
+
+    if hasattr(metadata_store, "get_resolved_chunk_metadata"):
+        resolved = await _maybe_await(metadata_store.get_resolved_chunk_metadata(chunk_ids))
+    elif hasattr(metadata_store, "get_metadata_batch"):
+        resolved = await _maybe_await(metadata_store.get_metadata_batch(chunk_ids))
+    else:
+        return {}
+
+    if not isinstance(resolved, dict):
+        return {}
+    return {str(key): value for key, value in resolved.items() if isinstance(value, dict)}
+
+
+def _merge_citation(existing: Citation | None, candidate: Citation | None) -> Citation | None:
+    """Merge citation metadata without discarding explicit backend citations."""
+    if existing is None:
+        return candidate
+    if candidate is None:
+        return existing
+
+    return Citation(
+        source=candidate.source or existing.source,
+        start_line=candidate.start_line if candidate.start_line is not None else existing.start_line,
+        end_line=candidate.end_line if candidate.end_line is not None else existing.end_line,
+        chunk_id=candidate.chunk_id or existing.chunk_id,
+        document_id=candidate.document_id or existing.document_id,
+        uri=candidate.uri or existing.uri,
+        chunk_pid=candidate.chunk_pid or existing.chunk_pid,
+        chunk_entity_id=candidate.chunk_entity_id or existing.chunk_entity_id,
+        file_entity_id=candidate.file_entity_id or existing.file_entity_id,
+        repo_entity_id=candidate.repo_entity_id or existing.repo_entity_id,
+        run_id=candidate.run_id or existing.run_id,
+        valid_from=candidate.valid_from or existing.valid_from,
+        valid_to=candidate.valid_to or existing.valid_to,
+        confidence=(
+            existing.confidence if existing.confidence is not None else candidate.confidence
+        ),
+        namespace=candidate.namespace or existing.namespace,
+        provenance={**existing.provenance, **candidate.provenance},
+        metadata={**existing.metadata, **candidate.metadata},
+    )
+
+
+async def _enrich_results_with_metadata(
+    results: list[RetrievalResult],
+    metadata_store: Any,
+) -> int:
+    """Merge stored chunk metadata into retrieval results and refresh citations."""
+    chunk_ids = [r.chunk_id for r in results if r.chunk_id]
+    stored = await _load_metadata_batch(metadata_store, chunk_ids)
+    enriched = 0
+
+    for result in results:
+        if not result.chunk_id:
+            continue
+        stored_metadata = stored.get(result.chunk_id)
+        if not stored_metadata:
+            continue
+
+        result.metadata.update(stored_metadata)
+        candidate = Citation.from_metadata(
+            result.metadata,
+            chunk_id=result.chunk_id,
+            score=result.score,
+            strategy=result.strategy,
+        )
+        result.citation = _merge_citation(result.citation, candidate)
+        enriched += 1
+
+    return enriched
+
+
+def _source_from_retrieval_result(result: RetrievalResult) -> dict[str, Any]:
+    """Build a public source dictionary from a retrieval result."""
+    source = {
+        "source_file": result.source_file,
+        "start_line": result.start_line,
+        "end_line": result.end_line,
+        "score": result.score,
+        "chunk_id": result.chunk_id,
+    }
+    citation = result.to_citation()
+    if citation is not None:
+        source["citation"] = citation.to_dict()
+    return source
+
+
+def _retrieval_config_with_as_of(
+    retrieval_config: dict[str, Any] | None,
+    as_of: str | None,
+) -> dict[str, Any] | None:
+    """Return a retrieval config carrying top-level temporal scope."""
+    if as_of is None:
+        return retrieval_config
+
+    if retrieval_config is None:
+        return {"as_of": as_of}
+
+    if retrieval_config.get("as_of") == as_of:
+        return retrieval_config
+
+    merged = dict(retrieval_config)
+    merged.setdefault("as_of", as_of)
+    return merged
+
+
 async def retrieve(
     query: str,
     *,
@@ -352,13 +475,18 @@ async def retrieve(
                 llm=llm,
             )
         else:
+            retriever_config = (
+                _retrieval_config_with_as_of(retrieval_config, as_of)
+                if strategy == "graph_enhanced"
+                else retrieval_config
+            )
             retriever = get_retriever(
                 strategy,
                 embedder=embedder,
                 storage=storage,
                 collection=collection,
                 llm=llm,
-                config=retrieval_config,
+                config=retriever_config,
                 graph_store=graph_store,
                 meta_store=metadata_store,
             )
@@ -381,18 +509,11 @@ async def retrieve(
         # Phase 2: Enrich results with stored metadata
         if metadata_store and results:
             try:
-                chunk_ids = [r.chunk_id for r in results if r.chunk_id]
-                if chunk_ids:
-                    stored = metadata_store.get_metadata_batch(chunk_ids)
-                    enriched = 0
-                    for r in results:
-                        if r.chunk_id and r.chunk_id in stored:
-                            r.metadata.update(stored[r.chunk_id])
-                            enriched += 1
-                    if enriched:
-                        logger.debug(
-                            "Enriched %d/%d results with stored metadata", enriched, len(results)
-                        )
+                enriched = await _enrich_results_with_metadata(results, metadata_store)
+                if enriched:
+                    logger.debug(
+                        "Enriched %d/%d results with stored metadata", enriched, len(results)
+                    )
             except Exception as e:
                 logger.warning("Metadata enrichment failed, returning unenriched results: %s", e)
 
@@ -413,8 +534,8 @@ async def retrieve(
         confidence = _assess_retrieval_confidence(results)
         batch.metadata["retrieval_confidence"] = confidence
 
-        from .retrieval.crag import KNOWLEDGE_GAP_THRESHOLD, detect_knowledge_gap
         from .retrieval.crag import assess_retrieval_confidence as _crag_assess
+        from .retrieval.crag import detect_knowledge_gap
 
         scores = [getattr(r, "score", 0.0) for r in results]
         signal = _crag_assess(scores)
@@ -707,7 +828,7 @@ async def ask(
             to no truncation if detection fails.
         tokenizer: Optional tokenizer implementing ``count_tokens(str) → int``.
             When provided, used for accurate token counting during context
-            truncation.  Falls back to a ``len(text) // 4`` heuristic.
+            truncation. Falls back to LLMCore's character estimator.
 
     Returns:
         QueryResult with answer, sources, and diagnostics.
@@ -794,10 +915,13 @@ async def ask(
         # Build chunk dicts in the format expected by the truncation fn
         _chunk_dicts = []
         for r in batch.results:
+            citation = r.to_citation()
             _chunk_dicts.append(
                 {
+                    "chunk_id": r.chunk_id,
                     "content": r.content,
                     "score": r.score,
+                    "citation": citation.to_dict() if citation else None,
                     "metadata": {
                         "file_path": r.source_file,
                         "line_start": r.start_line,
@@ -813,9 +937,8 @@ async def ask(
                 return tokenizer.count_tokens(text)
 
         else:
-            # Heuristic token estimator (≈4 chars/token)
             def _estimate_tokens(text: str) -> int:
-                return len(text) // 4
+                return count_tokens(text)
 
         used_chunks, context_text = truncate_context_to_token_limit(
             chunks_with_metadata=_chunk_dicts,
@@ -828,15 +951,16 @@ async def ask(
         # Build sources from the actually-used chunks
         for chunk in used_chunks:
             meta = chunk.get("metadata", {})
-            sources.append(
-                {
-                    "source_file": meta.get("file_path", "unknown"),
-                    "start_line": meta.get("line_start"),
-                    "end_line": meta.get("line_end"),
-                    "score": chunk.get("score"),
-                    "chunk_id": chunk.get("chunk_id"),
-                }
-            )
+            source = {
+                "source_file": meta.get("file_path", "unknown"),
+                "start_line": meta.get("line_start"),
+                "end_line": meta.get("line_end"),
+                "score": chunk.get("score"),
+                "chunk_id": chunk.get("chunk_id"),
+            }
+            if chunk.get("citation"):
+                source["citation"] = chunk["citation"]
+            sources.append(source)
 
         if len(used_chunks) < len(batch.results):
             logger.debug(
@@ -853,15 +977,7 @@ async def ask(
                 f"--- {r.source_file}:{r.start_line}-{r.end_line} "
                 f"(score: {r.score:.3f}) ---\n{r.content}"
             )
-            sources.append(
-                {
-                    "source_file": r.source_file,
-                    "start_line": r.start_line,
-                    "end_line": r.end_line,
-                    "score": r.score,
-                    "chunk_id": r.chunk_id,
-                }
-            )
+            sources.append(_source_from_retrieval_result(r))
 
         context_text = "\n\n".join(context_parts)
 
@@ -1126,8 +1242,12 @@ async def get_context_for_query(
     filters: dict[str, Any] | None = None,
     llm: LLMProtocol | None = None,
     max_tokens: int | None = None,
+    retrieval_config: dict[str, Any] | None = None,
     metadata_store: Any | None = None,
     graph_store: Any | None = None,
+    as_of: str | None = None,
+    actor_id: str | None = None,
+    workspace: str | None = None,
 ) -> str:
     """Retrieve and assemble context for prompt injection.
 
@@ -1144,9 +1264,13 @@ async def get_context_for_query(
         filters: Optional metadata filters.
         llm: LLM backend (for advanced strategies).
         max_tokens: Optional token budget (approximate char limit × 4).
+        retrieval_config: Optional strategy-specific config dict.
         metadata_store: Optional MetaStoreProtocol for result enrichment.
         graph_store: Optional ``GraphStoreProtocol`` for graph-enhanced
             retrieval.
+        as_of: ISO timestamp or commit SHA for temporal filtering.
+        actor_id: Acting user/agent identifier for ACL filtering.
+        workspace: Workspace/tenant scope for multi-tenant ACL.
     """
     batch = await retrieve(
         query,
@@ -1157,8 +1281,12 @@ async def get_context_for_query(
         strategy=strategy,
         filters=filters,
         llm=llm,
+        retrieval_config=retrieval_config,
         metadata_store=metadata_store,
         graph_store=graph_store,
+        as_of=as_of,
+        actor_id=actor_id,
+        workspace=workspace,
     )
 
     if not batch.results:
@@ -1464,6 +1592,10 @@ class SemantiscanAPI:
         strategy: str = "vector",
         filters: dict[str, Any] | None = None,
         max_tokens: int | None = None,
+        retrieval_config: dict[str, Any] | None = None,
+        as_of: str | None = None,
+        actor_id: str | None = None,
+        workspace: str | None = None,
     ) -> str:
         """Retrieve and format context for LLM prompt injection.
 
@@ -1474,6 +1606,10 @@ class SemantiscanAPI:
             strategy: Retrieval strategy.
             filters: Optional metadata filters.
             max_tokens: Token budget (approximate).
+            retrieval_config: Strategy-specific config.
+            as_of: ISO timestamp or commit SHA for temporal filtering.
+            actor_id: Actor identifier for ACL filtering.
+            workspace: Workspace/tenant scope for multi-tenant ACL.
 
         Returns:
             Formatted context string with source annotations.
@@ -1488,8 +1624,12 @@ class SemantiscanAPI:
             filters=filters,
             llm=self._llm,
             max_tokens=max_tokens,
+            retrieval_config=retrieval_config,
             metadata_store=self._meta_store,
             graph_store=self._graph_store,
+            as_of=as_of,
+            actor_id=actor_id,
+            workspace=workspace,
         )
 
     # -- RAG Q&A --------------------------------------------------------------

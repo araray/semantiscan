@@ -1,21 +1,22 @@
 # semantiscan/adapters/standalone.py
 """
-Standalone adapters for testing and development without llmcore.
+Standalone adapters for testing and development without provider services.
 
-These adapters implement the semantiscan protocols using direct
-backend libraries (chromadb, asyncpg+pgvector) without going
-through llmcore. They are used for:
+These adapters implement the semantiscan protocols using in-memory
+test doubles or direct backend libraries (chromadb, asyncpg+pgvector)
+without provider services. Token accounting still delegates to llmcore
+because llmcore owns token primitives. They are used for:
 
-    1. Unit/integration testing (no llmcore dependency needed)
+    1. Unit/integration testing (no provider services needed)
     2. Backend parity testing (verify ChromaDB == pgvector behavior)
-    3. Standalone deployment (if someone uses semantiscan without llmcore)
+    3. Lightweight local testing around semantiscan retrieval behavior
 
 Adapters:
     InMemoryVectorStore   — Pure Python in-memory store (for unit tests)
     ChromaDBVectorStore   — Direct ChromaDB (requires chromadb package)
     PgVectorStore         — Direct PostgreSQL + pgvector (requires asyncpg)
     SimpleEmbedder        — Deterministic fake embedder (for tests)
-    SimpleTokenizer       — Word-count based tokenizer
+    SimpleTokenizer       — llmcore-backed token estimator
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Section 28 (Backend Parity Contract)
@@ -28,6 +29,8 @@ import hashlib
 import logging
 import math
 from typing import Any
+
+from llmcore.tokens import count_tokens as llmcore_count_tokens
 
 from ..exceptions import (
     CollectionNotFoundError,
@@ -225,7 +228,7 @@ class InMemoryVectorStore:
         """Compute cosine similarity between two vectors."""
         if len(a) != len(b):
             return 0.0
-        dot = sum(x * y for x, y in zip(a, b))
+        dot = sum(x * y for x, y in zip(a, b, strict=False))
         norm_a = math.sqrt(sum(x * x for x in a))
         norm_b = math.sqrt(sum(x * x for x in b))
         if norm_a == 0 or norm_b == 0:
@@ -283,6 +286,10 @@ class SimpleEmbedder:
 
         return [self._hash_embed(text) for text in texts]
 
+    async def warm_up(self) -> None:
+        """No-op warm-up for the deterministic in-memory embedder."""
+        return None
+
     @property
     def dimension(self) -> int:
         """Return configured dimension."""
@@ -325,18 +332,15 @@ class SimpleEmbedder:
 
 
 class SimpleTokenizer:
-    """Simple word-based tokenizer for testing.
+    """Simple tokenizer facade for testing.
 
-    Estimates tokens as ~1.3x word count. This is a rough
-    approximation matching GPT-4 / cl100k_base behavior
-    for English text.
-
-    For production, use LLMCoreTokenizerAdapter which
-    delegates to actual tokenizer libraries.
+    Semantiscan does not own token accounting. This test adapter delegates
+    to :mod:`llmcore.tokens`, which selects a model-aware tokenizer when
+    available and otherwise uses llmcore's deterministic estimate.
     """
 
     def count_tokens(self, text: str) -> int:
-        """Estimate token count from word count.
+        """Count tokens using llmcore's shared token utility.
 
         Args:
             text: Text to count tokens for.
@@ -346,4 +350,4 @@ class SimpleTokenizer:
         """
         if not text:
             return 0
-        return max(1, int(len(text.split()) * 1.3))
+        return llmcore_count_tokens(text)

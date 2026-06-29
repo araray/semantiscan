@@ -18,6 +18,7 @@ import threading
 from datetime import UTC, datetime
 
 import pytest
+from llmcore.tokens import count_tokens
 
 from semantiscan.events import Event, EventBus, EventType, emit, event_bus, on_event
 from semantiscan.pipelines.query_formatting import (
@@ -714,28 +715,29 @@ class TestTruncateContext:
 
 
 class TestEstimateTokensHeuristic:
-    """Tests for the character-based token estimation."""
+    """Tests for the LLMCore-backed token estimation wrapper."""
 
     def test_basic_estimation(self):
-        """~4 chars per token."""
-        result = estimate_tokens_heuristic("hello world!")  # 12 chars
-        assert result == 3  # 12 // 4
+        """Delegates to LLMCore."""
+        text = "hello world!"
+        result = estimate_tokens_heuristic(text)
+        assert result == count_tokens(text)
 
     def test_empty_string(self):
-        """Empty string returns 1 (minimum)."""
+        """Empty string returns 0."""
         result = estimate_tokens_heuristic("")
-        assert result == 1
+        assert result == 0
 
     def test_single_char(self):
-        """Single char returns 1."""
+        """Single char returns a non-negative count."""
         result = estimate_tokens_heuristic("a")
-        assert result == 1
+        assert result == count_tokens("a")
 
     def test_long_text(self):
-        """Long text scales linearly."""
+        """Long text matches LLMCore's shared primitive."""
         text = "x" * 1000
         result = estimate_tokens_heuristic(text)
-        assert result == 250  # 1000 // 4
+        assert result == count_tokens(text)
 
     def test_returns_int(self):
         """Always returns an integer."""

@@ -96,8 +96,34 @@ class TestRetrievalResult:
         )
         assert result.source_file == "new.py"
 
+    def test_citation_field_is_optional_and_omitted_when_absent(self):
+        """Plain retrieval results do not synthesize citation during serialization."""
+        result = RetrievalResult(
+            chunk_id="chunk-plain",
+            content="code",
+            score=0.7,
+            metadata={"file_path": "plain.py", "start_line": 2},
+        )
+
+        assert result.citation is None
+        assert "citation" not in result.to_dict()
+
+    def test_source_file_prefers_typed_citation(self):
+        """Typed citation fields override legacy metadata shortcuts."""
+        result = RetrievalResult(
+            chunk_id="chunk-1",
+            content="code",
+            score=0.9,
+            metadata={"file_path": "legacy.py", "start_line": 1, "end_line": 2},
+            citation=Citation(source="typed.py", start_line=10, end_line=12),
+        )
+
+        assert result.source_file == "typed.py"
+        assert result.start_line == 10
+        assert result.end_line == 12
+
     def test_typed_citation_includes_metastore_provenance(self):
-        """Retrieval results expose typed citation metadata."""
+        """Retrieval results can build typed citation metadata on demand."""
         result = RetrievalResult(
             chunk_id="chunk-1",
             content="code",
@@ -109,6 +135,9 @@ class TestRetrievalResult:
                 "chunk_entity_id": "entity-1",
                 "chunk_pid": "pid-1",
                 "run_id": "run-1",
+                "valid_from": "2026-06-01T00:00:00Z",
+                "valid_to": "2026-06-18T00:00:00Z",
+                "namespace": "repo:main",
                 "provenance": {"namespace": "parser"},
                 "language": "python",
                 "chunk_type": "function",
@@ -117,7 +146,7 @@ class TestRetrievalResult:
             strategy="hybrid",
         )
 
-        citation = result.citation
+        citation = result.to_citation()
 
         assert isinstance(citation, Citation)
         assert citation.chunk_id == "chunk-1"
@@ -127,6 +156,11 @@ class TestRetrievalResult:
         assert citation.metastore_entity_id == "entity-1"
         assert citation.metastore_pid == "pid-1"
         assert citation.run_id == "run-1"
+        assert citation.valid_from == "2026-06-01T00:00:00Z"
+        assert citation.valid_to == "2026-06-18T00:00:00Z"
+        assert citation.confidence == 0.91
+        assert citation.score == 0.91
+        assert citation.namespace == "repo:main"
         assert citation.provenance == {"namespace": "parser"}
         assert citation.metadata == {
             "strategy": "hybrid",
@@ -134,6 +168,65 @@ class TestRetrievalResult:
             "chunk_type": "function",
             "symbol_name": "main",
         }
+
+    def test_citation_roundtrip(self):
+        """Explicit citation objects are serialized and restored."""
+        original = RetrievalResult(
+            chunk_id="chunk-1",
+            content="code",
+            score=0.8,
+            metadata={"file_path": "legacy.py"},
+            citation=Citation(
+                source="src/main.py",
+                start_line=3,
+                end_line=9,
+                chunk_pid="pid-1",
+                chunk_entity_id="entity-1",
+                file_entity_id="file-1",
+                repo_entity_id="repo-1",
+                confidence=0.8,
+                namespace="repo:main",
+            ),
+        )
+
+        restored = RetrievalResult.from_dict(original.to_dict())
+
+        assert restored.citation is not None
+        assert restored.citation.source == "src/main.py"
+        assert restored.citation.start_line == 3
+        assert restored.citation.end_line == 9
+        assert restored.citation.chunk_pid == "pid-1"
+        assert restored.citation.chunk_entity_id == "entity-1"
+        assert restored.citation.file_entity_id == "file-1"
+        assert restored.citation.repo_entity_id == "repo-1"
+        assert restored.citation.confidence == 0.8
+        assert restored.citation.namespace == "repo:main"
+
+    def test_from_raw_result_populates_citation_from_metadata(self):
+        """Raw backend results expose typed citation when metadata has provenance."""
+        result = RetrievalResult.from_raw_result(
+            {
+                "id": "chunk-raw",
+                "document": "code",
+                "score": 0.88,
+                "metadata": {
+                    "file_path": "raw.py",
+                    "start_line": "4",
+                    "end_line": "6",
+                    "metastore_entity_id": "entity-raw",
+                    "metastore_pid": "pid-raw",
+                },
+            },
+            method="dense",
+        )
+
+        assert result.citation is not None
+        assert result.citation.source == "raw.py"
+        assert result.citation.start_line == 4
+        assert result.citation.end_line == 6
+        assert result.citation.chunk_entity_id == "entity-raw"
+        assert result.citation.chunk_pid == "pid-raw"
+        assert result.citation.confidence == 0.88
 
 
 class TestRetrievalBatch:

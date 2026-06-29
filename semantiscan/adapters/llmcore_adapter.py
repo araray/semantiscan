@@ -45,8 +45,11 @@ References:
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import TYPE_CHECKING, Any
+
+from llmcore.tokens import count_tokens as llmcore_count_tokens
 
 from ..exceptions import (
     CollectionNotFoundError,
@@ -147,6 +150,16 @@ class LLMCoreEmbedderAdapter:
                 cause=e,
                 details={"text_count": len(texts)},
             ) from e
+
+    async def warm_up(self) -> None:
+        """Warm llmcore's embedding manager when it exposes a warm-up hook."""
+        warm_up = getattr(self._embedding_manager, "warm_up", None)
+        if not callable(warm_up):
+            return None
+        result = warm_up()
+        if inspect.isawaitable(result):
+            await result
+        return None
 
     @property
     def dimension(self) -> int:
@@ -273,8 +286,10 @@ class LLMCoreVectorStoreAdapter:
 
             await self._vector_storage.add_documents(context_docs, collection_name=collection)
 
-        except ImportError:
-            raise StorageError("llmcore package not found. Install with: pip install llmcore")
+        except ImportError as e:
+            raise StorageError(
+                "llmcore package not found. Install with: pip install llmcore"
+            ) from e
         except Exception as e:
             logger.error(
                 f"Failed to add {n} documents to collection '{collection}': {e}",
@@ -659,7 +674,7 @@ class LLMCoreVectorStoreAdapter:
 class LLMCoreLLMAdapter:
     """Implements LLMProtocol by delegating to llmcore.chat().
 
-    All calls use enable_rag=False by default (external RAG pattern).
+    All calls enforce enable_rag=False (external RAG pattern).
 
     Args:
         llmcore_instance: An initialized LLMCore instance.
@@ -699,7 +714,7 @@ class LLMCoreLLMAdapter:
             message: User message.
             system: Optional system prompt.
             session_id: Optional session for follow-ups.
-            enable_rag: Always False for external RAG pattern.
+            enable_rag: Ignored; Semantiscan always owns retrieval for these calls.
             save_session: Whether to persist conversation.
             stream: If True, use streaming internally (still returns full str).
             provider: Provider override.
@@ -718,7 +733,7 @@ class LLMCoreLLMAdapter:
                 message,
                 system=system,
                 session_id=session_id,
-                enable_rag=enable_rag,
+                enable_rag=False,
                 save_session=save_session,
                 provider=provider,
                 model=model,
@@ -730,7 +745,7 @@ class LLMCoreLLMAdapter:
             # Build kwargs for llmcore.chat()
             kwargs: dict[str, Any] = {
                 "message": message,
-                "enable_rag": enable_rag,
+                "enable_rag": False,
                 "save_session": save_session,
             }
 
@@ -768,7 +783,7 @@ class LLMCoreLLMAdapter:
         save_session: bool = False,
         provider: str | None = None,
         model: str | None = None,
-    ) -> "AsyncIterator[str]":
+    ) -> AsyncIterator[str]:
         """Stream a chat response via llmcore, yielding text chunks.
 
         This is the true streaming interface for consumers that need
@@ -778,7 +793,7 @@ class LLMCoreLLMAdapter:
             message: User message.
             system: Optional system prompt.
             session_id: Optional session for follow-ups.
-            enable_rag: Always False for external RAG pattern.
+            enable_rag: Ignored; Semantiscan always owns retrieval for these calls.
             save_session: Whether to persist conversation.
             provider: Provider override.
             model: Model override.
@@ -792,7 +807,7 @@ class LLMCoreLLMAdapter:
         try:
             kwargs: dict[str, Any] = {
                 "message": message,
-                "enable_rag": enable_rag,
+                "enable_rag": False,
                 "save_session": save_session,
                 "stream": True,
             }
@@ -880,8 +895,8 @@ class LLMCoreLLMAdapter:
 class LLMCoreTokenizerAdapter:
     """Implements TokenizerProtocol using llmcore's token counting.
 
-    Uses llmcore's token counting utilities if available,
-    with a fallback to a simple word-based estimator.
+    Uses an injected llmcore instance when it exposes a synchronous
+    ``count_tokens`` method; otherwise it falls back to ``llmcore.tokens``.
 
     Args:
         llmcore_instance: An initialized LLMCore instance.
@@ -893,8 +908,8 @@ class LLMCoreTokenizerAdapter:
     def count_tokens(self, text: str) -> int:
         """Count tokens using llmcore's tokenizer.
 
-        Falls back to a word-based estimate (tokens ≈ words * 1.3)
-        if no tokenizer is available.
+        Falls back to llmcore's shared token utility if the injected facade
+        does not expose a synchronous token counter.
 
         Args:
             text: Text to count tokens for.
@@ -908,19 +923,22 @@ class LLMCoreTokenizerAdapter:
         try:
             # Try llmcore's count_tokens method
             if hasattr(self._llmcore, "count_tokens"):
-                return self._llmcore.count_tokens(text)
+                result = self._llmcore.count_tokens(text)
+                if not inspect.isawaitable(result):
+                    return int(result)
 
             # Try context manager's token counting
             if hasattr(self._llmcore, "_context_manager"):
                 cm = self._llmcore._context_manager
                 if hasattr(cm, "count_tokens"):
-                    return cm.count_tokens(text)
+                    result = cm.count_tokens(text)
+                    if not inspect.isawaitable(result):
+                        return int(result)
 
         except Exception as e:
             logger.debug(f"Token counting via llmcore failed: {e}")
 
-        # Fallback: word-based estimate (~1.3 tokens per word for English)
-        return int(len(text.split()) * 1.3)
+        return llmcore_count_tokens(text)
 
 
 # =============================================================================

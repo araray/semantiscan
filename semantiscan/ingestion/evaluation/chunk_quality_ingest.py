@@ -33,6 +33,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from llmcore.tokens import count_tokens
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -233,11 +235,7 @@ def assess_table_preservation(text: str) -> tuple[bool, list[str]]:
 
 
 def _estimate_tokens(text: str) -> int:
-    """Estimate token count using simple whitespace + punctuation heuristic.
-
-    Approximation: ~4 characters per token (English average).
-    Reasonably accurate for most Western languages; tends to
-    undercount CJK.
+    """Count tokens using LLMCore's shared primitive.
 
     Args:
         text: Input text.
@@ -245,12 +243,7 @@ def _estimate_tokens(text: str) -> int:
     Returns:
         Estimated token count.
     """
-    if not text:
-        return 0
-    # Heuristic: split on whitespace and punctuation
-    words = re.findall(r"\S+", text)
-    # Approximate: each word is ~1.3 tokens on average
-    return max(1, int(len(words) * 1.3))
+    return count_tokens(text)
 
 
 def assess_size_compliance(

@@ -1600,8 +1600,8 @@ class TestEmbeddingManagerTokenizer:
             assert isinstance(result, int)
             assert result >= 1
 
-    def test_get_token_estimator_with_tiktoken(self):
-        """Token estimator uses tiktoken when available."""
+    def test_get_token_estimator_uses_llmcore(self):
+        """Token estimator delegates to LLMCore."""
         from semantiscan.config_models import EmbeddingModelConfig
         from semantiscan.core.embedding.manager import EmbeddingManager
 
@@ -1612,8 +1612,6 @@ class TestEmbeddingManagerTokenizer:
         )
 
         mock_st = MagicMock()
-        mock_tokenizer = MagicMock()
-        mock_tokenizer.encode = MagicMock(return_value=[1, 2, 3])
 
         with (
             patch(
@@ -1624,15 +1622,14 @@ class TestEmbeddingManagerTokenizer:
                 "semantiscan.core.embedding.manager.SentenceTransformer",
                 return_value=mock_st,
             ),
-            patch(
-                "semantiscan.core.embedding.manager.tiktoken",
-            ) as mock_tiktoken,
+            patch("semantiscan.core.embedding.manager.count_tokens", return_value=3) as mock_count,
         ):
-            mock_tiktoken.get_encoding = MagicMock(return_value=mock_tokenizer)
             mgr = EmbeddingManager(config)
             estimator = mgr.get_token_estimator()
             result = estimator("hello world")
             assert result == 3
+
+        mock_count.assert_called_once_with("hello world", model="test-model")
 
 
 class TestEmbeddingManagerGetEmbedding:

@@ -150,6 +150,60 @@ class TestParallelGraphFusion:
 
         # "shared" should be ranked first (highest combined score)
         assert result[0].chunk_id == "shared"
+        assert result[0].metadata["source"] == "hybrid"
+        assert result[0].metadata["fusion_sources"] == ["vector", "graph"]
+
+    @pytest.mark.asyncio
+    async def test_graph_entity_alias_boosts_vector_chunk(self):
+        """Graph entity IDs matching vector metadata fuse onto the vector chunk ID."""
+        vectors = [
+            _make_result(
+                "chunk-login",
+                0.9,
+                content="vector login chunk",
+                entity_id="fn-login",
+            ),
+            _make_result("v_only", 0.8),
+        ]
+        graph_neighbors = [
+            {
+                "entity_id": "fn-login",
+                "content": "graph login entity",
+                "rel_type": "CALLS",
+                "depth": 1,
+                "entity_type": "function",
+                "natural_key": "repo:app/fn:login",
+            },
+            {
+                "entity_id": "graph-only",
+                "content": "graph only",
+                "rel_type": "DEFINES",
+                "depth": 1,
+                "entity_type": "function",
+            },
+        ]
+        graph_store = _make_graph_store(graph_neighbors)
+
+        result = await parallel_graph_fusion(
+            "query",
+            vector_results=vectors,
+            graph_store=graph_store,
+            seed_entity_ids=["s1"],
+        )
+
+        chunk_ids = [r.chunk_id for r in result]
+        assert "chunk-login" in chunk_ids
+        assert "fn-login" not in chunk_ids
+        fused = next(r for r in result if r.chunk_id == "chunk-login")
+        assert fused.content == "vector login chunk"
+        assert fused.metadata["source"] == "hybrid"
+        assert fused.metadata["fusion_sources"] == ["vector", "graph"]
+        assert fused.metadata["graph_entity_id"] == "fn-login"
+        assert fused.metadata["graph_rel_types"] == ["CALLS"]
+
+        graph_only = next(r for r in result if r.chunk_id == "graph-only")
+        assert graph_only.metadata["source"] == "graph"
+        assert graph_only.metadata["fusion_sources"] == ["graph"]
 
     @pytest.mark.asyncio
     async def test_traversal_failure_graceful(self):
@@ -291,6 +345,8 @@ class TestParallelGraphFusion:
         graph_results = [r for r in result if r.metadata.get("source") == "graph"]
         assert len(graph_results) == 1
         gr = graph_results[0]
+        assert gr.metadata["fusion_sources"] == ["graph"]
         assert gr.metadata["graph_depth"] == 2
         assert gr.metadata["graph_rel_type"] == "IMPORTS"
+        assert gr.metadata["graph_entity_id"] == "g1"
         assert gr.metadata["entity_type"] == "function"

@@ -928,6 +928,37 @@ class GraphSyncConfig(BaseModel):
     )
 
 
+GraphRuleFilterOp = Literal[
+    "eq",
+    "neq",
+    "in",
+    "not_in",
+    "exists",
+    "missing",
+    "contains",
+    "not_contains",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "prefix",
+    "suffix",
+    "regex",
+    "matches",
+]
+
+
+class GraphRuleFilterAppConfig(BaseModel):
+    """Post-traversal graph neighbor rule filter."""
+
+    field: str = Field(..., min_length=1, description="Neighbor field or dotted path to inspect.")
+    op: GraphRuleFilterOp = Field(
+        default="eq",
+        description="Comparison operator used by graph expansion rule filtering.",
+    )
+    value: Any = Field(default=None, description="Comparison value for operators that need one.")
+
+
 class GraphExpansionAppConfig(BaseModel):
     """Graph expansion parameters (§74.3 [semantiscan.graph.expansion]).
 
@@ -941,6 +972,12 @@ class GraphExpansionAppConfig(BaseModel):
         ge=1,
         le=50,
         description="Maximum seed results to graph-expand.",
+    )
+    expansion_rounds: int = Field(
+        default=1,
+        ge=1,
+        le=5,
+        description="Bounded frontier expansion rounds.",
     )
     max_depth: int = Field(
         default=2,
@@ -973,6 +1010,13 @@ class GraphExpansionAppConfig(BaseModel):
         ge=0.0,
         le=1.0,
         description="Minimum edge confidence threshold.",
+    )
+    rule_filters: list[GraphRuleFilterAppConfig] = Field(
+        default_factory=list,
+        description=(
+            "Post-traversal neighbor rule filters. Each rule has field, op, "
+            "and optional value keys."
+        ),
     )
 
 

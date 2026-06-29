@@ -35,16 +35,20 @@ from .bm25 import BM25Index
 from .contextual import enrich_chunks_with_context
 from .cross_collection import cross_collection_retrieve
 from .fusion import reciprocal_rank_fusion
-from .graph_expansion import GraphExpansionConfig, expand_results_with_graph
+from .graph_expansion import GraphExpansionConfig, GraphRuleFilter, expand_results_with_graph
 from .graph_fusion import parallel_graph_fusion
 from .hybrid import HybridRetriever
 from .hyde import HyDERetriever
 from .multi_query import MultiQueryRetriever
 from .reranker import (
     DEFAULT_CROSS_ENCODER_MODEL,
+    CrossEncoderReranker,
     LLMReranker,
+    clear_cross_encoder_reranker_cache,
+    get_cross_encoder_reranker,
     rerank_with_cross_encoder,
     rerank_with_llm,
+    warm_up_cross_encoder,
 )
 from .router import route_query
 from .sota import SOTAConfig, apply_auth_filter, apply_temporal_filter, sota_retrieve
@@ -61,8 +65,12 @@ __all__ = [
     "HybridRetriever",
     "HyDERetriever",
     "MultiQueryRetriever",
+    "CrossEncoderReranker",
     "LLMReranker",
     "DEFAULT_CROSS_ENCODER_MODEL",
+    "get_cross_encoder_reranker",
+    "warm_up_cross_encoder",
+    "clear_cross_encoder_reranker_cache",
     "rerank_with_cross_encoder",
     "rerank_with_llm",
     "reciprocal_rank_fusion",
@@ -73,6 +81,7 @@ __all__ = [
     "enrich_chunks_with_context",
     # Phase 9C: Graph-enhanced retrieval
     "GraphExpansionConfig",
+    "GraphRuleFilter",
     "expand_results_with_graph",
     "parallel_graph_fusion",
     # Phase 13: SOTA pipeline
@@ -127,11 +136,11 @@ def get_retriever(
     cfg = config or {}
 
     # --- Normalise aliases ------------------------------------------------
-    _ALIASES: dict[str, str] = {
+    _aliases: dict[str, str] = {
         "dense": "vector",
         "multiquery": "multi_query",
     }
-    strategy = _ALIASES.get(strategy, strategy)
+    strategy = _aliases.get(strategy, strategy)
 
     # --- Dispatch ---------------------------------------------------------
 

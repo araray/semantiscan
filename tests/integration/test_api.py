@@ -44,6 +44,18 @@ class MockLLM:
         return f"Answer based on context: {message[:100]}..."
 
 
+class AsyncChunkMetaStore:
+    """Async MetaStore v2 stub for retrieval enrichment tests."""
+
+    def __init__(self, metadata: dict[str, dict]) -> None:
+        self.metadata = metadata
+        self.calls: list[list[str]] = []
+
+    async def get_resolved_chunk_metadata(self, chunk_ids: list[str]) -> dict[str, dict]:
+        self.calls.append(list(chunk_ids))
+        return {chunk_id: self.metadata.get(chunk_id, {}) for chunk_id in chunk_ids}
+
+
 # =============================================================================
 # COLLECTION LIFECYCLE TESTS
 # =============================================================================
@@ -154,6 +166,58 @@ class TestRetrieveAPI:
             assert r.content
 
     @pytest.mark.asyncio
+    async def test_retrieve_enriches_citations_from_metastore_v2(self):
+        """retrieve() uses async MetaStore v2 metadata to populate citations."""
+        store = InMemoryVectorStore()
+        embedder = SimpleEmbedder(dim=32)
+        docs = ["def authenticate(user, password): return True"]
+        embs = await embedder.embed(docs)
+        await store.add(
+            "test",
+            ids=["c1"],
+            embeddings=embs,
+            documents=docs,
+            metadatas=[{"source_file": "legacy.py"}],
+        )
+        meta_store = AsyncChunkMetaStore(
+            {
+                "c1": {
+                    "chunk_id": "c1",
+                    "chunk_entity_id": "chunk-ent-1",
+                    "chunk_pid": "pid:chunk-1",
+                    "file_entity_id": "file-ent-1",
+                    "file_path": "src/auth.py",
+                    "language": "python",
+                    "start_line": 10,
+                    "end_line": 14,
+                    "collection": "test",
+                }
+            }
+        )
+
+        batch = await retrieve(
+            "authenticate",
+            collection="test",
+            storage=store,
+            embedder=embedder,
+            top_k=1,
+            metadata_store=meta_store,
+        )
+
+        assert meta_store.calls == [["c1"]]
+        result = batch.results[0]
+        assert result.metadata["chunk_entity_id"] == "chunk-ent-1"
+        assert result.metadata["chunk_pid"] == "pid:chunk-1"
+        assert result.source_file == "src/auth.py"
+        assert result.start_line == 10
+        assert result.end_line == 14
+        assert result.citation is not None
+        assert result.citation.chunk_entity_id == "chunk-ent-1"
+        assert result.citation.chunk_pid == "pid:chunk-1"
+        assert result.citation.file_entity_id == "file-ent-1"
+        assert result.citation.source == "src/auth.py"
+
+    @pytest.mark.asyncio
     async def test_retrieve_with_filter(self):
         """retrieve() applies metadata filters."""
         store = InMemoryVectorStore()
@@ -242,6 +306,49 @@ class TestAskAPI:
         assert result.source_count > 0
         assert result.query == "How does login work?"
         assert result.duration_ms > 0
+
+    @pytest.mark.asyncio
+    async def test_ask_sources_include_typed_citations(self):
+        """ask() exposes typed citations in public sources when available."""
+        store = InMemoryVectorStore()
+        embedder = SimpleEmbedder(dim=32)
+        llm = MockLLM()
+        docs = ["def login(): return True"]
+        embs = await embedder.embed(docs)
+        await store.add(
+            "proj",
+            ids=["c1"],
+            embeddings=embs,
+            documents=docs,
+            metadatas=[{"source_file": "legacy.py"}],
+        )
+        meta_store = AsyncChunkMetaStore(
+            {
+                "c1": {
+                    "chunk_entity_id": "chunk-ent-1",
+                    "chunk_pid": "pid:chunk-1",
+                    "file_path": "src/auth.py",
+                    "start_line": 1,
+                    "end_line": 3,
+                }
+            }
+        )
+
+        result = await ask(
+            "How does login work?",
+            collection="proj",
+            storage=store,
+            embedder=embedder,
+            llm=llm,
+            top_k=1,
+            metadata_store=meta_store,
+        )
+
+        assert result.sources
+        citation = result.sources[0]["citation"]
+        assert citation["chunk_entity_id"] == "chunk-ent-1"
+        assert citation["chunk_pid"] == "pid:chunk-1"
+        assert citation["source"] == "src/auth.py"
 
     @pytest.mark.asyncio
     async def test_ask_empty_collection(self):

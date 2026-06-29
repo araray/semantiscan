@@ -3,10 +3,10 @@
 Adapter layer bridging semantiscan protocols to concrete backends.
 
 Public adapters (always available):
-    standalone.py — Test doubles with no external dependencies.
+    standalone.py — Test doubles with no provider-service dependencies.
         InMemoryVectorStore    — In-memory vector store (reference impl).
         SimpleEmbedder         — Deterministic hash-based embeddings.
-        SimpleTokenizer        — Word-count token estimator.
+        SimpleTokenizer        — Thin facade over llmcore token estimation.
 
 Public adapters (require llmcore):
     llmcore_adapter.py — Production bridge to llmcore's async API.
@@ -31,9 +31,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 # =========================================================================
-# Standalone adapters — always available (pure Python, no deps)
+# Standalone adapters — always available without provider services
 # =========================================================================
-from .standalone import InMemoryVectorStore, SimpleEmbedder, SimpleTokenizer
+from .standalone import InMemoryVectorStore, SimpleEmbedder, SimpleTokenizer  # noqa: E402
 
 __all__: list[str] = [
     "InMemoryVectorStore",
@@ -46,7 +46,7 @@ __all__: list[str] = [
 # =========================================================================
 
 try:
-    from .llmcore_adapter import (
+    from .llmcore_adapter import (  # noqa: F401
         LLMCoreEmbedderAdapter,
         LLMCoreLLMAdapter,
         LLMCoreTokenizerAdapter,

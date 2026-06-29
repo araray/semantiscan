@@ -20,7 +20,9 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 
 from ..models.queries import RetrievalResult
 from ..protocols import LLMProtocol
@@ -49,6 +51,104 @@ _RERANK_USER = "Query: {query}\n\nSnippet:\n{content}\n\nRelevance score (0-10):
 
 
 DEFAULT_CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-12-v2"
+
+
+class CrossEncoderReranker:
+    """Cached cross-encoder reranker with an explicit warm-up lifecycle."""
+
+    def __init__(self, model_name: str = DEFAULT_CROSS_ENCODER_MODEL) -> None:
+        self.model_name = model_name
+        self._model = None
+        self._warmup_lock = asyncio.Lock()
+
+    @property
+    def is_warmed_up(self) -> bool:
+        """Return whether the cross-encoder model is loaded."""
+        return self._model is not None
+
+    async def warm_up(self) -> None:
+        """Load the cross-encoder model once, off the event loop."""
+        if self._model is not None:
+            return
+        if not HAS_CROSS_ENCODER:
+            raise RuntimeError("sentence-transformers is not installed")
+
+        async with self._warmup_lock:
+            if self._model is not None:
+                return
+            start = time.monotonic()
+            self._model = await asyncio.to_thread(_CrossEncoder, self.model_name)
+            duration_ms = (time.monotonic() - start) * 1000
+            logger.info(
+                "Cross-encoder reranker '%s' warmed up in %.0f ms",
+                self.model_name,
+                duration_ms,
+            )
+
+    async def rerank(
+        self,
+        query: str,
+        results: list[RetrievalResult],
+        *,
+        top_k: int = 5,
+    ) -> list[RetrievalResult]:
+        """Rerank retrieval results using the warmed cross-encoder model."""
+        if not results:
+            return results
+
+        await self.warm_up()
+        if self._model is None:
+            raise RuntimeError("cross-encoder model failed to warm up")
+
+        pairs = [(query, r.content) for r in results]
+        scores = await asyncio.to_thread(self._model.predict, pairs)
+        scored_results = list(zip(results, scores, strict=False))
+        scored_results.sort(key=lambda x: float(x[1]), reverse=True)
+
+        reranked: list[RetrievalResult] = []
+        for result, score in scored_results[:top_k]:
+            reranked.append(
+                RetrievalResult(
+                    chunk_id=result.chunk_id,
+                    content=result.content,
+                    score=float(score),
+                    metadata={
+                        **result.metadata,
+                        "original_score": result.score,
+                        "reranker": self.model_name,
+                    },
+                    strategy=f"reranked({result.strategy})",
+                )
+            )
+
+        return reranked
+
+
+_CROSS_ENCODER_RERANKERS: dict[str, CrossEncoderReranker] = {}
+
+
+def get_cross_encoder_reranker(
+    model_name: str | None = None,
+) -> CrossEncoderReranker:
+    """Return the cached cross-encoder reranker for *model_name*."""
+    resolved_model = model_name or DEFAULT_CROSS_ENCODER_MODEL
+    reranker = _CROSS_ENCODER_RERANKERS.get(resolved_model)
+    if reranker is None:
+        reranker = CrossEncoderReranker(resolved_model)
+        _CROSS_ENCODER_RERANKERS[resolved_model] = reranker
+    return reranker
+
+
+async def warm_up_cross_encoder(model_name: str | None = None) -> CrossEncoderReranker:
+    """Warm and return the cached cross-encoder reranker for *model_name*."""
+    reranker = get_cross_encoder_reranker(model_name)
+    await reranker.warm_up()
+    return reranker
+
+
+def clear_cross_encoder_reranker_cache() -> None:
+    """Clear cached cross-encoder rerankers, primarily for tests."""
+    _CROSS_ENCODER_RERANKERS.clear()
 
 
 class LLMReranker:
@@ -199,33 +299,8 @@ async def rerank_with_cross_encoder(
         return results[:top_k]
 
     try:
-        model = _CrossEncoder(model_name)
-
-        # Score all (query, document) pairs
-        pairs = [(query, r.content) for r in results]
-        scores = model.predict(pairs)
-
-        # Attach scores and sort
-        scored_results = list(zip(results, scores))
-        scored_results.sort(key=lambda x: float(x[1]), reverse=True)
-
-        reranked: list[RetrievalResult] = []
-        for result, score in scored_results[:top_k]:
-            reranked.append(
-                RetrievalResult(
-                    chunk_id=result.chunk_id,
-                    content=result.content,
-                    score=float(score),
-                    metadata={
-                        **result.metadata,
-                        "original_score": result.score,
-                        "reranker": model_name,
-                    },
-                    strategy=f"reranked({result.strategy})",
-                )
-            )
-
-        return reranked
+        reranker = get_cross_encoder_reranker(model_name)
+        return await reranker.rerank(query, results, top_k=top_k)
 
     except ImportError:
         logger.warning("sentence-transformers not installed, skipping reranking")

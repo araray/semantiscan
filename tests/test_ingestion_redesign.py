@@ -22,6 +22,7 @@ import textwrap
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from llmcore.tokens import count_tokens
 
 from semantiscan.chunking.markdown_header import MarkdownHeaderChunker
 from semantiscan.indexing.gitignore import GitIgnoreFilter, _matches_any
@@ -48,20 +49,17 @@ class TestEstimateTokens:
         assert _estimate_tokens("") == 0
 
     def test_short_text(self):
-        # "hello" = 5 chars → 5//4 = 1 token
-        assert _estimate_tokens("hello") == 1
+        assert _estimate_tokens("hello") == count_tokens("hello")
 
     def test_code_block(self):
         code = "def hello_world():\n    print('Hello, World!')\n"
         tokens = _estimate_tokens(code)
-        # 47 chars → 47//4 = 11 tokens
-        assert tokens == len(code) // 4
+        assert tokens == count_tokens(code)
 
     def test_long_document(self):
         text = "word " * 2000  # ~10000 chars
         tokens = _estimate_tokens(text)
-        assert tokens == len(text) // 4
-        assert tokens == 2500  # 10000 / 4
+        assert tokens == count_tokens(text)
 
 
 class TestGetEmbeddingMaxTokens:

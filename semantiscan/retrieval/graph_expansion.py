@@ -31,6 +31,7 @@ References:
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -45,6 +46,65 @@ logger = logging.getLogger(__name__)
 # CONFIGURATION
 # =============================================================================
 
+_MISSING = object()
+_RULE_OPS = frozenset(
+    {
+        "eq",
+        "neq",
+        "in",
+        "not_in",
+        "exists",
+        "missing",
+        "contains",
+        "not_contains",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "prefix",
+        "suffix",
+        "regex",
+        "matches",
+    }
+)
+
+
+@dataclass(frozen=True)
+class GraphRuleFilter:
+    """Declarative post-traversal filter for graph neighbors.
+
+    Rules are evaluated against the neighbor dict returned by a graph backend.
+    ``field`` may reference a top-level key (for example ``"entity_type"``),
+    a dotted path (``"properties.language"``), or a key inside the
+    ``properties`` payload (``"language"``).
+    """
+
+    field: str
+    op: str = "eq"
+    value: Any = None
+
+    def __post_init__(self) -> None:
+        op = self.op.strip().lower()
+        if not self.field.strip():
+            raise ValueError("GraphRuleFilter.field must not be empty")
+        if op not in _RULE_OPS:
+            raise ValueError(f"Unsupported graph rule filter op: {self.op!r}")
+        object.__setattr__(self, "field", self.field.strip())
+        object.__setattr__(self, "op", op)
+
+    @classmethod
+    def from_config(cls, value: GraphRuleFilter | dict[str, Any]) -> GraphRuleFilter:
+        """Build a rule from a dataclass instance or config dictionary."""
+        if isinstance(value, GraphRuleFilter):
+            return value
+        if not isinstance(value, dict):
+            raise TypeError("graph rule filters must be dictionaries")
+        return cls(
+            field=str(value.get("field", "")),
+            op=str(value.get("op", "eq")),
+            value=value.get("value"),
+        )
+
 
 @dataclass
 class GraphExpansionConfig:
@@ -57,6 +117,7 @@ class GraphExpansionConfig:
     Attributes:
         enabled:            Master switch for graph expansion.
         max_seed_chunks:    Maximum number of seed results to expand.
+        expansion_rounds:   Number of bounded expansion frontier rounds.
         max_depth:          Graph traversal depth per seed.
         max_graph_results:  Cap on graph-expanded results appended.
         edge_types:         Edge types to follow during traversal.
@@ -64,10 +125,13 @@ class GraphExpansionConfig:
         graph_score_decay:  Score multiplier per hop (``seed.score × decay^depth``).
         min_confidence:     Minimum edge confidence threshold.
         as_of:              ISO timestamp for temporal filtering (Pattern 5).
+        rule_filters:       Declarative post-traversal filters applied to graph
+                            neighbors before they become retrieval results.
     """
 
     enabled: bool = True
     max_seed_chunks: int = 5
+    expansion_rounds: int = 1
     max_depth: int = 2
     max_graph_results: int = 10
     edge_types: list[str] = field(
@@ -77,6 +141,7 @@ class GraphExpansionConfig:
     graph_score_decay: float = 0.7
     min_confidence: float = 0.5
     as_of: str | None = None
+    rule_filters: list[GraphRuleFilter] = field(default_factory=list)
 
     @classmethod
     def from_config_dict(cls, cfg: dict[str, Any]) -> GraphExpansionConfig:
@@ -95,6 +160,7 @@ class GraphExpansionConfig:
         return cls(
             enabled=cfg.get("enabled", True),
             max_seed_chunks=cfg.get("max_seed_chunks", 5),
+            expansion_rounds=cfg.get("expansion_rounds", 1),
             max_depth=cfg.get("max_depth", cfg.get("max_hops", 2)),
             max_graph_results=cfg.get("max_graph_results", 10),
             edge_types=cfg.get("edge_types", _default_edge_types),
@@ -105,6 +171,7 @@ class GraphExpansionConfig:
             ),
             min_confidence=cfg.get("min_confidence", 0.5),
             as_of=cfg.get("as_of"),
+            rule_filters=_parse_rule_filters(cfg.get("rule_filters", cfg.get("rules", []))),
         )
 
 
@@ -163,80 +230,122 @@ async def expand_results_with_graph(
         results=results[: config.max_seed_chunks],
     )
 
-    seeds_processed = 0
-
+    frontier: list[_FrontierNode] = []
     for seed in results[: config.max_seed_chunks]:
         entity_id = entity_map.get(seed.chunk_id)
-        if not entity_id:
+        if entity_id:
+            frontier.append(
+                _FrontierNode(
+                    entity_id=entity_id,
+                    score=seed.score,
+                    seed_chunk_id=seed.chunk_id,
+                    depth=0,
+                )
+            )
+        else:
             logger.debug(
                 "No entity mapping for chunk_id=%s; skipping graph expansion",
                 seed.chunk_id,
             )
-            continue
 
-        try:
-            neighbors = await graph_store.traverse(
-                entity_id,
-                rel_types=config.edge_types or None,
-                direction=config.direction,
-                max_depth=config.max_depth,
-                expansion_limit=config.max_graph_results * 2,  # over-fetch
-                min_confidence=config.min_confidence,
-                as_of=config.as_of,
-            )
-        except Exception:
-            logger.warning(
-                "Graph traversal failed for seed entity_id=%s (chunk_id=%s)",
-                entity_id,
-                seed.chunk_id,
-                exc_info=True,
-            )
-            continue
+    seeds_processed = 0
+    expanded_entity_ids = {node.entity_id for node in frontier}
+    max_rounds = max(config.expansion_rounds, 1)
 
-        seeds_processed += 1
+    for expansion_round in range(1, max_rounds + 1):
+        if not frontier or len(graph_results) >= config.max_graph_results:
+            break
 
-        for neighbor in neighbors:
-            neighbor_entity_id = neighbor.get("entity_id", "")
-            if not neighbor_entity_id:
+        next_frontier: list[_FrontierNode] = []
+
+        for frontier_node in frontier:
+            if len(graph_results) >= config.max_graph_results:
+                break
+
+            try:
+                neighbors = await graph_store.traverse(
+                    frontier_node.entity_id,
+                    rel_types=config.edge_types or None,
+                    direction=config.direction,
+                    max_depth=config.max_depth,
+                    expansion_limit=config.max_graph_results * 2,  # over-fetch
+                    min_confidence=config.min_confidence,
+                    as_of=config.as_of,
+                )
+            except Exception:
+                logger.warning(
+                    "Graph traversal failed for entity_id=%s (seed_chunk_id=%s)",
+                    frontier_node.entity_id,
+                    frontier_node.seed_chunk_id,
+                    exc_info=True,
+                )
                 continue
 
-            # Find chunk(s) associated with this neighbor entity
-            neighbor_chunks = await _find_chunks_for_entity(
-                neighbor_entity_id,
-                meta_store=meta_store,
-                neighbor_data=neighbor,
-            )
+            seeds_processed += 1
+            neighbors = _filter_neighbors_by_rules(neighbors, config.rule_filters)
 
-            for nchunk in neighbor_chunks:
-                chunk_id = nchunk.get("chunk_id", "")
-                if not chunk_id or chunk_id in expanded_chunk_ids:
+            for neighbor in neighbors:
+                if len(graph_results) >= config.max_graph_results:
+                    break
+
+                neighbor_entity_id = neighbor.get("entity_id", "")
+                if not neighbor_entity_id:
                     continue
 
-                expanded_chunk_ids.add(chunk_id)
-                depth = neighbor.get("depth", 1)
-                decayed_score = seed.score * (config.graph_score_decay**depth)
+                depth = _neighbor_depth(neighbor)
+                total_depth = frontier_node.depth + depth
+                decayed_score = frontier_node.score * (config.graph_score_decay**depth)
 
-                graph_results.append(
-                    RetrievalResult(
-                        chunk_id=chunk_id,
-                        content=nchunk.get("content", neighbor.get("content", "")),
-                        score=decayed_score,
-                        metadata={
-                            **nchunk,
-                            "source": "graph",
-                            "graph_depth": depth,
-                            "graph_rel_type": neighbor.get("rel_type", ""),
-                            "graph_direction": neighbor.get("direction", ""),
-                            "graph_entity_id": neighbor_entity_id,
-                            "seed_chunk_id": seed.chunk_id,
-                        },
-                        strategy="graph_expansion",
-                    )
+                neighbor_chunks = await _find_chunks_for_entity(
+                    neighbor_entity_id,
+                    meta_store=meta_store,
+                    neighbor_data=neighbor,
                 )
 
-        # Early exit if we've collected enough
-        if len(graph_results) >= config.max_graph_results:
-            break
+                added_result = False
+                for nchunk in neighbor_chunks:
+                    chunk_id = nchunk.get("chunk_id", "")
+                    if not chunk_id or chunk_id in expanded_chunk_ids:
+                        continue
+
+                    expanded_chunk_ids.add(chunk_id)
+                    added_result = True
+
+                    graph_results.append(
+                        RetrievalResult(
+                            chunk_id=chunk_id,
+                            content=nchunk.get("content", neighbor.get("content", "")),
+                            score=decayed_score,
+                            metadata={
+                                **nchunk,
+                                "source": "graph",
+                                "graph_depth": total_depth,
+                                "graph_round": expansion_round,
+                                "graph_rel_type": neighbor.get("rel_type", ""),
+                                "graph_direction": neighbor.get("direction", ""),
+                                "graph_entity_id": neighbor_entity_id,
+                                "seed_chunk_id": frontier_node.seed_chunk_id,
+                            },
+                            strategy="graph_expansion",
+                        )
+                    )
+
+                if (
+                    expansion_round < max_rounds
+                    and added_result
+                    and neighbor_entity_id not in expanded_entity_ids
+                ):
+                    expanded_entity_ids.add(neighbor_entity_id)
+                    next_frontier.append(
+                        _FrontierNode(
+                            entity_id=neighbor_entity_id,
+                            score=decayed_score,
+                            seed_chunk_id=frontier_node.seed_chunk_id,
+                            depth=total_depth,
+                        )
+                    )
+
+        frontier = next_frontier
 
     # Sort graph results by score, cap, combine
     graph_results.sort(key=lambda r: r.score, reverse=True)
@@ -265,6 +374,143 @@ async def expand_results_with_graph(
     )
 
     return combined
+
+
+@dataclass(frozen=True)
+class _FrontierNode:
+    entity_id: str
+    score: float
+    seed_chunk_id: str
+    depth: int
+
+
+def _parse_rule_filters(raw_rules: Any) -> list[GraphRuleFilter]:
+    """Parse graph rule filters from config data."""
+    if raw_rules is None:
+        return []
+    if isinstance(raw_rules, GraphRuleFilter):
+        return [raw_rules]
+    if isinstance(raw_rules, dict):
+        return [GraphRuleFilter.from_config(raw_rules)]
+    if isinstance(raw_rules, list | tuple):
+        return [GraphRuleFilter.from_config(rule) for rule in raw_rules]
+    raise TypeError("graph rule filters must be a dict or list of dicts")
+
+
+def _filter_neighbors_by_rules(
+    neighbors: list[dict[str, Any]],
+    rules: list[GraphRuleFilter],
+) -> list[dict[str, Any]]:
+    """Return neighbors that satisfy every configured graph rule filter."""
+    if not rules:
+        return neighbors
+    return [neighbor for neighbor in neighbors if all(_matches_rule(neighbor, rule) for rule in rules)]
+
+
+def _matches_rule(neighbor: dict[str, Any], rule: GraphRuleFilter) -> bool:
+    actual = _get_rule_field(neighbor, rule.field)
+    expected = rule.value
+
+    if rule.op == "exists":
+        return actual is not _MISSING and actual is not None
+    if rule.op == "missing":
+        return actual is _MISSING or actual is None
+    if actual is _MISSING:
+        return False
+    if rule.op == "eq":
+        return actual == expected
+    if rule.op == "neq":
+        return actual != expected
+    if rule.op == "in":
+        return _value_in_expected(actual, expected)
+    if rule.op == "not_in":
+        return not _value_in_expected(actual, expected)
+    if rule.op == "contains":
+        return _contains(actual, expected)
+    if rule.op == "not_contains":
+        return not _contains(actual, expected)
+    if rule.op in {"gt", "gte", "lt", "lte"}:
+        return _compare(actual, expected, rule.op)
+    if rule.op == "prefix":
+        return isinstance(actual, str) and isinstance(expected, str) and actual.startswith(expected)
+    if rule.op == "suffix":
+        return isinstance(actual, str) and isinstance(expected, str) and actual.endswith(expected)
+    if rule.op in {"regex", "matches"}:
+        if not isinstance(actual, str) or not isinstance(expected, str):
+            return False
+        try:
+            return re.search(expected, actual) is not None
+        except re.error:
+            return False
+    return False
+
+
+def _get_rule_field(neighbor: dict[str, Any], field: str) -> Any:
+    """Resolve a rule field from top-level neighbor data or properties."""
+    if field in neighbor:
+        return neighbor[field]
+
+    value = _deep_get(neighbor, field.split("."))
+    if value is not _MISSING:
+        return value
+
+    properties = neighbor.get("properties")
+    if isinstance(properties, dict):
+        if field in properties:
+            return properties[field]
+        return _deep_get(properties, field.split("."))
+
+    return _MISSING
+
+
+def _deep_get(data: dict[str, Any], parts: list[str]) -> Any:
+    current: Any = data
+    for part in parts:
+        if not isinstance(current, dict) or part not in current:
+            return _MISSING
+        current = current[part]
+    return current
+
+
+def _value_in_expected(actual: Any, expected: Any) -> bool:
+    if not isinstance(expected, list | tuple | set | frozenset):
+        expected = [expected]
+    if isinstance(actual, list | tuple | set | frozenset):
+        return any(item in expected for item in actual)
+    return actual in expected
+
+
+def _contains(actual: Any, expected: Any) -> bool:
+    if isinstance(actual, str):
+        return isinstance(expected, str) and expected in actual
+    if isinstance(actual, dict):
+        return expected in actual or expected in actual.values()
+    if isinstance(actual, list | tuple | set | frozenset):
+        return expected in actual
+    return False
+
+
+def _compare(actual: Any, expected: Any, op: str) -> bool:
+    try:
+        left = float(actual)
+        right = float(expected)
+    except (TypeError, ValueError):
+        return False
+    if op == "gt":
+        return left > right
+    if op == "gte":
+        return left >= right
+    if op == "lt":
+        return left < right
+    return left <= right
+
+
+def _neighbor_depth(neighbor: dict[str, Any]) -> int:
+    try:
+        depth = int(neighbor.get("depth", 1))
+    except (TypeError, ValueError):
+        depth = 1
+    return max(depth, 1)
 
 
 # =============================================================================

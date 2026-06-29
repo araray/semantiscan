@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..models.queries import RetrievalResult
+from ..models.queries import Citation, RetrievalResult
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
 
 logger = logging.getLogger(__name__)
@@ -81,13 +81,23 @@ class VectorRetriever:
         # 3. Convert to RetrievalResult
         results: list[RetrievalResult] = []
         for item in raw_results:
+            chunk_id = item.get("id", "")
+            score = item.get("score", 0.0)
+            metadata = item.get("metadata", {})
             results.append(
                 RetrievalResult(
-                    chunk_id=item.get("id", ""),
+                    chunk_id=chunk_id,
                     content=item.get("document", ""),
-                    score=item.get("score", 0.0),
-                    metadata=item.get("metadata", {}),
+                    score=score,
+                    metadata=metadata,
                     strategy="vector",
+                    citation=Citation.from_dict(item.get("citation"))
+                    or Citation.from_metadata(
+                        metadata,
+                        chunk_id=chunk_id,
+                        score=score,
+                        strategy="vector",
+                    ),
                 )
             )
 

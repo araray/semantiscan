@@ -95,6 +95,7 @@ async def parallel_graph_fusion(
         return vector_results[:max_results]
 
     start = time.monotonic()
+    vector_aliases = _vector_entity_aliases(vector_results)
 
     # Pipeline 2: Graph traversal results
     graph_results: list[RetrievalResult] = []
@@ -130,10 +131,13 @@ async def parallel_graph_fusion(
 
             # Rank-based scoring within graph pipeline
             rank_score = 1.0 / (rank_pos + 1)
+            natural_key = neighbor.get("natural_key", "")
+            canonical_chunk_id = vector_aliases.get(entity_id) or vector_aliases.get(natural_key)
+            canonical_chunk_id = canonical_chunk_id or entity_id
 
             graph_results.append(
                 RetrievalResult(
-                    chunk_id=entity_id,
+                    chunk_id=canonical_chunk_id,
                     content=content or content_preview,
                     score=rank_score,
                     metadata={
@@ -141,8 +145,9 @@ async def parallel_graph_fusion(
                         "graph_depth": neighbor.get("depth", 1),
                         "graph_rel_type": neighbor.get("rel_type", ""),
                         "graph_seed_id": seed_id,
+                        "graph_entity_id": entity_id,
                         "entity_type": neighbor.get("entity_type", ""),
-                        "natural_key": neighbor.get("natural_key", ""),
+                        "natural_key": natural_key,
                     },
                     strategy="graph_traversal",
                 )
@@ -165,6 +170,7 @@ async def parallel_graph_fusion(
         weights=[vector_weight, graph_weight],
         strategy_name="parallel_fusion",
     )
+    fused = _merge_fusion_source_metadata(fused, vector_results, graph_results)
 
     fused = fused[:max_results]
 
@@ -191,3 +197,83 @@ async def parallel_graph_fusion(
     )
 
     return fused
+
+
+def _vector_entity_aliases(vector_results: list[RetrievalResult]) -> dict[str, str]:
+    """Map vector result entity identifiers to their canonical chunk IDs."""
+    aliases: dict[str, str] = {}
+    for result in vector_results:
+        for key in (
+            result.chunk_id,
+            result.metadata.get("entity_id"),
+            result.metadata.get("chunk_entity_id"),
+            result.metadata.get("metastore_entity_id"),
+            result.metadata.get("graph_entity_id"),
+            result.metadata.get("natural_key"),
+        ):
+            if key:
+                aliases.setdefault(str(key), result.chunk_id)
+    return aliases
+
+
+def _merge_fusion_source_metadata(
+    fused: list[RetrievalResult],
+    vector_results: list[RetrievalResult],
+    graph_results: list[RetrievalResult],
+) -> list[RetrievalResult]:
+    """Annotate fused results with vector/graph source contributions."""
+    vector_by_id = {result.chunk_id: result for result in vector_results}
+    graph_by_id: dict[str, list[RetrievalResult]] = {}
+    for result in graph_results:
+        graph_by_id.setdefault(result.chunk_id, []).append(result)
+
+    annotated: list[RetrievalResult] = []
+    for result in fused:
+        metadata = dict(result.metadata)
+        sources: list[str] = []
+
+        vector_result = vector_by_id.get(result.chunk_id)
+        if vector_result is not None:
+            sources.append("vector")
+            metadata.setdefault("vector_score", vector_result.score)
+            metadata.setdefault("vector_strategy", vector_result.strategy)
+
+        matching_graph = graph_by_id.get(result.chunk_id, [])
+        if matching_graph:
+            sources.append("graph")
+            metadata["graph_score"] = max(item.score for item in matching_graph)
+            metadata["graph_rel_types"] = [
+                item.metadata.get("graph_rel_type", "")
+                for item in matching_graph
+                if item.metadata.get("graph_rel_type")
+            ]
+            metadata["graph_entity_ids"] = [
+                item.metadata.get("graph_entity_id", item.chunk_id) for item in matching_graph
+            ]
+            first_graph = matching_graph[0]
+            for key in (
+                "graph_depth",
+                "graph_rel_type",
+                "graph_seed_id",
+                "graph_entity_id",
+                "entity_type",
+                "natural_key",
+            ):
+                if key in first_graph.metadata:
+                    metadata.setdefault(key, first_graph.metadata[key])
+
+        if sources:
+            metadata["fusion_sources"] = sources
+            metadata["source"] = "hybrid" if len(sources) > 1 else sources[0]
+
+        annotated.append(
+            RetrievalResult(
+                chunk_id=result.chunk_id,
+                content=result.content,
+                score=result.score,
+                metadata=metadata,
+                strategy=result.strategy,
+            )
+        )
+
+    return annotated

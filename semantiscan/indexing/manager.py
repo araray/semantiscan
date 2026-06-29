@@ -18,6 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from llmcore.tokens import count_tokens
+
 from ..chunking import ChunkerProtocol, detect_language, get_chunker
 from ..metastore.pid import pid_generator
 from ..models.chunks import ChunkMetadata, ProcessedChunk
@@ -33,8 +35,8 @@ logger = logging.getLogger(__name__)
 
 
 def _estimate_tokens(text: str) -> int:
-    """Estimate token count.  ~4 chars per token for mixed code/text."""
-    return len(text) // 4
+    """Count tokens using LLMCore's shared primitive."""
+    return count_tokens(text)
 
 
 def _get_embedding_max_tokens(config: dict[str, Any]) -> int:
