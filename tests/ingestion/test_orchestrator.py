@@ -26,15 +26,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from pathlib import Path
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from semantiscan.events import Event, EventBus, EventType
 from semantiscan.ingestion.identify import FormatInfo
 from semantiscan.ingestion.models import (
-    Asset,
     Block,
     BlockType,
     DocumentFormat,

@@ -15,7 +15,6 @@ Covers:
 
 from __future__ import annotations
 
-import pytest
 
 from semantiscan.ingestion.chunking.base import (
     ChunkBudget,
@@ -32,7 +31,6 @@ from semantiscan.ingestion.models import (
     BlockType,
     DocumentFormat,
     DocumentIR,
-    SourceLocation,
 )
 from semantiscan.models.chunks import ContentType, RichChunk
 

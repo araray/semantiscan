@@ -25,8 +25,6 @@ from semantiscan.ingestion.chunking.strategy_selector import (
 )
 from semantiscan.ingestion.models import (
     Asset,
-    AssetDerived,
-    AssetKind,
     Block,
     BlockType,
     DocumentFormat,

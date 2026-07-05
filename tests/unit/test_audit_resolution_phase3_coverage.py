@@ -22,7 +22,6 @@ import asyncio
 import json
 import os
 import tempfile
-from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 

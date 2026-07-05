@@ -30,11 +30,8 @@ References:
 
 from __future__ import annotations
 
-import asyncio
 import base64
-import io
 import logging
-from functools import partial
 from typing import Any
 
 from semantiscan.ingestion.protocols import CaptionResult

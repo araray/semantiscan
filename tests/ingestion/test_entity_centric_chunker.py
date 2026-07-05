@@ -13,7 +13,6 @@ Covers:
 
 from __future__ import annotations
 
-import pytest
 
 from semantiscan.ingestion.chunking.base import ChunkBudget
 from semantiscan.ingestion.chunking.entity_centric import (

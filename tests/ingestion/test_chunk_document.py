@@ -19,10 +19,7 @@ from semantiscan.ingestion.chunking import (
     ALL_STRATEGIES,
     ChunkBudget,
     chunk_document,
-    chunk_hierarchical,
-    chunk_stanza_aware,
     estimate_tokens,
-    select_chunking_strategy,
 )
 from semantiscan.ingestion.models import (
     Block,

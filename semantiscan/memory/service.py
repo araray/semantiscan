@@ -1134,7 +1134,7 @@ class MemoryService:
 
         # Group by cluster label
         clusters: dict[int, list[dict[str, Any]]] = {}
-        for label, item_data in zip(labels, eligible):
+        for label, item_data in zip(labels, eligible, strict=False):
             clusters.setdefault(int(label), []).append(item_data)
 
         # Count meaningful clusters (≥2 members)
@@ -1147,7 +1147,7 @@ class MemoryService:
 
         # Distill each cluster via LLM
         distilled_count = 0
-        for cluster_id, members in multi_clusters.items():
+        for members in multi_clusters.values():
             new_eid = await self._distill_cluster(members, run_id)
             if new_eid is not None:
                 distilled_count += 1
@@ -2168,7 +2168,10 @@ class MemoryService:
             if isinstance(results, dict):
                 ids = results.get("ids", [[]])[0]
                 distances = results.get("distances", [[]])[0]
-                return [{"id": id_, "score": 1.0 - dist} for id_, dist in zip(ids, distances)]
+                return [
+                    {"id": id_, "score": 1.0 - dist}
+                    for id_, dist in zip(ids, distances, strict=False)
+                ]
             return results if isinstance(results, list) else []
         except TypeError:
             logger.warning(

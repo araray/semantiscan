@@ -322,7 +322,7 @@ def get_chunker(
                     min_chunk_size=min_chunk_size,
                 )
 
-            from ..models.chunks import ChunkMetadata, HierarchicalChunk, ProcessedChunk
+            from ..models.chunks import ChunkMetadata, ProcessedChunk
 
             ts_chunker = TreeSitterChunker(
                 max_chunk_size=chunk_size,

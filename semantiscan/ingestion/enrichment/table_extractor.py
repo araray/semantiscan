@@ -49,7 +49,8 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 try:
-    import pdfplumber as _pdfplumber_mod
+    # Availability probe only — the extractor imports pdfplumber lazily.
+    import pdfplumber as _pdfplumber_mod  # noqa: F401
 
     _HAS_PDFPLUMBER = True
 except ImportError:

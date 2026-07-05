@@ -16,12 +16,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from semantiscan.ingestion.protocols import OcrEngineProtocol, OcrResult
+from semantiscan.ingestion.protocols import OcrResult
 
 
 # ---------------------------------------------------------------------------

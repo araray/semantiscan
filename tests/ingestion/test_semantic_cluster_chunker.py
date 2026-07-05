@@ -12,10 +12,8 @@ Covers (V-XVII-15):
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
 
 import numpy as np
-import pytest
 
 from semantiscan.ingestion.chunking.base import ChunkBudget
 from semantiscan.ingestion.chunking.semantic_cluster import (

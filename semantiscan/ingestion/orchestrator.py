@@ -45,10 +45,10 @@ from pathlib import Path
 from typing import Any
 
 from ..events import Event, EventBus, EventType, event_bus as _global_bus
-from ..models.chunks import ChunkMetadata, ContentType, ProcessedChunk, RichChunk
+from ..models.chunks import ContentType, RichChunk
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
 from .chunking import ChunkBudget, chunk_document, select_chunking_strategy
-from .identify import FormatInfo, identify, is_rich_document
+from .identify import FormatInfo, identify
 from .models import DocumentFormat, DocumentIR
 from .normalize import NormalizationResult, normalize
 from .protocols import (
@@ -992,8 +992,6 @@ class RichDocumentIngestor:
         diagnostics: list[str] = []
 
         try:
-            from .enrichment.image_embedder import ClipImageEmbedder
-
             # Use embed_assets if available (ClipImageEmbedder provides it)
             if hasattr(self.image_embedder, "embed_assets"):
                 img_results, img_stats = await self.image_embedder.embed_assets(

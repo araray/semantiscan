@@ -29,10 +29,7 @@ References:
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import Any
 
-import pytest
 
 from semantiscan.ingestion.evaluation.extraction_fidelity import (
     ExtractionFidelityResult,
@@ -45,10 +42,8 @@ from semantiscan.ingestion.evaluation.extraction_fidelity import (
     assess_extraction_fidelity,
     _levenshtein_distance,
     _normalize_text,
-    _tokenize_words,
 )
 from semantiscan.ingestion.evaluation.chunk_quality_ingest import (
-    ChunkStructuralResult,
     assess_equation_preservation,
     assess_table_preservation,
     assess_size_compliance,
@@ -636,12 +631,6 @@ class TestIngestionEvaluationReport:
         assert report.passed is True
 
     def test_passed_with_good_results(self):
-        from semantiscan.ingestion.evaluation.extraction_fidelity import (
-            ExtractionFidelityResult,
-            TextAccuracyResult,
-            BlockTypeAccuracyResult,
-            MetadataCompletenessResult,
-        )
         report = IngestionEvaluationReport(
             stages_run=1,
             extraction_fidelity=ExtractionFidelityResult(
@@ -655,12 +644,6 @@ class TestIngestionEvaluationReport:
         assert report.passed is True
 
     def test_failed_text_accuracy(self):
-        from semantiscan.ingestion.evaluation.extraction_fidelity import (
-            ExtractionFidelityResult,
-            TextAccuracyResult,
-            BlockTypeAccuracyResult,
-            MetadataCompletenessResult,
-        )
         report = IngestionEvaluationReport(
             stages_run=1,
             extraction_fidelity=ExtractionFidelityResult(

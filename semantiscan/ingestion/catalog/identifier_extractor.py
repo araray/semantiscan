@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..models import Block, DocumentIR
+from ..models import DocumentIR
 
 logger = logging.getLogger(__name__)
 

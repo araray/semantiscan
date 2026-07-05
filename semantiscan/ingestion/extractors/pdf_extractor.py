@@ -40,14 +40,13 @@ import hashlib
 import logging
 import re
 import statistics
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 from semantiscan.exceptions import ExtractionError
 from semantiscan.ingestion.models import (
     Asset,
-    AssetDerived,
     AssetKind,
     Block,
     BlockType,

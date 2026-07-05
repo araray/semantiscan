@@ -40,14 +40,12 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-import io
 import logging
 import re
 import shutil
 import subprocess
 import tempfile
 from functools import partial
-from pathlib import Path
 from typing import Any
 
 from semantiscan.ingestion.protocols import CaptionResult, ChemResult

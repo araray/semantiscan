@@ -16,7 +16,6 @@ References:
 
 from __future__ import annotations
 
-import pytest
 
 from semantiscan.ingestion.models import (
     Block,

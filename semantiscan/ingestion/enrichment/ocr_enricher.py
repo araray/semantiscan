@@ -42,7 +42,6 @@ References:
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
 import time
 from collections import Counter

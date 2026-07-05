@@ -17,7 +17,6 @@ Covers:
 
 from __future__ import annotations
 
-import pytest
 
 from semantiscan.ingestion.catalog.identifier_extractor import (
     IdentifierExtractionResult,

@@ -135,7 +135,9 @@ async def vector_store(request):
             pytest.skip("SEMANTISCAN_TEST_PG_URL not set")
             return
         try:
-            import asyncpg
+            # Probe asyncpg here: _pgvector_store imports it lazily, so
+            # importing the adapter alone would not surface its absence.
+            import asyncpg  # noqa: F401
 
             from semantiscan.adapters._pgvector_store import PgVectorStore
         except (ImportError, ModuleNotFoundError):

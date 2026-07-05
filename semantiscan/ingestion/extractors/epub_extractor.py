@@ -49,7 +49,6 @@ from semantiscan.ingestion.models import (
     CatalogRecord,
     DocumentFormat,
     DocumentIR,
-    SourceLocation,
     SpineItem,
 )
 

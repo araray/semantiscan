@@ -50,7 +50,6 @@ import io
 import logging
 import tempfile
 from functools import partial
-from pathlib import Path
 from typing import Any
 
 from semantiscan.ingestion.protocols import OcrResult
