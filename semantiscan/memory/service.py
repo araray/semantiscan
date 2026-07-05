@@ -150,6 +150,11 @@ class MemoryService:
         vector_store: VectorStoreProtocol for semantic search (optional).
         llm: LLM adapter for importance scoring (optional).
         config: Configuration dict (from MemoryConfig or raw dict).
+        owns_meta_store: When True, this service is responsible for the
+            MetaStore's lifecycle and :meth:`close` releases its
+            connection/pool.  Set by the factory when it builds the
+            store itself; leave False for injected stores whose
+            lifecycle is managed by the caller.
     """
 
     def __init__(
@@ -159,12 +164,15 @@ class MemoryService:
         vector_store: Any | None = None,
         llm: Any | None = None,
         config: dict[str, Any] | None = None,
+        *,
+        owns_meta_store: bool = False,
     ):
         self._meta = meta_store
         self._embedder = embedder
         self._vector = vector_store
         self._llm = llm
         self._config = config or {}
+        self._owns_meta_store = owns_meta_store
 
         # Working memory — in-process only (Decision D2)
         working_capacity = self._config.get("working_memory_size", 50)
@@ -1622,6 +1630,32 @@ class MemoryService:
           - Pinning critical items (``working.pin("goal: ...")``).
         """
         return self._working
+
+    # ------------------------------------------------------------------
+    # 9. LIFECYCLE — MetaStore ownership & release
+    # ------------------------------------------------------------------
+
+    @property
+    def meta_store(self) -> MetaStoreProtocol:
+        """The underlying MetaStore backend (for lifecycle management)."""
+        return self._meta
+
+    @property
+    def owns_meta_store(self) -> bool:
+        """True when this service built (and must close) its MetaStore."""
+        return self._owns_meta_store
+
+    async def close(self) -> None:
+        """Release the MetaStore connection/pool if this service owns it.
+
+        An injected MetaStore is left untouched — its lifecycle belongs
+        to whoever created it.  Safe to call multiple times (backend
+        ``close()`` implementations are idempotent).  Without this,
+        aiosqlite's non-daemon worker thread keeps the interpreter
+        alive at exit and asyncpg pools leak connections.
+        """
+        if self._owns_meta_store and hasattr(self._meta, "close"):
+            await self._meta.close()
 
     # ------------------------------------------------------------------
     # HEALTH CHECK (§92.2)

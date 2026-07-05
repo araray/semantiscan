@@ -1500,6 +1500,7 @@ class SemantiscanAPI:
         *,
         meta_store: Any | None,
         config: dict[str, Any] | None,
+        timeout: float = 60.0,
     ) -> Any | None:
         """Auto-build a default MemoryService for ``from_llmcore``.
 
@@ -1507,34 +1508,63 @@ class SemantiscanAPI:
         (:func:`semantiscan.memory.factory.build_memory_service`),
         reusing the llmcore-derived adapters for the vector plane.
 
+        The build runs in a temporary event loop (directly, or in a
+        worker thread when called from async code).  Loop-bound
+        resources (the asyncpg pool) are released before that loop is
+        discarded so the store reconnects lazily inside the caller's
+        real event loop; aiosqlite connections need no such handling
+        (each call binds to the then-current running loop).
+
+        Args:
+            adapters: llmcore-derived adapter dict.
+            meta_store: Pre-built MetaStore to reuse (optional).
+            config: Raw configuration dict.
+            timeout: Wall-clock cap (seconds) for the async-context
+                build path.
+
         Returns:
             A working MemoryService, or ``None`` (with a single warning
             naming the missing piece) when construction cannot proceed.
         """
         import asyncio
-        from concurrent.futures import ThreadPoolExecutor
 
         try:
             from .memory.factory import build_memory_service
 
-            coro = build_memory_service(
-                config,
-                meta_store=meta_store,
-                embedder=adapters.get("embedder"),
-                vector_store=adapters.get("storage"),
-                llm=adapters.get("llm"),
-            )
+            async def _build() -> Any:
+                service = await build_memory_service(
+                    config,
+                    meta_store=meta_store,
+                    embedder=adapters.get("embedder"),
+                    vector_store=adapters.get("storage"),
+                    llm=adapters.get("llm"),
+                )
+                # This coroutine runs in a throwaway loop.  An asyncpg
+                # pool created here (postgres backend) would be bound to
+                # it and unusable afterwards — drop the pool now; the
+                # store recreates it lazily in the caller's loop on
+                # first use (schema is already ensured).  Only an owned
+                # store may be touched: an injected one belongs to the
+                # caller (and never connected inside this loop anyway).
+                if service.owns_meta_store:
+                    from .metastore import PostgresMetaStore
+
+                    if PostgresMetaStore is not None and isinstance(
+                        service.meta_store, PostgresMetaStore
+                    ):
+                        await service.meta_store.close()
+                return service
+
             try:
                 asyncio.get_running_loop()
             except RuntimeError:
                 # No running loop — safe to run directly.
-                service = asyncio.run(coro)
+                service = asyncio.run(_build())
             else:
-                # Called from async context — run in a worker thread with
-                # its own loop (aiosqlite connections are loop-agnostic:
-                # each call binds to the then-current running loop).
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    service = pool.submit(asyncio.run, coro).result(timeout=60)
+                # Called from async context — run in an abandonable
+                # daemon thread with its own loop so a slow build can
+                # never block the caller's event loop past ``timeout``.
+                service = SemantiscanAPI._run_build_in_thread(_build(), timeout=timeout)
             logger.debug("Auto-built default MemoryService for from_llmcore")
             return service
         except Exception as exc:
@@ -1544,6 +1574,74 @@ class SemantiscanAPI:
                 exc,
             )
             return None
+
+    @staticmethod
+    def _run_build_in_thread(coro: Any, *, timeout: float) -> Any:
+        """Run *coro* to completion in a daemon thread with its own loop.
+
+        Unlike ``ThreadPoolExecutor.submit(...).result(timeout=...)``
+        (whose executor ``__exit__`` still joins the worker), this
+        enforces the timeout for real: after ``timeout`` seconds the
+        worker thread is abandoned rather than joined, so a hung build
+        cannot stall the caller — and a build that completes late is
+        closed by the worker itself instead of leaking its MetaStore
+        connection/pool.
+
+        Args:
+            coro: Coroutine to run (should resolve to an object with an
+                async ``close()`` for late-completion cleanup).
+            timeout: Seconds to wait before abandoning the build.
+
+        Returns:
+            The coroutine's result.
+
+        Raises:
+            TimeoutError: If the build did not finish within ``timeout``.
+            Exception: Whatever the coroutine raised.
+        """
+        import asyncio
+        import threading
+
+        lock = threading.Lock()
+        state: dict[str, Any] = {"result": None, "error": None, "abandoned": False}
+
+        async def _runner() -> None:
+            try:
+                result = await coro
+            except BaseException as exc:  # noqa: BLE001 — handed to the caller below
+                with lock:
+                    state["error"] = exc
+                return
+            with lock:
+                if not state["abandoned"]:
+                    state["result"] = result
+                    return
+            # The caller gave up waiting — dispose of the late result in
+            # this thread's loop so nothing leaks.
+            close = getattr(result, "close", None)
+            if close is not None:
+                try:
+                    await close()
+                except Exception:
+                    logger.warning(
+                        "Failed to close MemoryService built after timeout", exc_info=True
+                    )
+
+        thread = threading.Thread(
+            target=asyncio.run,
+            args=(_runner(),),
+            name="semantiscan-memory-build",
+            daemon=True,
+        )
+        thread.start()
+        thread.join(timeout)
+        with lock:
+            if state["error"] is not None:
+                raise state["error"]
+            if state["result"] is not None:
+                return state["result"]
+            state["abandoned"] = True
+        raise TimeoutError(f"MemoryService auto-build timed out after {timeout:.0f}s")
 
     # -- collection lifecycle -------------------------------------------------
 
@@ -2212,8 +2310,9 @@ class SemantiscanAPI:
     async def close(self) -> None:
         """Release all backend resources.
 
-        Closes meta_store, graph_store, and any connection pools.
-        Safe to call multiple times (idempotent).
+        Closes meta_store, graph_store, the memory service's owned
+        MetaStore, and any connection pools.  Safe to call multiple
+        times (idempotent).
         """
         if self._closed:
             return
@@ -2230,6 +2329,16 @@ class SemantiscanAPI:
                 await self._graph_store.close()
             except Exception:
                 logger.warning("Error closing graph_store", exc_info=True)
+
+        # The auto-built MemoryService (from_llmcore) owns its MetaStore;
+        # without this the aiosqlite worker thread / asyncpg pool leaks
+        # and can hang the interpreter at exit.  MemoryService.close()
+        # is a no-op for injected (caller-owned) stores.
+        if self._memory_service is not None and hasattr(self._memory_service, "close"):
+            try:
+                await self._memory_service.close()
+            except Exception:
+                logger.warning("Error closing memory_service", exc_info=True)
 
     async def health(self) -> dict[str, Any]:
         """Check health of all configured subsystems.

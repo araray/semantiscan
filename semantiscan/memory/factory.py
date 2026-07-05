@@ -122,7 +122,9 @@ async def build_memory_service(
     This is the canonical construction path.  An explicitly provided
     ``meta_store`` is used as-is (assumed schema-ready); otherwise one
     is built from the ``metastore`` config section via
-    :func:`build_meta_store`.
+    :func:`build_meta_store`.  A factory-built store is *owned* by the
+    returned service: ``MemoryService.close()`` releases its
+    connection/pool (injected stores are never closed by the service).
 
     Args:
         config: Raw configuration dict (``metastore`` / ``memory``
@@ -140,6 +142,7 @@ async def build_memory_service(
         ImportError: If a required driver is unavailable.
     """
     config = config if isinstance(config, dict) else {}
+    owns_meta_store = meta_store is None
     if meta_store is None:
         meta_store = await build_meta_store(_config_section(config, "metastore"))
 
@@ -149,4 +152,5 @@ async def build_memory_service(
         vector_store=vector_store,
         llm=llm,
         config=_config_section(config, "memory"),
+        owns_meta_store=owns_meta_store,
     )
