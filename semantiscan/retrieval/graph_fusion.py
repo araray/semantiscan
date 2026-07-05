@@ -29,6 +29,7 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any
@@ -101,22 +102,35 @@ async def parallel_graph_fusion(
     graph_results: list[RetrievalResult] = []
     seeds_traversed = 0
 
-    for seed_id in seed_entity_ids:
-        try:
-            neighbors = await graph_store.traverse(
-                seed_id,
-                max_depth=max_depth,
-                rel_types=rel_types,
-                expansion_limit=50,
-                min_confidence=min_confidence,
-                as_of=as_of,
-            )
-        except Exception:
-            logger.warning(
-                "Graph traversal failed for seed %s in parallel fusion",
-                seed_id,
-                exc_info=True,
-            )
+    # Traverse all seeds concurrently (capped at 4); a failed seed is skipped
+    # without failing the batch.  Results are assembled sequentially below in
+    # seed order so ranking and metadata are identical to the sequential path.
+    semaphore = asyncio.Semaphore(4)
+    failed = object()  # sentinel: distinguishes failure from any traversal result
+
+    async def _traverse_one(seed_id: str) -> Any:
+        async with semaphore:
+            try:
+                return await graph_store.traverse(
+                    seed_id,
+                    max_depth=max_depth,
+                    rel_types=rel_types,
+                    expansion_limit=50,
+                    min_confidence=min_confidence,
+                    as_of=as_of,
+                )
+            except Exception:
+                logger.warning(
+                    "Graph traversal failed for seed %s in parallel fusion",
+                    seed_id,
+                    exc_info=True,
+                )
+                return failed
+
+    traversals = await asyncio.gather(*[_traverse_one(s) for s in seed_entity_ids])
+
+    for seed_id, neighbors in zip(seed_entity_ids, traversals, strict=True):
+        if neighbors is failed:
             continue
 
         seeds_traversed += 1

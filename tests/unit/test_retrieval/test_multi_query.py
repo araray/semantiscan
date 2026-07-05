@@ -6,10 +6,14 @@ Tests cover:
 - Fusion of multi-query results
 - Fallback when LLM fails
 - Always includes original query
+- Concurrent search fan-out: order preservation and per-item fallback
 """
+
+import asyncio
 
 import pytest
 
+from semantiscan.models.queries import RetrievalResult
 from semantiscan.retrieval.multi_query import MultiQueryRetriever
 
 # =========================================================================
@@ -113,6 +117,51 @@ class TestMultiQueryFallback:
         # Should still search with original query
         assert storage.query_count == 1
         assert len(results) > 0
+
+
+class StubVectorRetriever:
+    """Per-query delays force out-of-order completion; one variant fails."""
+
+    _delays = {"original": 0.05, "v1": 0.02, "v2": 0.0, "v3": 0.0}
+
+    async def retrieve(self, query, *, top_k=10, filters=None):
+        await asyncio.sleep(self._delays.get(query, 0.0))
+        if query == "v2":
+            raise RuntimeError("variant search failed")
+        return [
+            RetrievalResult(
+                chunk_id=f"{query}-hit",
+                content=query,
+                score=1.0,
+                metadata={},
+                strategy="vector",
+            )
+        ]
+
+
+class TestMultiQueryFanOut:
+    """Concurrent search fan-out preserves order and per-item fallback."""
+
+    @pytest.mark.asyncio
+    async def test_order_preserved_and_failed_variant_skipped(self):
+        llm = MockLLM("v1\nv2\nv3")
+        retriever = MultiQueryRetriever(
+            MockEmbedder(),
+            MockStorage(_results()),
+            "col",
+            llm,
+            num_queries=3,
+        )
+        retriever._vector_retriever = StubVectorRetriever()
+
+        results = await retriever.retrieve("original", top_k=10)
+
+        # Each surviving query contributes one unique chunk at rank 0, so all
+        # fused RRF scores tie; the stable sort therefore keeps list order:
+        # original first, then variants in generation order — even though the
+        # original query's search completed last.  The failing variant (v2) is
+        # dropped without failing the batch.
+        assert [r.chunk_id for r in results] == ["original-hit", "v1-hit", "v3-hit"]
 
 
 class TestMultiQueryParsing:

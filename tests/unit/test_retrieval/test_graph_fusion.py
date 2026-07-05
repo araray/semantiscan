@@ -18,6 +18,7 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -302,6 +303,45 @@ class TestParallelGraphFusion:
         chunk_ids = {r.chunk_id for r in result}
         assert "g1" in chunk_ids
         assert "g2" in chunk_ids
+
+    @pytest.mark.asyncio
+    async def test_fan_out_preserves_seed_order_and_skips_failed_seed(self):
+        """Concurrent traversal keeps seed order and per-seed fallback.
+
+        The slowest seed (s1) completes last and a middle seed (s2) fails,
+        yet graph ranking must follow seed order (s1 before s3) and the
+        failure must not fail the batch.
+        """
+        vectors = [_make_result("v1", 0.9)]
+
+        async def _traverse(seed_id: str, **kwargs: Any) -> list[dict[str, Any]]:
+            if seed_id == "s1":
+                await asyncio.sleep(0.05)  # slowest seed completes last
+                return [{"entity_id": "g1", "content": "from s1", "rel_type": "CALLS", "depth": 1}]
+            if seed_id == "s2":
+                raise RuntimeError("traversal failed")
+            return [{"entity_id": "g2", "content": "from s3", "rel_type": "DEFINES", "depth": 1}]
+
+        graph_store = AsyncMock()
+        graph_store.traverse = AsyncMock(side_effect=_traverse)
+
+        result = await parallel_graph_fusion(
+            "query",
+            vector_results=vectors,
+            graph_store=graph_store,
+            seed_entity_ids=["s1", "s2", "s3"],
+        )
+
+        chunk_ids = [r.chunk_id for r in result]
+        assert "g1" in chunk_ids
+        assert "g2" in chunk_ids
+        # Graph ranking follows seed order (s1 before s3), not completion order
+        assert chunk_ids.index("g1") < chunk_ids.index("g2")
+        g1 = next(r for r in result if r.chunk_id == "g1")
+        g2 = next(r for r in result if r.chunk_id == "g2")
+        assert g1.metadata["graph_seed_id"] == "s1"
+        assert g2.metadata["graph_seed_id"] == "s3"
+        assert graph_store.traverse.call_count == 3
 
     @pytest.mark.asyncio
     async def test_empty_neighbors_returns_vector(self):
