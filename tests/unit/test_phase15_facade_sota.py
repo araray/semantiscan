@@ -816,7 +816,8 @@ class TestSemantiscanAPIFactory:
             "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
             return_value=mock_adapters,
         ):
-            api = SemantiscanAPI.from_llmcore(mock_core)
+            # auto_memory=False keeps this test hermetic (no MetaStore build).
+            api = SemantiscanAPI.from_llmcore(mock_core, auto_memory=False)
             assert api._storage is mock_adapters["storage"]
             assert api._embedder is mock_adapters["embedder"]
             assert api._llm is mock_adapters["llm"]
@@ -832,6 +833,133 @@ class TestSemantiscanAPIFactory:
         ):
             with pytest.raises(ConfigurationError, match="Failed to create adapters"):
                 SemantiscanAPI.from_llmcore(MagicMock())
+
+    # -- auto_memory (S-1) ---------------------------------------------------
+
+    @staticmethod
+    def _mock_adapters() -> dict[str, Any]:
+        """Adapter dict as returned by create_adapters_from_llmcore."""
+        return {
+            "storage": _mock_storage(),
+            "embedder": _mock_embedder(),
+            "llm": _mock_llm(),
+            "tokenizer": MagicMock(),
+        }
+
+    def test_from_llmcore_auto_builds_memory_service(self, tmp_path):
+        """auto_memory=True (default) builds a usable MemoryService."""
+        from semantiscan.api import SemantiscanAPI
+        from semantiscan.memory import MemoryService
+
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            api = SemantiscanAPI.from_llmcore(
+                MagicMock(),
+                config={"metastore": {"sqlite_path": str(tmp_path / "meta.db")}},
+            )
+
+        assert isinstance(api._memory_service, MemoryService)
+
+        async def _test():
+            entity_id = await api.memory_add(text="the auth module uses OAuth2")
+            assert entity_id
+            item = await api.memory_get(entity_id)
+            assert item is not None
+            assert item.text == "the auth module uses OAuth2"
+            response = await api.memory_search("auth module")
+            assert response is not None
+
+        asyncio.run(_test())
+
+    def test_from_llmcore_auto_memory_reuses_meta_store(self):
+        """An explicitly passed meta_store is reused by the auto-built service."""
+        from semantiscan.api import SemantiscanAPI
+        from semantiscan.memory import MemoryService
+
+        mock_ms = MagicMock()
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            api = SemantiscanAPI.from_llmcore(MagicMock(), meta_store=mock_ms)
+
+        assert isinstance(api._memory_service, MemoryService)
+        assert api._memory_service._meta is mock_ms
+
+    def test_from_llmcore_auto_memory_inside_running_loop(self):
+        """Auto-build also works when from_llmcore is called from async code."""
+        from semantiscan.api import SemantiscanAPI
+        from semantiscan.memory import MemoryService
+
+        mock_ms = MagicMock()
+
+        async def _test():
+            with patch(
+                "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+                return_value=self._mock_adapters(),
+            ):
+                return SemantiscanAPI.from_llmcore(MagicMock(), meta_store=mock_ms)
+
+        api = asyncio.run(_test())
+        assert isinstance(api._memory_service, MemoryService)
+        assert api._memory_service._meta is mock_ms
+
+    def test_from_llmcore_auto_memory_false_warns_and_keeps_none(self, caplog):
+        """auto_memory=False leaves memory None and logs one warning."""
+        from semantiscan.api import SemantiscanAPI
+
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            with caplog.at_level("WARNING", logger="semantiscan.api"):
+                api = SemantiscanAPI.from_llmcore(MagicMock(), auto_memory=False)
+
+        assert api._memory_service is None
+        warnings = [
+            r for r in caplog.records if "semantiscan memory disabled" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+
+    def test_from_llmcore_auto_memory_build_failure_warns_and_keeps_none(self, caplog):
+        """A failed auto-build falls back to None with one warning naming the cause."""
+        from semantiscan.api import SemantiscanAPI
+
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            with caplog.at_level("WARNING", logger="semantiscan.api"):
+                api = SemantiscanAPI.from_llmcore(
+                    MagicMock(),
+                    config={"metastore": {"backend": "no-such-backend"}},
+                )
+
+        assert api._memory_service is None
+        warnings = [
+            r for r in caplog.records if "semantiscan memory disabled" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+        assert "no-such-backend" in warnings[0].getMessage()
+
+    def test_from_llmcore_explicit_memory_service_wins(self, caplog):
+        """An explicitly passed memory_service is used untouched — no auto-build."""
+        from semantiscan.api import SemantiscanAPI
+
+        sentinel = MagicMock()
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            with caplog.at_level("WARNING", logger="semantiscan.api"):
+                api = SemantiscanAPI.from_llmcore(MagicMock(), memory_service=sentinel)
+
+        assert api._memory_service is sentinel
+        assert not [
+            r for r in caplog.records if "semantiscan memory disabled" in r.getMessage()
+        ]
 
 
 # =============================================================================

@@ -1429,6 +1429,7 @@ class SemantiscanAPI:
         meta_store: Any | None = None,
         graph_store: Any | None = None,
         memory_service: Any | None = None,
+        auto_memory: bool = True,
         config: dict[str, Any] | None = None,
     ) -> SemantiscanAPI:
         """Create a ``SemantiscanAPI`` from an llmcore instance.
@@ -1439,8 +1440,17 @@ class SemantiscanAPI:
         Args:
             llmcore_instance: An initialised ``LLMCore`` instance.
             meta_store: Optional MetaStoreProtocol implementation.
+                Also reused as the MemoryService's store when memory is
+                auto-built.
             graph_store: Optional GraphStoreProtocol implementation.
-            memory_service: Optional MemoryService.
+            memory_service: Optional MemoryService.  When provided it is
+                used as-is (``auto_memory`` is ignored).
+            auto_memory: When True (default) and ``memory_service`` is
+                omitted, build a default MemoryService from the llmcore
+                adapters plus ``config`` (``metastore`` / ``memory``
+                sections; SQLite at ``~/.llmcore/metastore.db`` by
+                default).  On failure, memory stays disabled and a
+                single warning is logged.
             config: Additional configuration dict.
 
         Returns:
@@ -1459,6 +1469,20 @@ class SemantiscanAPI:
                 code="API_ADAPTER_CREATION_FAILED",
             ) from exc
 
+        if memory_service is None:
+            if auto_memory:
+                memory_service = cls._build_default_memory_service(
+                    adapters,
+                    meta_store=meta_store,
+                    config=config,
+                )
+            else:
+                logger.warning(
+                    "semantiscan memory disabled: auto_memory=False and no "
+                    "memory_service provided; memory_* methods will raise "
+                    "ConfigurationError"
+                )
+
         return cls(
             storage=adapters["storage"],
             embedder=adapters["embedder"],
@@ -1469,6 +1493,57 @@ class SemantiscanAPI:
             memory_service=memory_service,
             config=config,
         )
+
+    @staticmethod
+    def _build_default_memory_service(
+        adapters: dict[str, Any],
+        *,
+        meta_store: Any | None,
+        config: dict[str, Any] | None,
+    ) -> Any | None:
+        """Auto-build a default MemoryService for ``from_llmcore``.
+
+        Delegates to the canonical construction path
+        (:func:`semantiscan.memory.factory.build_memory_service`),
+        reusing the llmcore-derived adapters for the vector plane.
+
+        Returns:
+            A working MemoryService, or ``None`` (with a single warning
+            naming the missing piece) when construction cannot proceed.
+        """
+        import asyncio
+        from concurrent.futures import ThreadPoolExecutor
+
+        try:
+            from .memory.factory import build_memory_service
+
+            coro = build_memory_service(
+                config,
+                meta_store=meta_store,
+                embedder=adapters.get("embedder"),
+                vector_store=adapters.get("storage"),
+                llm=adapters.get("llm"),
+            )
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                # No running loop — safe to run directly.
+                service = asyncio.run(coro)
+            else:
+                # Called from async context — run in a worker thread with
+                # its own loop (aiosqlite connections are loop-agnostic:
+                # each call binds to the then-current running loop).
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    service = pool.submit(asyncio.run, coro).result(timeout=60)
+            logger.debug("Auto-built default MemoryService for from_llmcore")
+            return service
+        except Exception as exc:
+            logger.warning(
+                "semantiscan memory disabled: failed to auto-build MemoryService (%s); "
+                "memory_* methods will raise ConfigurationError",
+                exc,
+            )
+            return None
 
     # -- collection lifecycle -------------------------------------------------
 
