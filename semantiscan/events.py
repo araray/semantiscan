@@ -217,6 +217,59 @@ class Event:
 
 
 # =============================================================================
+# SHARED EVENT SPINE FORWARDING (llmcore, plan S-3)
+# =============================================================================
+
+#: Sentinel meaning the ``llmcore.shared_events`` import has not been attempted.
+_SPINE_UNSET = object()
+
+#: Cached ``llmcore.shared_events`` module; ``None`` when unavailable.
+_spine: Any = _SPINE_UNSET
+
+
+def _get_spine() -> Any:
+    """Return ``llmcore.shared_events`` if importable, else ``None``.
+
+    The import is attempted lazily on first use and the result (module or
+    ``None``) is cached. Soft dependency: semantiscan keeps working against
+    environments without llmcore, or with an llmcore too old to provide
+    ``shared_events``.
+    """
+    global _spine
+    if _spine is _SPINE_UNSET:
+        try:
+            from llmcore import shared_events
+        except ImportError:
+            shared_events = None  # type: ignore[assignment]
+        _spine = shared_events
+    return _spine
+
+
+def _forward_to_spine(event: Event) -> None:
+    """Additively mirror *event* onto the llmcore shared event spine.
+
+    Each dispatched :class:`Event` is forwarded as a
+    ``llmcore.shared_events.UnifiedEvent`` with ``source="semantiscan"`` and
+    the correlation id taken from the spine's contextvar (see
+    ``llmcore.shared_events.correlation_context``).
+
+    No-op when llmcore is unavailable or no spine sinks are registered, and
+    never raises — spine forwarding must not disturb the emitting code path.
+    """
+    spine = _get_spine()
+    if spine is None or not spine.has_sinks():
+        return
+    try:
+        spine.emit(spine.new_event("semantiscan", event.event_type.value, event.to_dict()))
+    except Exception:
+        logger.debug(
+            "Failed to forward %s to the shared event spine",
+            event.event_type.value,
+            exc_info=True,
+        )
+
+
+# =============================================================================
 # EVENT BUS
 # =============================================================================
 
@@ -339,6 +392,11 @@ class EventBus:
         propagate — the event bus never disrupts the caller's control
         flow.
 
+        Each dispatched event is additionally mirrored onto the llmcore
+        shared event spine when llmcore is importable and spine sinks are
+        registered (see :func:`_forward_to_spine`); this is purely additive
+        and never affects local dispatch.
+
         Args:
             event: The event to dispatch.
         """
@@ -351,6 +409,8 @@ class EventBus:
 
         for handler in typed_handlers + global_handlers:
             self._invoke(handler, event)
+
+        _forward_to_spine(event)
 
     def _invoke(self, handler: EventCallback, event: Event) -> None:
         """Safely invoke a single handler.
