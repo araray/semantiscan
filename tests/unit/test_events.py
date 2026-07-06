@@ -643,7 +643,7 @@ class TestSharedEventSpineForwarding:
     """Tests for additive forwarding onto the llmcore shared event spine."""
 
     def test_emitted_event_forwarded_as_unified_event_with_correlation_id(self):
-        from llmcore import shared_events
+        shared_events = pytest.importorskip("llmcore.shared_events")
 
         from semantiscan.events import Event, EventBus, EventType
 
@@ -675,7 +675,7 @@ class TestSharedEventSpineForwarding:
             shared_events.unregister_sink(sink)
 
     def test_forwarded_without_correlation_context_has_none_id(self):
-        from llmcore import shared_events
+        shared_events = pytest.importorskip("llmcore.shared_events")
 
         from semantiscan.events import Event, EventBus, EventType
 
@@ -690,7 +690,7 @@ class TestSharedEventSpineForwarding:
             shared_events.unregister_sink(sink)
 
     def test_module_level_emit_helper_is_forwarded(self):
-        from llmcore import shared_events
+        shared_events = pytest.importorskip("llmcore.shared_events")
 
         from semantiscan.events import EventType, emit
 
@@ -707,7 +707,7 @@ class TestSharedEventSpineForwarding:
             shared_events.unregister_sink(sink)
 
     def test_disabled_bus_does_not_forward(self):
-        from llmcore import shared_events
+        shared_events = pytest.importorskip("llmcore.shared_events")
 
         from semantiscan.events import Event, EventBus, EventType
 
