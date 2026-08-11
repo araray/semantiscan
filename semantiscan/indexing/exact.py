@@ -1,0 +1,408 @@
+"""Exact-generation ingestion for provenance-sensitive retrieval indexes.
+
+The ordinary vector-store contract intentionally has upsert semantics.  This
+module adds a narrower API for callers that already own chunking and source
+provenance and need Semantiscan to preserve that exact generation.
+
+An exact generation is *custody sealed*, not storage immutable: this module
+verifies every stored ID, document, and caller metadata value before issuing a
+receipt, but a holder of direct vector-store credentials can still mutate the
+collection afterwards.  Production deployments should therefore give those
+credentials only to the service enforcing this contract.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any, cast
+
+from ..exceptions import IndexingError
+from ..protocols import EmbedderProtocol, VectorStoreProtocol
+
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+_COLLECTION_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_RESERVED_PREFIX = "semantiscan_exact_"
+_CONTRACT_VERSION = "semantiscan.exact-generation.v1"
+_MAX_CHUNK_BYTES = 8 * 1024 * 1024
+_MAX_METADATA_BYTES = 256 * 1024
+_MAX_METADATA_KEY_BYTES = 256
+_MAX_METADATA_STRING_BYTES = 64 * 1024
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def _sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _validate_metadata(metadata: Mapping[str, Any], *, field_name: str) -> None:
+    for key, value in metadata.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError(f"{field_name} keys must be non-empty strings")
+        if len(key.encode("utf-8")) > _MAX_METADATA_KEY_BYTES:
+            raise ValueError(f"{field_name} key exceeds {_MAX_METADATA_KEY_BYTES} bytes")
+        if key.startswith(_RESERVED_PREFIX):
+            raise ValueError(f"{field_name} key uses reserved prefix {_RESERVED_PREFIX!r}")
+        if not isinstance(value, (str, int, float, bool)):
+            raise ValueError(f"{field_name}[{key!r}] must be a scalar value")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{field_name}[{key!r}] must be finite")
+        if isinstance(value, str) and len(value.encode("utf-8")) > _MAX_METADATA_STRING_BYTES:
+            raise ValueError(f"{field_name}[{key!r}] exceeds {_MAX_METADATA_STRING_BYTES} bytes")
+    if len(_canonical_json(dict(metadata))) > _MAX_METADATA_BYTES:
+        raise ValueError(f"{field_name} exceeds {_MAX_METADATA_BYTES} encoded bytes")
+
+
+@dataclass(frozen=True, slots=True)
+class ExactIndexChunk:
+    """A caller-chunked document with a stable ID and scalar provenance."""
+
+    chunk_id: str
+    content: str
+    metadata: Mapping[str, str | int | float | bool] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.chunk_id or len(self.chunk_id.encode("utf-8")) > 512:
+            raise ValueError("chunk_id must contain between 1 and 512 UTF-8 bytes")
+        if not self.content:
+            raise ValueError("content must not be empty")
+        if len(self.content.encode("utf-8")) > _MAX_CHUNK_BYTES:
+            raise ValueError(f"content exceeds {_MAX_CHUNK_BYTES} UTF-8 bytes")
+        _validate_metadata(self.metadata, field_name="metadata")
+        object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def content_digest(self) -> str:
+        """SHA-256 of the exact UTF-8 document stored in the vector backend."""
+        return _sha256(self.content.encode("utf-8"))
+
+    @property
+    def manifest_entry(self) -> dict[str, Any]:
+        """Canonical, content-addressed representation used by the generation."""
+        return {
+            "chunk_id": self.chunk_id,
+            "content_digest": self.content_digest,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ExactIndexGeneration:
+    """A deterministic set of chunks and generation-level provenance."""
+
+    chunks: tuple[ExactIndexChunk, ...]
+    metadata: Mapping[str, str | int | float | bool] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "chunks", tuple(self.chunks))
+        if not self.chunks:
+            raise ValueError("an exact index generation must contain at least one chunk")
+        if any(not isinstance(chunk, ExactIndexChunk) for chunk in self.chunks):
+            raise ValueError("chunks must contain only ExactIndexChunk values")
+        ids = [chunk.chunk_id for chunk in self.chunks]
+        if len(ids) != len(set(ids)):
+            raise ValueError("chunk_id values must be unique within a generation")
+        _validate_metadata(self.metadata, field_name="generation metadata")
+        object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def digest(self) -> str:
+        """Deterministic digest over metadata and chunks, independent of input order."""
+        manifest = {
+            "contract": _CONTRACT_VERSION,
+            "metadata": dict(self.metadata),
+            "chunks": [
+                chunk.manifest_entry
+                for chunk in sorted(self.chunks, key=lambda candidate: candidate.chunk_id)
+            ],
+        }
+        return _sha256(_canonical_json(manifest))
+
+    @property
+    def collection_metadata(self) -> dict[str, str | int | float | bool]:
+        """Metadata written when the generation collection is first created."""
+        return {
+            **self.metadata,
+            "semantiscan_exact_contract": _CONTRACT_VERSION,
+            "semantiscan_exact_generation_digest": self.digest,
+            "semantiscan_exact_generation_count": len(self.chunks),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ExactIndexReceipt:
+    """Proof that one exact generation was verified in one collection."""
+
+    collection: str
+    generation_digest: str
+    chunk_count: int
+    embedding_dimension: int
+    backend: str
+    created: bool
+    seal_scope: str = "api-custody"
+    backend_immutable: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.collection or not _COLLECTION_RE.fullmatch(self.collection):
+            raise ValueError("collection is invalid")
+        if not _DIGEST_RE.fullmatch(self.generation_digest):
+            raise ValueError("generation_digest must be a lowercase SHA-256 digest")
+        if (
+            type(self.chunk_count) is not int
+            or type(self.embedding_dimension) is not int
+            or self.chunk_count <= 0
+            or self.embedding_dimension <= 0
+        ):
+            raise ValueError("receipt counts and dimensions must be positive")
+        if self.seal_scope != "api-custody" or self.backend_immutable:
+            raise ValueError("exact-generation v1 receipts are API-custody seals")
+
+    @property
+    def digest(self) -> str:
+        """Deterministic digest of the verified receipt fields."""
+        return _sha256(
+            _canonical_json(
+                {
+                    "contract": _CONTRACT_VERSION,
+                    "collection": self.collection,
+                    "generation_digest": self.generation_digest,
+                    "chunk_count": self.chunk_count,
+                    "embedding_dimension": self.embedding_dimension,
+                    "backend": self.backend,
+                    "seal_scope": self.seal_scope,
+                    "backend_immutable": self.backend_immutable,
+                }
+            )
+        )
+
+
+def _index_error(message: str, *, code: str, **details: Any) -> IndexingError:
+    return IndexingError(message, code=code, details=details)
+
+
+def _expected_collection_metadata(
+    generation: ExactIndexGeneration,
+    embedding_dimension: int,
+) -> dict[str, str | int | float | bool]:
+    return {
+        **generation.collection_metadata,
+        "semantiscan_exact_embedding_dimension": embedding_dimension,
+    }
+
+
+def _expected_chunk_metadata(
+    generation: ExactIndexGeneration,
+    chunk: ExactIndexChunk,
+) -> dict[str, str | int | float | bool]:
+    return {
+        **chunk.metadata,
+        "semantiscan_exact_generation_digest": generation.digest,
+        "semantiscan_exact_chunk_digest": _sha256(_canonical_json(chunk.manifest_entry)),
+        "semantiscan_exact_content_digest": chunk.content_digest,
+    }
+
+
+async def _verify_collection_contract(
+    collection: str,
+    generation: ExactIndexGeneration,
+    *,
+    storage: VectorStoreProtocol,
+    embedding_dimension: int,
+) -> dict[str, Any]:
+    """Verify the generation marker before any vector can be written."""
+    info = await storage.collection_info(collection)
+    stored_metadata = info.get("metadata", {})
+    if not isinstance(stored_metadata, dict):
+        raise _index_error(
+            "collection metadata is not a mapping",
+            code="EXACT_INDEX_METADATA_INVALID",
+            collection=collection,
+        )
+    for key, expected_value in _expected_collection_metadata(
+        generation, embedding_dimension
+    ).items():
+        if stored_metadata.get(key) != expected_value:
+            raise _index_error(
+                "collection generation metadata does not match",
+                code="EXACT_INDEX_GENERATION_MISMATCH",
+                collection=collection,
+                metadata_key=key,
+            )
+    return cast(dict[str, Any], info)
+
+
+async def _verify_generation(
+    collection: str,
+    generation: ExactIndexGeneration,
+    *,
+    storage: VectorStoreProtocol,
+    batch_size: int,
+    embedding_dimension: int,
+) -> tuple[int, str]:
+    info = await _verify_collection_contract(
+        collection,
+        generation,
+        storage=storage,
+        embedding_dimension=embedding_dimension,
+    )
+
+    count = await storage.count(collection)
+    if count != len(generation.chunks):
+        raise _index_error(
+            "collection does not contain the exact generation count",
+            code="EXACT_INDEX_COUNT_MISMATCH",
+            collection=collection,
+            expected=len(generation.chunks),
+            actual=count,
+        )
+
+    expected_by_id = {chunk.chunk_id: chunk for chunk in generation.chunks}
+    for offset in range(0, len(generation.chunks), batch_size):
+        chunk_batch = generation.chunks[offset : offset + batch_size]
+        stored = await storage.get(collection, [chunk.chunk_id for chunk in chunk_batch])
+        expected_ids = {chunk.chunk_id for chunk in chunk_batch}
+        actual_ids = {item.get("id") for item in stored if isinstance(item.get("id"), str)}
+        if len(stored) != len(chunk_batch) or actual_ids != expected_ids:
+            raise _index_error(
+                "collection is missing one or more exact chunk IDs",
+                code="EXACT_INDEX_CHUNK_MISSING",
+                collection=collection,
+            )
+        for item in stored:
+            item_id = item.get("id")
+            expected_chunk = expected_by_id.get(item_id) if isinstance(item_id, str) else None
+            if expected_chunk is None or item.get("document") != expected_chunk.content:
+                raise _index_error(
+                    "stored chunk content does not match the generation",
+                    code="EXACT_INDEX_CONTENT_MISMATCH",
+                    collection=collection,
+                    chunk_id=item_id if isinstance(item_id, str) else None,
+                )
+            stored_chunk_metadata = item.get("metadata", {})
+            expected_metadata = _expected_chunk_metadata(generation, expected_chunk)
+            if not isinstance(stored_chunk_metadata, dict) or any(
+                stored_chunk_metadata.get(key) != value for key, value in expected_metadata.items()
+            ):
+                raise _index_error(
+                    "stored chunk metadata does not match the generation",
+                    code="EXACT_INDEX_CHUNK_METADATA_MISMATCH",
+                    collection=collection,
+                    chunk_id=expected_chunk.chunk_id,
+                )
+
+    dimension = info.get("embedding_dimension")
+    if type(dimension) is not int or dimension <= 0:
+        dimension = 0
+    backend = info.get("backend", "unknown")
+    return dimension, backend if isinstance(backend, str) else "unknown"
+
+
+async def index_exact_generation(
+    collection: str,
+    generation: ExactIndexGeneration,
+    *,
+    storage: VectorStoreProtocol,
+    embedder: EmbedderProtocol,
+    batch_size: int = 100,
+) -> ExactIndexReceipt:
+    """Create or idempotently verify a caller-defined exact index generation.
+
+    The collection name must be unique per generation.  An existing collection
+    is never updated: it is verified and returns a receipt only when its
+    generation metadata, count, IDs, documents, and caller metadata all match.
+
+    A failed new write may leave a visibly incomplete collection.  It is not
+    deleted automatically because another concurrent writer may have joined the
+    idempotent operation.  Operators can inspect and explicitly remove that
+    collection before retrying.
+    """
+    if (
+        not collection
+        or len(collection.encode("utf-8")) > 255
+        or not _COLLECTION_RE.fullmatch(collection)
+    ):
+        raise ValueError("collection must be 1-255 ASCII letters, digits, underscores, or hyphens")
+    if batch_size < 1 or batch_size > 10_000:
+        raise ValueError("batch_size must be between 1 and 10000")
+
+    existing = collection in await storage.list_collections()
+    expected_dimension = embedder.dimension
+    if type(expected_dimension) is not int or expected_dimension <= 0:
+        raise _index_error(
+            "embedder reports a non-positive vector dimension",
+            code="EXACT_INDEX_EMBEDDING_DIMENSION_INVALID",
+            collection=collection,
+        )
+    if not existing:
+        await storage.create_collection(
+            collection,
+            metadata=_expected_collection_metadata(generation, expected_dimension),
+        )
+        await _verify_collection_contract(
+            collection,
+            generation,
+            storage=storage,
+            embedding_dimension=expected_dimension,
+        )
+        for offset in range(0, len(generation.chunks), batch_size):
+            chunk_batch = generation.chunks[offset : offset + batch_size]
+            documents = [chunk.content for chunk in chunk_batch]
+            embeddings = await embedder.embed(documents)
+            if len(embeddings) != len(chunk_batch):
+                raise _index_error(
+                    "embedder returned the wrong vector count",
+                    code="EXACT_INDEX_EMBEDDING_COUNT_MISMATCH",
+                    collection=collection,
+                    expected=len(chunk_batch),
+                    actual=len(embeddings),
+                )
+            dimensions = {len(vector) for vector in embeddings}
+            if dimensions != {expected_dimension} or any(
+                not all(type(value) in (int, float) and math.isfinite(value) for value in vector)
+                or not any(value != 0 for value in vector)
+                for vector in embeddings
+            ):
+                raise _index_error(
+                    "embedder returned inconsistent or empty vectors",
+                    code="EXACT_INDEX_EMBEDDING_DIMENSION_INVALID",
+                    collection=collection,
+                )
+            await storage.add(
+                collection,
+                [chunk.chunk_id for chunk in chunk_batch],
+                embeddings,
+                documents,
+                [_expected_chunk_metadata(generation, chunk) for chunk in chunk_batch],
+            )
+
+    dimension, backend = await _verify_generation(
+        collection,
+        generation,
+        storage=storage,
+        batch_size=batch_size,
+        embedding_dimension=expected_dimension,
+    )
+    if dimension == 0:
+        dimension = expected_dimension
+    return ExactIndexReceipt(
+        collection=collection,
+        generation_digest=generation.digest,
+        chunk_count=len(generation.chunks),
+        embedding_dimension=dimension,
+        backend=backend,
+        created=not existing,
+    )

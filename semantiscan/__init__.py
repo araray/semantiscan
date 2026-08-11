@@ -72,6 +72,7 @@ from semantiscan.api import (
     create_collection,
     delete_collection,
     index_codebase,
+    index_exact_generation,
     list_collections,
     retrieve,
 )
@@ -115,6 +116,11 @@ from semantiscan.exceptions import (
     StorageError,
     TemplateError,
     UnsupportedLanguageError,
+)
+from semantiscan.indexing.exact import (
+    ExactIndexChunk,
+    ExactIndexGeneration,
+    ExactIndexReceipt,
 )
 from semantiscan.models.collections import CollectionInfo, IndexStats
 
@@ -193,6 +199,9 @@ __all__: list[str] = [
     "QueryResult",
     "CollectionInfo",
     "IndexStats",
+    "ExactIndexChunk",
+    "ExactIndexGeneration",
+    "ExactIndexReceipt",
     # Async API
     "list_collections",
     "collection_info",
@@ -201,6 +210,7 @@ __all__: list[str] = [
     "retrieve",
     "ask",
     "index_codebase",
+    "index_exact_generation",
     # Builder pattern (§47)
     "IndexBuilder",
     # Event system (§48)

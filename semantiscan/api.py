@@ -48,6 +48,11 @@ from .exceptions import (
     RetrievalError,
     SemantiscanError,
 )
+from .indexing.exact import (
+    ExactIndexGeneration,
+    ExactIndexReceipt,
+    index_exact_generation,
+)
 from .models.collections import CollectionInfo, IndexStats
 from .models.queries import Citation, QueryResult, RetrievalBatch, RetrievalResult
 from .protocols import (
@@ -1679,6 +1684,27 @@ class SemantiscanAPI:
             **kwargs: Backend-specific options.
         """
         await create_collection(collection, storage=self._storage, **kwargs)
+
+    async def index_exact_generation(
+        self,
+        collection: str,
+        generation: ExactIndexGeneration,
+        *,
+        batch_size: int = 100,
+    ) -> ExactIndexReceipt:
+        """Create or idempotently verify a caller-defined exact generation.
+
+        This preserves caller-owned chunk IDs, text, and provenance metadata.
+        The returned seal covers API custody; it does not make a mutable vector
+        backend immutable to holders of direct storage credentials.
+        """
+        return await index_exact_generation(
+            collection,
+            generation,
+            storage=self._storage,
+            embedder=self._embedder,
+            batch_size=batch_size,
+        )
 
     async def delete_collection(self, collection: str) -> None:
         """Delete a collection and all its data.

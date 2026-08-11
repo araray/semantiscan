@@ -6,6 +6,20 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — Release Gate Verification
 
+### Added — Exact-generation indexing
+- Added `ExactIndexChunk`, `ExactIndexGeneration`, `ExactIndexReceipt`, and
+  `index_exact_generation()` for provenance-sensitive callers that own their
+  source retention and chunking.
+- Exact generations use deterministic manifests, stable IDs, bounded portable
+  metadata, collection-bound embedding dimension and finite-vector checks,
+  pre-write generation race checks, per-chunk digests, and complete
+  ID/document/metadata read-back verification.
+- `SemantiscanAPI.index_exact_generation()` exposes the same contract through
+  the class facade. Receipts explicitly declare an API-custody seal and do not
+  overstate mutable ChromaDB or pgvector collections as backend-immutable.
+- Added the exact-generation indexing guide and focused mutation, retry,
+  concurrency, validation, and facade tests.
+
 ### Added — Release Gate Tests (v0.39.26)
 - **G-05 CLI completeness**: 100 tests verifying all 15 top-level commands,
   30+ subcommands, --help output, exit codes (§145.2), global flags, and
