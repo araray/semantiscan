@@ -427,6 +427,7 @@ async def retrieve(
                 effective_query=query,
                 strategy=f"{strategy}+cached",
                 duration_ms=duration,
+                total_found=len(cached),
             )
 
     try:
@@ -530,6 +531,7 @@ async def retrieve(
             effective_query=query,
             strategy=strategy,
             duration_ms=duration,
+            total_found=len(results),
         )
 
         # §176.2.1 CRAG — retrieval confidence signal & compensatory retrieval.
@@ -577,6 +579,7 @@ async def retrieve(
                         effective_query=query,
                         strategy=f"{strategy}+crag:{fallback_strategy}",
                         duration_ms=(time.monotonic() - start) * 1000,
+                        total_found=len(results),
                     )
                     batch.metadata["retrieval_confidence"] = fb_confidence
                     batch.metadata["crag_compensatory"] = True

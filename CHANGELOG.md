@@ -44,6 +44,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   empty store search, nonexistent entity forget.
 
 ### Fixed
+- `RetrievalBatch.total_found` now reports at least the returned result count
+  for ordinary, cached, and CRAG-fallback retrieval. Previously the API could
+  return non-empty results with `total_found=0`, producing a contradictory
+  provenance receipt for strict callers.
 - Stale docstrings in `retrieval/crag.py`: `assess_retrieval_confidence()`
   and `detect_knowledge_gap()` docstrings updated to reflect that they ARE
   now wired into the pipeline (no longer "v1.0 stub" since Phase 1 wired
