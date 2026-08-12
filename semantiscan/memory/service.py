@@ -398,11 +398,12 @@ class MemoryService:
         candidates: list[dict[str, Any]] = []
         collections_searched: list[str] = []
         strategy = "metastore"
+        workspace_id = query.workspace_id if query.workspace_id is not None else "default"
 
         # Route 1: Vector similarity search (preferred)
         if self._embedder is not None and self._vector is not None:
             strategy = "vector"
-            collection = f"mem_{query.tenant_id}_{query.workspace_id or 'default'}"
+            collection = f"mem_{query.tenant_id}_{workspace_id}"
             collections_searched.append(collection)
             try:
                 embeddings = await self._embedder.embed([query.text])
@@ -429,6 +430,10 @@ class MemoryService:
             entities = await self._meta.search_entities(
                 entity_type="memory_item",
                 text=query.text,
+                keys={
+                    "memory.tenant_id": query.tenant_id,
+                    "memory.workspace_id": workspace_id,
+                },
                 limit=query.limit * 2,
             )
             for ent in entities:
@@ -448,6 +453,14 @@ class MemoryService:
             try:
                 item = await self._hydrate_item(entity_id)
             except Exception:
+                continue
+
+            # Scope is authoritative even when a vector backend ignores its
+            # collection or metadata filter.  This defense-in-depth check also
+            # protects custom MetaStoreProtocol implementations.
+            if item.tenant_id != query.tenant_id:
+                continue
+            if item.workspace_id != workspace_id:
                 continue
 
             # Filter: tombstoned (Decision D5)
@@ -796,7 +809,7 @@ class MemoryService:
                 if fact_map.get("memory.tombstone"):
                     continue
 
-                access_count = int(fact_map.get("memory.access_count", 0))
+                access_count = int(fact_map.get("memory.access_count") or 0)
                 max_access = max(max_access, access_count)
                 items_data.append(
                     {
@@ -1177,7 +1190,7 @@ class MemoryService:
             return None
 
         # Concatenate member texts (cap at ~2000 chars to stay within budget)
-        texts = []
+        texts: list[str] = []
         total_chars = 0
         max_chars = self._config.get("distill_max_chars", 2000)
         for m in members:
@@ -1760,7 +1773,7 @@ class MemoryService:
         - Temporal "as-of" queries work per-fact, not per-entity.
         - No schema changes needed when adding new memory fields.
         """
-        facts = [
+        facts: list[dict[str, Any]] = [
             {
                 "entity_id": entity_id,
                 "key": "memory.text",
@@ -1817,7 +1830,68 @@ class MemoryService:
                 "namespace": "system",
                 "run_id": run_id,
             },
+            {
+                "entity_id": entity_id,
+                "key": "memory.tenant_id",
+                "value": item.tenant_id,
+                "namespace": "system",
+                "run_id": run_id,
+            },
+            {
+                "entity_id": entity_id,
+                "key": "memory.workspace_id",
+                "value": item.workspace_id,
+                "namespace": "system",
+                "run_id": run_id,
+            },
+            {
+                "entity_id": entity_id,
+                "key": "memory.visibility",
+                "value": item.visibility,
+                "namespace": namespace,
+                "run_id": run_id,
+            },
+            {
+                "entity_id": entity_id,
+                "key": "memory.metadata",
+                "value": item.metadata,
+                "namespace": namespace,
+                "run_id": run_id,
+            },
         ]
+
+        if item.summary is not None:
+            facts.append(
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.summary",
+                    "value": item.summary,
+                    "namespace": namespace,
+                    "run_id": run_id,
+                }
+            )
+
+        if item.evidence is not None:
+            facts.append(
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.evidence",
+                    "value": item.evidence,
+                    "namespace": namespace,
+                    "run_id": run_id,
+                }
+            )
+
+        if item.updated_at is not None:
+            facts.append(
+                {
+                    "entity_id": entity_id,
+                    "key": "memory.updated_at",
+                    "value": item.updated_at.isoformat(),
+                    "namespace": "system",
+                    "run_id": run_id,
+                }
+            )
 
         if item.tags:
             facts.append(
@@ -1884,29 +1958,48 @@ class MemoryService:
 
     def _build_search_filter(self, query: MemoryQuery) -> dict[str, Any] | None:
         """Build vector store metadata filter from query."""
-        filters: dict[str, Any] = {}
+        filters: dict[str, Any] = {
+            "tenant_id": query.tenant_id,
+            "workspace_id": (
+                query.workspace_id if query.workspace_id is not None else "default"
+            ),
+        }
         if query.kinds:
             filters["kind"] = query.kinds[0] if len(query.kinds) == 1 else {"$in": query.kinds}
         if query.tiers:
             filters["tier"] = query.tiers[0] if len(query.tiers) == 1 else {"$in": query.tiers}
-        return filters if filters else None
+        return filters
 
     async def _check_duplicate(self, item: MemoryItem) -> dict[str, Any] | None:
         """Check for existing memory with same content hash."""
         if not item.content_hash:
             return None
 
-        # Search entities for matching content_hash fact
+        # Search by hash, then enforce tenant/workspace scope from facts (or
+        # the natural key for records written before scope facts existed).
         entities = await self._meta.search_entities(
             entity_type="memory_item",
-            limit=5,
+            keys={"memory.content_hash": item.content_hash},
+            limit=10000,
         )
 
         for ent in entities:
             facts = await self._meta.get_facts(
                 ent["entity_id"],
-                keys=["memory.content_hash", "memory.tombstone"],
+                keys=[
+                    "memory.content_hash",
+                    "memory.tenant_id",
+                    "memory.workspace_id",
+                    "memory.tombstone",
+                ],
             )
+            fact_map = {
+                f["key"]: f.get("value_json", f.get("value")) for f in facts
+            }
+            tenant_id, workspace_id = self._scope_from_entity(ent, fact_map)
+            if tenant_id != item.tenant_id or workspace_id != item.workspace_id:
+                continue
+
             is_tombstoned = False
             hash_match = False
             for f in facts:
@@ -1990,10 +2083,26 @@ class MemoryService:
             except (ValueError, TypeError):
                 pass
 
+        # Parse updated_at
+        updated_at = None
+        if fact_map.get("memory.updated_at"):
+            try:
+                updated_at = datetime.fromisoformat(str(fact_map["memory.updated_at"]))
+            except (ValueError, TypeError):
+                pass
+
         # Extract ID from natural key: memory_item://{tenant}/{workspace}/{id}
         natural_key = entity.get("natural_key", "")
         parts = natural_key.split("/")
         mem_id = parts[-1] if len(parts) >= 4 else entity_id
+        tenant_id, workspace_id = self._scope_from_entity(entity, fact_map)
+
+        custom_metadata = fact_map.get("memory.metadata", {})
+        if not isinstance(custom_metadata, dict):
+            custom_metadata = {}
+        metadata = dict(custom_metadata)
+        if fact_map.get("memory.tombstone", False):
+            metadata["tombstoned"] = True
 
         return MemoryItem(
             id=mem_id,
@@ -2003,6 +2112,11 @@ class MemoryService:
             source=MemorySource(fact_map.get("memory.source", "agent")),
             importance=float(fact_map.get("memory.importance", 0.5)),
             tags=tags,
+            summary=fact_map.get("memory.summary"),
+            evidence=fact_map.get("memory.evidence"),
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            visibility=str(fact_map.get("memory.visibility", "private")),
             session_id=fact_map.get("memory.session_id"),
             actor=fact_map.get("memory.actor"),
             entity_id=entity_id,
@@ -2011,23 +2125,44 @@ class MemoryService:
             vector_doc_id=fact_map.get("vector.doc_id"),
             expires_at=expires_at,
             created_at=created_at,
+            updated_at=updated_at,
             accessed_at=accessed_at,
             access_count=int(fact_map.get("memory.access_count", 0)),
-            metadata={
-                "tombstoned": bool(fact_map.get("memory.tombstone", False)),
-            },
+            metadata=metadata,
         )
+
+    @staticmethod
+    def _scope_from_entity(
+        entity: dict[str, Any],
+        fact_map: dict[str, Any],
+    ) -> tuple[str, str]:
+        """Read scope facts, falling back to the legacy natural-key shape."""
+        tenant_id = fact_map.get("memory.tenant_id")
+        workspace_id = fact_map.get("memory.workspace_id")
+        natural_key = str(entity.get("natural_key", ""))
+        if natural_key.startswith("memory_item://"):
+            key_parts = natural_key.removeprefix("memory_item://").split("/", 2)
+            if len(key_parts) == 3:
+                if tenant_id is None:
+                    tenant_id = key_parts[0]
+                if workspace_id is None:
+                    workspace_id = key_parts[1]
+        if tenant_id is None:
+            tenant_id = "default"
+        if workspace_id is None:
+            workspace_id = "default"
+        return str(tenant_id), str(workspace_id)
 
     async def _resolve_entity_id(self, id_or_key: str) -> str | None:
         """Resolve an entity_id or natural_key to an entity_id."""
         # Try direct lookup first
         ent = await self._meta.get_entity(id_or_key)
         if ent:
-            return ent["entity_id"]
+            return str(ent["entity_id"])
         # Try as natural key
         ent = await self._meta.get_entity_by_key(id_or_key)
         if ent:
-            return ent["entity_id"]
+            return str(ent["entity_id"])
         return None
 
     async def _link_to_session(

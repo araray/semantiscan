@@ -20,6 +20,8 @@ References:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 import pytest_asyncio
 
@@ -160,7 +162,7 @@ class TestMemoryDedup:
         await memory_service.add(item1)
 
         item2 = MemoryItem(text="the auth module uses oauth2")
-        result2 = await memory_service.add(item2)
+        await memory_service.add(item2)
 
         entities = await meta_store.search_entities(entity_type="memory_item")
         assert len(entities) == 1
@@ -173,6 +175,24 @@ class TestMemoryDedup:
 
         entities = await meta_store.search_entities(entity_type="memory_item")
         assert len(entities) == 2
+
+    @pytest.mark.asyncio
+    async def test_same_content_isolated_across_scopes(self, memory_service, meta_store):
+        """Identical text in different tenant/workspace scopes is not deduplicated."""
+        text = "Shared wording must remain private to its memory scope"
+        first = await memory_service.add(
+            MemoryItem(text=text, tenant_id="tenant-a", workspace_id="workspace-a")
+        )
+        second = await memory_service.add(
+            MemoryItem(text=text, tenant_id="tenant-a", workspace_id="workspace-b")
+        )
+        third = await memory_service.add(
+            MemoryItem(text=text, tenant_id="tenant-b", workspace_id="workspace-a")
+        )
+
+        assert len({first.entity_id, second.entity_id, third.entity_id}) == 3
+        entities = await meta_store.search_entities(entity_type="memory_item")
+        assert len(entities) == 3
 
 
 class TestMemorySearch:
@@ -239,6 +259,84 @@ class TestMemorySearch:
             r = response.results[0]
             assert r.score >= 0.0
             assert r.score <= 1.0
+
+    @pytest.mark.asyncio
+    async def test_metastore_fallback_isolates_tenant_and_workspace(self, memory_service):
+        """MetaStore-only search never returns another memory scope."""
+        wanted = await memory_service.add(
+            MemoryItem(
+                text="Scoped fallback fact",
+                tenant_id="tenant-a",
+                workspace_id="workspace-a",
+            )
+        )
+        await memory_service.add(
+            MemoryItem(
+                text="Scoped fallback fact",
+                tenant_id="tenant-a",
+                workspace_id="workspace-b",
+            )
+        )
+        await memory_service.add(
+            MemoryItem(
+                text="Scoped fallback fact",
+                tenant_id="tenant-b",
+                workspace_id="workspace-a",
+            )
+        )
+
+        response = await memory_service.search(
+            MemoryQuery(
+                text="memory_item",
+                tenant_id="tenant-a",
+                workspace_id="workspace-a",
+            )
+        )
+
+        assert [result.item.entity_id for result in response.results] == [wanted.entity_id]
+
+    @pytest.mark.asyncio
+    async def test_vector_search_isolates_tenant_and_workspace(self, meta_store):
+        """Vector search uses only the requested scope's collection and metadata."""
+        from semantiscan.adapters.standalone import InMemoryVectorStore, SimpleEmbedder
+
+        service = MemoryService(
+            meta_store=meta_store,
+            embedder=SimpleEmbedder(dim=64),
+            vector_store=InMemoryVectorStore(),
+        )
+        wanted = await service.add(
+            MemoryItem(
+                text="Scoped vector fact",
+                tenant_id="tenant-a",
+                workspace_id="workspace-a",
+            )
+        )
+        await service.add(
+            MemoryItem(
+                text="Scoped vector fact",
+                tenant_id="tenant-a",
+                workspace_id="workspace-b",
+            )
+        )
+        await service.add(
+            MemoryItem(
+                text="Scoped vector fact",
+                tenant_id="tenant-b",
+                workspace_id="workspace-a",
+            )
+        )
+
+        response = await service.search(
+            MemoryQuery(
+                text="Scoped vector fact",
+                tenant_id="tenant-a",
+                workspace_id="workspace-a",
+            )
+        )
+
+        assert response.strategy_used == "vector"
+        assert [result.item.entity_id for result in response.results] == [wanted.entity_id]
 
 
 class TestMemoryForget:
@@ -346,7 +444,7 @@ class TestMemoryGet:
     async def test_get_by_natural_key(self, memory_service):
         """get() retrieves by natural_key."""
         item = MemoryItem(text="Key lookup test")
-        stored = await memory_service.add(item)
+        await memory_service.add(item)
         natural_key = item.natural_key()
 
         result = await memory_service.get(natural_key)
@@ -358,6 +456,44 @@ class TestMemoryGet:
         """get() returns None for nonexistent entity."""
         result = await memory_service.get("nonexistent-uuid")
         assert result is None
+
+    @pytest.mark.asyncio
+    async def test_extended_fields_round_trip_through_get_and_search(self, memory_service):
+        """Scope, provenance, timestamps, and custom metadata survive persistence."""
+        updated_at = datetime(2026, 8, 12, 9, 30, tzinfo=UTC)
+        original = MemoryItem(
+            text="Complete field round-trip marker",
+            tenant_id="tenant-roundtrip",
+            workspace_id="workspace-roundtrip",
+            summary="Concise retained summary",
+            evidence={"source": "test", "lines": [10, 12]},
+            visibility="workspace",
+            updated_at=updated_at,
+            metadata={"custom": {"nested": True}, "rank": 7},
+        )
+        stored = await memory_service.add(original)
+
+        fetched = await memory_service.get(stored.entity_id)
+        assert fetched is not None
+        response = await memory_service.search(
+            MemoryQuery(
+                text="memory_item",
+                tenant_id=original.tenant_id,
+                workspace_id=original.workspace_id,
+            )
+        )
+        searched = next(
+            result.item for result in response.results if result.item.entity_id == stored.entity_id
+        )
+
+        for item in (fetched, searched):
+            assert item.tenant_id == original.tenant_id
+            assert item.workspace_id == original.workspace_id
+            assert item.summary == original.summary
+            assert item.evidence == original.evidence
+            assert item.visibility == original.visibility
+            assert item.updated_at == updated_at
+            assert item.metadata == original.metadata
 
 
 class TestMemoryImportance:

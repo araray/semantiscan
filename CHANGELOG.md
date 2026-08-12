@@ -44,6 +44,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   empty store search, nonexistent entity forget.
 
 ### Fixed
+- Memory persistence now round-trips tenant/workspace scope, summaries,
+  evidence, visibility, update timestamps, and custom metadata through the
+  existing generic MetaStore facts. Content-hash deduplication and both vector
+  and MetaStore fallback search now enforce tenant/workspace isolation.
 - `RetrievalBatch.total_found` now reports at least the returned result count
   for ordinary, cached, and CRAG-fallback retrieval. Previously the API could
   return non-empty results with `total_found=0`, producing a contradictory
