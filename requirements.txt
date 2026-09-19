@@ -84,7 +84,7 @@ opentelemetry-proto==1.32.0
 opentelemetry-sdk==1.32.0
 opentelemetry-semantic-conventions==0.53b0
 opentelemetry-util-http==0.53b0
-orjson==3.10.16
+orjson==3.11.6
 overrides==7.7.0
 packaging==24.2
 pillow==12.3.0
