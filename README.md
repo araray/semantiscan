@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/logo_dark_semantiscan.png">
+    <img src="assets/branding/logo_light_semantiscan.png" alt="semantiscan" width="720">
+  </picture>
+</p>
+
 # Semantiscan
 
 **Version**: 0.39.34 — **Status**: alpha  
