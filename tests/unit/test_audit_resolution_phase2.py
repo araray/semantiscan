@@ -15,16 +15,11 @@ Test baseline: 3865 passed → target: +80 net new tests
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
-import json
 import subprocess
-import tempfile
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 

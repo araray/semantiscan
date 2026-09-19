@@ -56,8 +56,14 @@ All dependencies are optional; unavailable subsystems raise descriptive errors w
 | Method | Description |
 |--------|-------------|
 | `index_codebase(path, collection, git_mode, branch, incremental)` | Index files from a directory or git repository. |
+| `index_exact_generation(collection, generation, batch_size=100)` | Create or idempotently verify caller-owned exact chunks and return an `ExactIndexReceipt`. |
 
 **Git modes:** `"snapshot"`, `"changed"`, `"staged"`, `"historical"`, `"branch_diff"`.
+
+Exact-generation indexing is for provenance-sensitive derived indexes. It
+preserves stable IDs, exact documents, and caller metadata, but its receipt is
+an API-custody seal rather than a claim that the vector backend is immutable.
+See [Exact-generation indexing](exact_generation_indexing_guide.md).
 
 ## Cognitive Memory (§86–105)
 

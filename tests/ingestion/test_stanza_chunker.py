@@ -13,7 +13,6 @@ Covers (V-XVII-16):
 
 from __future__ import annotations
 
-import pytest
 
 from semantiscan.ingestion.chunking.base import ChunkBudget
 from semantiscan.ingestion.chunking.stanza_aware import chunk_stanza_aware

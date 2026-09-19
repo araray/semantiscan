@@ -1,0 +1,333 @@
+"""Tests for provenance-preserving exact-generation ingestion."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from semantiscan.adapters.standalone import InMemoryVectorStore, SimpleEmbedder
+from semantiscan.api import SemantiscanAPI
+from semantiscan.exceptions import IndexingError
+from semantiscan.indexing.exact import (
+    ExactIndexChunk,
+    ExactIndexGeneration,
+    index_exact_generation,
+)
+
+
+def generation() -> ExactIndexGeneration:
+    return ExactIndexGeneration(
+        chunks=(
+            ExactIndexChunk(
+                "artifact-a:0:5",
+                "hello",
+                {
+                    "artifact_id": "artifact-a",
+                    "content_digest": "a" * 64,
+                    "start_byte": 0,
+                    "end_byte": 5,
+                },
+            ),
+            ExactIndexChunk(
+                "artifact-b:0:5",
+                "world",
+                {
+                    "artifact_id": "artifact-b",
+                    "content_digest": "b" * 64,
+                    "start_byte": 0,
+                    "end_byte": 5,
+                },
+            ),
+        ),
+        metadata={"projection_digest": "c" * 64, "embedding_model": "test-v1"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_indexes_and_verifies_an_exact_generation() -> None:
+    store = InMemoryVectorStore()
+    embedder = SimpleEmbedder(dim=8)
+
+    receipt = await index_exact_generation(
+        "sources-gen-a",
+        generation(),
+        storage=store,
+        embedder=embedder,
+        batch_size=1,
+    )
+
+    assert receipt.created is True
+    assert receipt.chunk_count == 2
+    assert receipt.embedding_dimension == 8
+    assert receipt.backend == "memory"
+    assert receipt.seal_scope == "api-custody"
+    assert receipt.backend_immutable is False
+    assert len(receipt.digest) == 64
+    info = await store.collection_info("sources-gen-a")
+    assert info["metadata"]["semantiscan_exact_generation_digest"] == generation().digest
+    assert info["metadata"]["semantiscan_exact_generation_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_exact_generation_retry_is_read_only_and_idempotent() -> None:
+    store = InMemoryVectorStore()
+    embedder = SimpleEmbedder(dim=8)
+    first = await index_exact_generation(
+        "sources-gen-a", generation(), storage=store, embedder=embedder
+    )
+    second = await index_exact_generation(
+        "sources-gen-a", generation(), storage=store, embedder=embedder
+    )
+
+    assert first.created is True
+    assert second.created is False
+    assert first.digest == second.digest
+    assert await store.count("sources-gen-a") == 2
+
+
+@pytest.mark.asyncio
+async def test_facade_exposes_exact_generation_ingestion() -> None:
+    api = SemantiscanAPI(storage=InMemoryVectorStore(), embedder=SimpleEmbedder(dim=4))
+
+    receipt = await api.index_exact_generation("sources-gen-a", generation())
+
+    assert receipt.created is True
+    assert receipt.embedding_dimension == 4
+
+
+@pytest.mark.asyncio
+async def test_rejects_existing_collection_with_different_generation() -> None:
+    store = InMemoryVectorStore()
+    embedder = SimpleEmbedder(dim=8)
+    await index_exact_generation("sources-gen-a", generation(), storage=store, embedder=embedder)
+    changed = ExactIndexGeneration(
+        chunks=(ExactIndexChunk("different", "changed", {"source": "other"}),),
+        metadata={"projection_digest": "d" * 64},
+    )
+
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation("sources-gen-a", changed, storage=store, embedder=embedder)
+
+    assert raised.value.code == "EXACT_INDEX_GENERATION_MISMATCH"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mutation", "code"),
+    [
+        ("document", "EXACT_INDEX_CONTENT_MISMATCH"),
+        ("metadata", "EXACT_INDEX_CHUNK_METADATA_MISMATCH"),
+        ("missing", "EXACT_INDEX_COUNT_MISMATCH"),
+    ],
+)
+async def test_detects_mutation_after_receipt(mutation: str, code: str) -> None:
+    store = InMemoryVectorStore()
+    embedder = SimpleEmbedder(dim=8)
+    expected = generation()
+    await index_exact_generation("sources-gen-a", expected, storage=store, embedder=embedder)
+    vectors: dict[str, dict[str, Any]] = store._collections["sources-gen-a"]["vectors"]
+    first = vectors[expected.chunks[0].chunk_id]
+    if mutation == "document":
+        first["document"] = "tampered"
+    elif mutation == "metadata":
+        first["metadata"]["artifact_id"] = "tampered"
+    else:
+        del vectors[expected.chunks[0].chunk_id]
+
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation("sources-gen-a", expected, storage=store, embedder=embedder)
+
+    assert raised.value.code == code
+
+
+class WrongCountEmbedder(SimpleEmbedder):
+    async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
+        return []
+
+
+class WrongDimensionEmbedder(SimpleEmbedder):
+    async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
+        return [[0.1], [0.1, 0.2]][: len(texts)]
+
+
+class LyingDimensionEmbedder(SimpleEmbedder):
+    async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
+        return [[0.1] for _ in texts]
+
+
+class RacingStore(InMemoryVectorStore):
+    async def create_collection(self, name: str, metadata: dict[str, Any] | None = None) -> None:
+        await super().create_collection(
+            name,
+            metadata={
+                "semantiscan_exact_contract": "semantiscan.exact-generation.v1",
+                "semantiscan_exact_generation_digest": "f" * 64,
+                "semantiscan_exact_generation_count": 1,
+            },
+        )
+
+
+class NonFiniteEmbedder(SimpleEmbedder):
+    async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
+        return [[float("nan")] * self.dimension for _ in texts]
+
+
+@pytest.mark.asyncio
+async def test_rejects_wrong_embedding_count_and_leaves_partial_visible() -> None:
+    store = InMemoryVectorStore()
+
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation(
+            "sources-gen-a",
+            generation(),
+            storage=store,
+            embedder=WrongCountEmbedder(dim=8),
+        )
+
+    assert raised.value.code == "EXACT_INDEX_EMBEDDING_COUNT_MISMATCH"
+    assert "sources-gen-a" in await store.list_collections()
+    assert await store.count("sources-gen-a") == 0
+
+
+@pytest.mark.asyncio
+async def test_rejects_inconsistent_embedding_dimensions() -> None:
+    store = InMemoryVectorStore()
+
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation(
+            "sources-gen-a",
+            generation(),
+            storage=store,
+            embedder=WrongDimensionEmbedder(dim=8),
+        )
+
+    assert raised.value.code == "EXACT_INDEX_EMBEDDING_DIMENSION_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_rejects_vectors_that_disagree_with_embedder_dimension() -> None:
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation(
+            "sources-gen-a",
+            generation(),
+            storage=InMemoryVectorStore(),
+            embedder=LyingDimensionEmbedder(dim=8),
+            batch_size=1,
+        )
+
+    assert raised.value.code == "EXACT_INDEX_EMBEDDING_DIMENSION_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_checks_concurrent_collection_generation_before_writing() -> None:
+    store = RacingStore()
+
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation(
+            "sources-gen-a",
+            generation(),
+            storage=store,
+            embedder=SimpleEmbedder(dim=8),
+        )
+
+    assert raised.value.code == "EXACT_INDEX_GENERATION_MISMATCH"
+    assert await store.count("sources-gen-a") == 0
+
+
+@pytest.mark.asyncio
+async def test_retry_rejects_a_different_embedding_dimension() -> None:
+    store = InMemoryVectorStore()
+    await index_exact_generation(
+        "sources-gen-a", generation(), storage=store, embedder=SimpleEmbedder(dim=8)
+    )
+
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation(
+            "sources-gen-a", generation(), storage=store, embedder=SimpleEmbedder(dim=16)
+        )
+
+    assert raised.value.code == "EXACT_INDEX_GENERATION_MISMATCH"
+
+
+@pytest.mark.asyncio
+async def test_rejects_nonfinite_embedding_values() -> None:
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation(
+            "sources-gen-a",
+            generation(),
+            storage=InMemoryVectorStore(),
+            embedder=NonFiniteEmbedder(dim=8),
+        )
+
+    assert raised.value.code == "EXACT_INDEX_EMBEDDING_DIMENSION_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_empty_caller_metadata_gets_portable_internal_markers() -> None:
+    store = InMemoryVectorStore()
+    exact = ExactIndexGeneration((ExactIndexChunk("plain", "content"),))
+
+    await index_exact_generation(
+        "sources-gen-a", exact, storage=store, embedder=SimpleEmbedder(dim=8)
+    )
+
+    item = (await store.get("sources-gen-a", ["plain"]))[0]
+    assert item["metadata"]["semantiscan_exact_generation_digest"] == exact.digest
+    assert item["metadata"]["semantiscan_exact_content_digest"] == exact.chunks[0].content_digest
+
+
+def test_generation_digest_is_order_independent_and_input_is_frozen() -> None:
+    original_metadata: dict[str, str] = {"source": "retained"}
+    first = ExactIndexChunk("a", "one", original_metadata)
+    second = ExactIndexChunk("b", "two")
+    forward = ExactIndexGeneration((first, second), {"projection": "v1"})
+    reverse = ExactIndexGeneration((second, first), {"projection": "v1"})
+    original_metadata["source"] = "mutated"
+
+    assert forward.digest == reverse.digest
+    assert first.metadata["source"] == "retained"
+    with pytest.raises(TypeError):
+        first.metadata["source"] = "cannot-change"  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: ExactIndexChunk("", "text"),
+        lambda: ExactIndexChunk("id", ""),
+        lambda: ExactIndexChunk("id", "text", {"nested": {"no": "objects"}}),
+        lambda: ExactIndexChunk("id", "text", {"semantiscan_exact_fake": "reserved"}),
+        lambda: ExactIndexGeneration(()),
+        lambda: ExactIndexGeneration(
+            (ExactIndexChunk("same", "one"), ExactIndexChunk("same", "two"))
+        ),
+    ],
+)
+def test_rejects_ambiguous_exact_generation_input(factory: Any) -> None:
+    with pytest.raises(ValueError):
+        factory()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_size", [0, 10_001])
+async def test_rejects_unsafe_batch_sizes(batch_size: int) -> None:
+    with pytest.raises(ValueError):
+        await index_exact_generation(
+            "sources-gen-a",
+            generation(),
+            storage=InMemoryVectorStore(),
+            embedder=SimpleEmbedder(dim=8),
+            batch_size=batch_size,
+        )
+
+
+@pytest.mark.asyncio
+async def test_rejects_collection_name_outside_protocol_alphabet() -> None:
+    with pytest.raises(ValueError):
+        await index_exact_generation(
+            "not/a/collection",
+            generation(),
+            storage=InMemoryVectorStore(),
+            embedder=SimpleEmbedder(dim=8),
+        )

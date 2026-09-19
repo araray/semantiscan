@@ -19,6 +19,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
@@ -631,3 +632,109 @@ class TestEventBusThreadSafety:
 
         assert not errors, f"Thread safety violation: {errors}"
         assert call_count["value"] == 50
+
+
+# ---------------------------------------------------------------------------
+# Shared event spine forwarding (llmcore, plan S-3)
+# ---------------------------------------------------------------------------
+
+
+class TestSharedEventSpineForwarding:
+    """Tests for additive forwarding onto the llmcore shared event spine."""
+
+    def test_emitted_event_forwarded_as_unified_event_with_correlation_id(self):
+        shared_events = pytest.importorskip("llmcore.shared_events")
+
+        from semantiscan.events import Event, EventBus, EventType
+
+        received: list[shared_events.UnifiedEvent] = []
+        sink = received.append
+        shared_events.register_sink(sink)
+        try:
+            bus = EventBus()
+            with shared_events.correlation_context() as cid:
+                bus.emit(
+                    Event(
+                        event_type=EventType.RETRIEVAL_COMPLETE,
+                        data={"result_count": 3},
+                        source="api.retrieve",
+                        duration_ms=12.5,
+                    )
+                )
+
+            assert len(received) == 1
+            uev = received[0]
+            assert isinstance(uev, shared_events.UnifiedEvent)
+            assert uev.source == "semantiscan"
+            assert uev.type == "retrieval_complete"
+            assert uev.correlation_id == cid
+            assert uev.payload["data"] == {"result_count": 3}
+            assert uev.payload["source"] == "api.retrieve"
+            assert uev.payload["duration_ms"] == 12.5
+        finally:
+            shared_events.unregister_sink(sink)
+
+    def test_forwarded_without_correlation_context_has_none_id(self):
+        shared_events = pytest.importorskip("llmcore.shared_events")
+
+        from semantiscan.events import Event, EventBus, EventType
+
+        received: list[shared_events.UnifiedEvent] = []
+        sink = received.append
+        shared_events.register_sink(sink)
+        try:
+            EventBus().emit(Event(event_type=EventType.CACHE_HIT))
+            assert len(received) == 1
+            assert received[0].correlation_id is None
+        finally:
+            shared_events.unregister_sink(sink)
+
+    def test_module_level_emit_helper_is_forwarded(self):
+        shared_events = pytest.importorskip("llmcore.shared_events")
+
+        from semantiscan.events import EventType, emit
+
+        received: list[shared_events.UnifiedEvent] = []
+        sink = received.append
+        shared_events.register_sink(sink)
+        try:
+            with shared_events.correlation_context("corr-fixed") as cid:
+                emit(EventType.INDEX_STARTED, data={"collection": "c"}, source="mgr")
+            assert len(received) == 1
+            assert received[0].correlation_id == cid == "corr-fixed"
+            assert received[0].type == "index_started"
+        finally:
+            shared_events.unregister_sink(sink)
+
+    def test_disabled_bus_does_not_forward(self):
+        shared_events = pytest.importorskip("llmcore.shared_events")
+
+        from semantiscan.events import Event, EventBus, EventType
+
+        received: list[shared_events.UnifiedEvent] = []
+        sink = received.append
+        shared_events.register_sink(sink)
+        try:
+            EventBus(enabled=False).emit(Event(event_type=EventType.CHUNK_CREATED))
+            assert received == []
+        finally:
+            shared_events.unregister_sink(sink)
+
+    def test_emit_still_works_without_llmcore(self, monkeypatch):
+        import semantiscan.events as events_mod
+
+        # Force the lazy soft-import to re-run, and make it fail.
+        monkeypatch.setattr(events_mod, "_spine", events_mod._SPINE_UNSET)
+        monkeypatch.setitem(sys.modules, "llmcore", None)
+        monkeypatch.setitem(sys.modules, "llmcore.shared_events", None)
+
+        bus = events_mod.EventBus()
+        handler = MagicMock()
+        bus.on(events_mod.EventType.CHUNK_CREATED, handler)
+
+        # Must not raise; local dispatch is unaffected.
+        bus.emit(events_mod.Event(event_type=events_mod.EventType.CHUNK_CREATED))
+
+        handler.assert_called_once()
+        # The failed import is cached as "unavailable".
+        assert events_mod._spine is None

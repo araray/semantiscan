@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import unicodedata
 from functools import partial
 from pathlib import Path

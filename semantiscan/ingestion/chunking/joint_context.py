@@ -27,8 +27,6 @@ References:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-from typing import Any
 
 from semantiscan.ingestion.models import (
     Asset,
@@ -41,9 +39,7 @@ from semantiscan.models.chunks import ContentType, RichChunk
 
 from .base import (
     ChunkBudget,
-    build_heading_path,
     create_rich_chunk,
-    estimate_tokens,
     merge_small_chunks,
     sub_chunk_text,
 )

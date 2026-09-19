@@ -10,7 +10,15 @@ References:
     - SEMANTISCAN_SPECIFICATION.md Section 15 (Indexing & Incremental Updates)
 """
 
+from .exact import ExactIndexChunk, ExactIndexGeneration, ExactIndexReceipt, index_exact_generation
 from .gitignore import GitIgnoreFilter
 from .manager import IndexManager
 
-__all__ = ["GitIgnoreFilter", "IndexManager"]
+__all__ = [
+    "ExactIndexChunk",
+    "ExactIndexGeneration",
+    "ExactIndexReceipt",
+    "GitIgnoreFilter",
+    "IndexManager",
+    "index_exact_generation",
+]

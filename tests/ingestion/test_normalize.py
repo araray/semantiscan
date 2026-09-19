@@ -17,7 +17,6 @@ References:
 
 from __future__ import annotations
 
-import pytest
 
 from semantiscan.ingestion.models import (
     Asset,
@@ -25,15 +24,12 @@ from semantiscan.ingestion.models import (
     AssetKind,
     Block,
     BlockType,
-    CatalogRecord,
     DocumentFormat,
     DocumentIR,
     SourceLocation,
 )
 from semantiscan.ingestion.normalize import (
-    NormalizationResult,
     ProvenanceMap,
-    ProvenanceSpan,
     normalize,
 )
 

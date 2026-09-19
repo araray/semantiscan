@@ -43,11 +43,9 @@ from semantiscan.ingestion.enrichment.multimodal_enricher import (
 )
 from semantiscan.ingestion.models import (
     Asset,
-    AssetDerived,
     AssetKind,
     DocumentFormat,
     DocumentIR,
-    SourceLocation,
 )
 from semantiscan.ingestion.protocols import (
     CaptionResult,

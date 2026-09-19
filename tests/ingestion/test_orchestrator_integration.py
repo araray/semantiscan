@@ -19,14 +19,13 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
 from semantiscan.ingestion.identify import RICH_DOCUMENT_EXTENSIONS, is_rich_document
-from semantiscan.ingestion.models import DocumentFormat
-from semantiscan.ingestion.orchestrator import RichDocumentIngestor, RichDocumentIngestResult
-from semantiscan.models.chunks import ContentType, RichChunk
+from semantiscan.ingestion.orchestrator import RichDocumentIngestor
+from semantiscan.models.chunks import RichChunk
 
 
 # =============================================================================

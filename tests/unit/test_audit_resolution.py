@@ -19,9 +19,6 @@ References:
 
 from __future__ import annotations
 
-import asyncio
-import json
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -526,8 +523,6 @@ class TestCRAGModuleCompleteness:
     def test_all_exports_importable(self):
         from semantiscan.retrieval.crag import (
             KNOWLEDGE_GAP_THRESHOLD,
-            ConfidenceSignal,
-            ContradictionReport,
             assess_retrieval_confidence,
             detect_contradiction,
             detect_knowledge_gap,

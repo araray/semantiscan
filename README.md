@@ -21,7 +21,7 @@ Semantiscan is structured around **protocol-based adapters** that cleanly separa
 ┌──────────────────────────────▼───────────────────────────────────┐
 │                     Public Async API (api.py)                    │
 │  list_collections · collection_info · retrieve · ask             │
-│  index_codebase · create_collection · delete_collection          │
+│  index_codebase · index_exact_generation · collection lifecycle  │
 └───────┬────────────┬──────────────┬──────────────┬───────────────┘
         │            │              │              │
    Retrieval     Chunking       Indexing       Analysis
@@ -73,6 +73,7 @@ Semantiscan is structured around **protocol-based adapters** that cleanly separa
 
 ### Indexing & Storage
 - **Incremental indexing** — content-hash-based change detection, re-index only what changed
+- **Exact generations** — caller-owned chunks and provenance, deterministic manifests, fail-closed read-back receipts
 - **Git-aware ingestion** — snapshot, incremental, historical, and historical-delta modes with blame, commit metadata
 - **Storage backends** — ChromaDB (local dev, embedded) and pgvector (production, multi-user)
 - **Embedding cache** — avoid redundant embedding computations

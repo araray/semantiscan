@@ -22,7 +22,6 @@ Covers:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -31,7 +30,6 @@ import pytest
 
 from semantiscan.ingestion.catalog.web_resolver import (
     ArxivResolver,
-    BaseWebResolver,
     CrossrefResolver,
     DEFAULT_RESOLUTION_ORDER,
     NcbiResolver,

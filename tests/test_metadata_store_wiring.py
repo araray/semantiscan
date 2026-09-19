@@ -283,7 +283,11 @@ class TestRetrieveEnrichment:
         ]
 
         # Mock metadata store
-        metadata_store = MagicMock()
+        # spec= keeps the mock honest: retrieve() prefers
+        # get_resolved_chunk_metadata() when the store exposes it, and a bare
+        # MagicMock() claims every attribute, so get_metadata_batch() would
+        # never be consulted.
+        metadata_store = MagicMock(spec=["get_metadata_batch"])
         metadata_store.get_metadata_batch.return_value = {
             "c-1": {
                 "chunk_id": "c-1",

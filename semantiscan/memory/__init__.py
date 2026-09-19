@@ -30,6 +30,7 @@ References:
     - Spec §202.2 Phase 7C: Implementation tasks
 """
 
+from .factory import build_memory_service, build_meta_store
 from .models import (
     ConsolidationResult,
     DecayUpdate,
@@ -49,6 +50,9 @@ from .working import WorkingMemoryBuffer, WorkingMemoryItem
 __all__ = [
     # Service
     "MemoryService",
+    # Factory
+    "build_memory_service",
+    "build_meta_store",
     # Models
     "MemoryItem",
     "MemoryKind",

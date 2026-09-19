@@ -19,6 +19,7 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -87,20 +88,30 @@ class HyDERetriever:
         Falls back to plain vector retrieval if all hypothetical
         generations fail.
         """
-        # 1. Generate hypothetical answers
-        hypotheticals: list[str] = []
-        for i in range(self.num_hypotheticals):
-            try:
-                prompt = HYDE_PROMPT.format(query=query)
-                hyp = await self.llm.chat(
-                    prompt,
-                    system="You are a code documentation writer.",
-                    enable_rag=False,
-                )
-                if hyp and hyp.strip():
-                    hypotheticals.append(hyp.strip())
-            except Exception as e:
-                logger.warning("HyDE generation %d failed: %s", i + 1, e)
+        # 1. Generate hypothetical answers (concurrent fan-out, capped at 4)
+        semaphore = asyncio.Semaphore(4)
+
+        async def _generate_one(index: int) -> str | None:
+            """Generate one hypothetical; None on failure or empty output."""
+            async with semaphore:
+                try:
+                    prompt = HYDE_PROMPT.format(query=query)
+                    hyp = await self.llm.chat(
+                        prompt,
+                        system="You are a code documentation writer.",
+                        enable_rag=False,
+                    )
+                    if hyp and hyp.strip():
+                        return hyp.strip()
+                except Exception as e:
+                    logger.warning("HyDE generation %d failed: %s", index + 1, e)
+            return None
+
+        generated = await asyncio.gather(
+            *[_generate_one(i) for i in range(self.num_hypotheticals)]
+        )
+        # gather preserves input order; drop failed/empty generations
+        hypotheticals: list[str] = [hyp for hyp in generated if hyp is not None]
 
         # 2. Fallback if no hypotheticals generated
         if not hypotheticals:

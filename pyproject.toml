@@ -262,7 +262,14 @@ lint.ignore = ["E501"]
 exclude = [
     "scripts/Python3/Python3LexerBase.py",
     "scripts/Python3/Python3ParserBase.py",
+    # ANTLR-generated parsers — machine-written, never hand-edited.
+    "semantiscan/core/chunking/antlr_parsers/",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# Re-export hub: imports feed __all__ via extend() inside try/except
+# availability guards, a pattern ruff's F401 analysis does not recognize.
+"semantiscan/__init__.py" = ["F401"]
 
 [tool.mypy]
 python_version = "3.11"

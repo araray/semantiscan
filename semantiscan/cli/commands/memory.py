@@ -31,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from pathlib import Path
 from typing import Any
 
 import click
@@ -58,49 +57,16 @@ async def _get_memory_service(ctx: Any) -> Any:
     Raises:
         click.ClickException: If MemoryService cannot be initialized.
     """
-    from ...memory import MemoryService
-    from ...metastore import SqliteMetaStore
+    from ...exceptions import ConfigurationError
+    from ...memory.factory import build_memory_service
 
-    # Read config
+    # Delegate to the canonical construction path (§83); embedder and
+    # vector store are optional for CLI usage.
     config = getattr(ctx, "raw_config", None) or {}
-    metastore_cfg = config.get("metastore", config.get("semantiscan", {}).get("metastore", {}))
-    memory_cfg = config.get("memory", config.get("semantiscan", {}).get("memory", {}))
-
-    # Build MetaStore
-    backend = (
-        metastore_cfg.get("backend", "sqlite") if isinstance(metastore_cfg, dict) else "sqlite"
-    )
-    if backend == "sqlite":
-        db_path = (
-            metastore_cfg.get("sqlite_path", "~/.llmcore/metastore.db")
-            if isinstance(metastore_cfg, dict)
-            else "~/.llmcore/metastore.db"
-        )
-        db_path = str(Path(db_path).expanduser())
-        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        meta_store = SqliteMetaStore(db_path)
-        await meta_store.ensure_schema()
-    elif backend == "postgres":
-        try:
-            from ...metastore import PostgresMetaStore
-        except ImportError:
-            raise click.ClickException(
-                "PostgreSQL backend requires 'asyncpg'. Install with: pip install asyncpg"
-            )
-        pg_url = metastore_cfg.get("postgres_url") if isinstance(metastore_cfg, dict) else None
-        if not pg_url:
-            raise click.ClickException("PostgreSQL URL not configured (metastore.postgres_url)")
-        meta_store = PostgresMetaStore(pg_url)
-        await meta_store.ensure_schema()
-    else:
-        raise click.ClickException(f"Unknown MetaStore backend: {backend}")
-
-    # Build MemoryService (embedder/vector store are optional for CLI)
-    service = MemoryService(
-        meta_store=meta_store,
-        config=memory_cfg if isinstance(memory_cfg, dict) else {},
-    )
-    return service
+    try:
+        return await build_memory_service(config)
+    except (ConfigurationError, ImportError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 def _run(coro):
@@ -446,7 +412,7 @@ def memory_show(ctx, entity_id, history, links, as_json):
 # =============================================================================
 
 
-@memory_group.command("tag", context_settings=dict(ignore_unknown_options=True))
+@memory_group.command("tag", context_settings={"ignore_unknown_options": True})
 @click.argument("entity_id")
 @click.argument("tags", nargs=-1, type=click.UNPROCESSED, required=True)
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON.")

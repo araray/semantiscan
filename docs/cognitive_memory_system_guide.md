@@ -142,11 +142,18 @@ consolidation_interval_hours = 24
 Memory items are stored in the MetaStore v2 schema:
 
 - **Entities:** Each memory is a MetaStore entity with `type = "memory"`.
-- **Facts:** Memory text, tier, kind, importance, tags are stored as namespace-resolved facts.
+- **Facts:** Memory text, tier, kind, importance, tags, tenant/workspace scope,
+  summary, evidence, visibility, timestamps, and custom metadata are stored as
+  namespace-resolved facts. These generic facts carry the complete
+  `MemoryItem` contract without a memory-specific schema migration.
 - **Edges:** Memory links are MetaStore edges with relationship types.
 - **Events:** Memory operations emit events to the MetaStore event log.
 
 Both SQLite and PostgreSQL backends are supported with full parity.
+Content-hash deduplication and searches are isolated by both `tenant_id` and
+`workspace_id`; identical text may therefore exist independently in different
+scopes. Vector retrieval uses a scope-specific collection and metadata filter,
+and hydrated results are scope-checked before they are returned.
 
 ## Error Handling
 

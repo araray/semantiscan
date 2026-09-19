@@ -316,7 +316,8 @@ def is_llmcore_backend_available() -> bool:
         True if llmcore.integration module can be imported.
     """
     try:
-        from llmcore.integration import LLMCoreVectorClient
+        # Availability probe: verifies the class exists, not just the module.
+        from llmcore.integration import LLMCoreVectorClient  # noqa: F401
 
         return True
     except ImportError:

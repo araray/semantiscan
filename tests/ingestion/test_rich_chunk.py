@@ -89,8 +89,17 @@ class TestRichChunk:
         assert len(rc.hash) == 16  # first 16 chars of SHA-256
 
     def test_token_estimate(self, metadata: ChunkMetadata):
+        """token_estimate delegates to llmcore's shared token counter.
+
+        The exact number depends on the active tokenizer (tiktoken collapses
+        long runs of the same character), so assert against the primitive
+        rather than a hard-coded chars-per-token heuristic.
+        """
+        from llmcore.tokens import count_tokens
+
         rc = RichChunk(id="rc1", content="x" * 400, metadata=metadata)
-        assert rc.token_estimate == 100  # ~4 chars per token
+        assert rc.token_estimate == count_tokens("x" * 400)
+        assert 0 < rc.token_estimate <= 400
 
     def test_to_storage_dict_text(self, metadata: ChunkMetadata):
         """Text chunk: storage dict should not include rich metadata."""

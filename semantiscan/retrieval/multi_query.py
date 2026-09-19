@@ -12,6 +12,7 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -103,18 +104,27 @@ class MultiQueryRetriever:
         # 2. Always include original query
         all_queries = [query] + alt_queries
 
-        # 3. Search with each query
-        per_query_results: list[list[RetrievalResult]] = []
-        for q in all_queries:
-            try:
-                results = await self._vector_retriever.retrieve(
-                    q,
-                    top_k=fetch_k,
-                    filters=filters,
-                )
-                per_query_results.append(results)
-            except Exception as e:
-                logger.warning("Search for query variant '%s' failed: %s", q[:50], e)
+        # 3. Search with each query (concurrent fan-out, capped at 4)
+        semaphore = asyncio.Semaphore(4)
+        failed = object()  # sentinel: distinguishes failure from an empty result list
+
+        async def _search_one(q: str) -> Any:
+            async with semaphore:
+                try:
+                    return await self._vector_retriever.retrieve(
+                        q,
+                        top_k=fetch_k,
+                        filters=filters,
+                    )
+                except Exception as e:
+                    logger.warning("Search for query variant '%s' failed: %s", q[:50], e)
+                    return failed
+
+        searched = await asyncio.gather(*[_search_one(q) for q in all_queries])
+        # gather preserves input order (original query first); drop failed searches
+        per_query_results: list[list[RetrievalResult]] = [
+            results for results in searched if results is not failed
+        ]
 
         if not per_query_results:
             return []

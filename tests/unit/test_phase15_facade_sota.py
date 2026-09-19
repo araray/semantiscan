@@ -816,7 +816,8 @@ class TestSemantiscanAPIFactory:
             "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
             return_value=mock_adapters,
         ):
-            api = SemantiscanAPI.from_llmcore(mock_core)
+            # auto_memory=False keeps this test hermetic (no MetaStore build).
+            api = SemantiscanAPI.from_llmcore(mock_core, auto_memory=False)
             assert api._storage is mock_adapters["storage"]
             assert api._embedder is mock_adapters["embedder"]
             assert api._llm is mock_adapters["llm"]
@@ -832,6 +833,259 @@ class TestSemantiscanAPIFactory:
         ):
             with pytest.raises(ConfigurationError, match="Failed to create adapters"):
                 SemantiscanAPI.from_llmcore(MagicMock())
+
+    # -- auto_memory (S-1) ---------------------------------------------------
+
+    @staticmethod
+    def _mock_adapters() -> dict[str, Any]:
+        """Adapter dict as returned by create_adapters_from_llmcore."""
+        return {
+            "storage": _mock_storage(),
+            "embedder": _mock_embedder(),
+            "llm": _mock_llm(),
+            "tokenizer": MagicMock(),
+        }
+
+    def test_from_llmcore_auto_builds_memory_service(self, tmp_path):
+        """auto_memory=True (default) builds a usable MemoryService."""
+        from semantiscan.api import SemantiscanAPI
+        from semantiscan.memory import MemoryService
+
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            api = SemantiscanAPI.from_llmcore(
+                MagicMock(),
+                config={"metastore": {"sqlite_path": str(tmp_path / "meta.db")}},
+            )
+
+        assert isinstance(api._memory_service, MemoryService)
+
+        async def _test():
+            entity_id = await api.memory_add(text="the auth module uses OAuth2")
+            assert entity_id
+            item = await api.memory_get(entity_id)
+            assert item is not None
+            assert item.text == "the auth module uses OAuth2"
+            response = await api.memory_search("auth module")
+            assert response is not None
+
+        asyncio.run(_test())
+
+    def test_from_llmcore_auto_memory_reuses_meta_store(self):
+        """An explicitly passed meta_store is reused by the auto-built service."""
+        from semantiscan.api import SemantiscanAPI
+        from semantiscan.memory import MemoryService
+
+        mock_ms = MagicMock()
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            api = SemantiscanAPI.from_llmcore(MagicMock(), meta_store=mock_ms)
+
+        assert isinstance(api._memory_service, MemoryService)
+        assert api._memory_service._meta is mock_ms
+
+    def test_from_llmcore_auto_memory_inside_running_loop(self):
+        """Auto-build also works when from_llmcore is called from async code."""
+        from semantiscan.api import SemantiscanAPI
+        from semantiscan.memory import MemoryService
+
+        mock_ms = MagicMock()
+
+        async def _test():
+            with patch(
+                "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+                return_value=self._mock_adapters(),
+            ):
+                return SemantiscanAPI.from_llmcore(MagicMock(), meta_store=mock_ms)
+
+        api = asyncio.run(_test())
+        assert isinstance(api._memory_service, MemoryService)
+        assert api._memory_service._meta is mock_ms
+
+    def test_from_llmcore_auto_memory_false_warns_and_keeps_none(self, caplog):
+        """auto_memory=False leaves memory None and logs one warning."""
+        from semantiscan.api import SemantiscanAPI
+
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            with caplog.at_level("WARNING", logger="semantiscan.api"):
+                api = SemantiscanAPI.from_llmcore(MagicMock(), auto_memory=False)
+
+        assert api._memory_service is None
+        warnings = [
+            r for r in caplog.records if "semantiscan memory disabled" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+
+    def test_from_llmcore_auto_memory_build_failure_warns_and_keeps_none(self, caplog):
+        """A failed auto-build falls back to None with one warning naming the cause."""
+        from semantiscan.api import SemantiscanAPI
+
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            with caplog.at_level("WARNING", logger="semantiscan.api"):
+                api = SemantiscanAPI.from_llmcore(
+                    MagicMock(),
+                    config={"metastore": {"backend": "no-such-backend"}},
+                )
+
+        assert api._memory_service is None
+        warnings = [
+            r for r in caplog.records if "semantiscan memory disabled" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+        assert "no-such-backend" in warnings[0].getMessage()
+
+    def test_from_llmcore_explicit_memory_service_wins(self, caplog):
+        """An explicitly passed memory_service is used untouched — no auto-build."""
+        from semantiscan.api import SemantiscanAPI
+
+        sentinel = MagicMock()
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            with caplog.at_level("WARNING", logger="semantiscan.api"):
+                api = SemantiscanAPI.from_llmcore(MagicMock(), memory_service=sentinel)
+
+        assert api._memory_service is sentinel
+        assert not [
+            r for r in caplog.records if "semantiscan memory disabled" in r.getMessage()
+        ]
+
+    def test_close_releases_auto_built_memory_metastore(self, tmp_path):
+        """close() releases the auto-built MemoryService's owned MetaStore.
+
+        Without this, the aiosqlite worker thread stays alive and the
+        interpreter hangs at exit (review finding on api.py close path).
+        """
+        from semantiscan.api import SemantiscanAPI
+
+        with patch(
+            "semantiscan.adapters.llmcore_adapter.create_adapters_from_llmcore",
+            return_value=self._mock_adapters(),
+        ):
+            api = SemantiscanAPI.from_llmcore(
+                MagicMock(),
+                config={"metastore": {"sqlite_path": str(tmp_path / "meta.db")}},
+            )
+
+        svc = api._memory_service
+        assert svc is not None
+        assert svc.owns_meta_store is True
+
+        async def _test():
+            await api.memory_add(text="remember me")
+            assert svc.meta_store._conn is not None
+            await api.close()
+            assert svc.meta_store._conn is None
+
+        asyncio.run(_test())
+
+    def test_close_leaves_injected_memory_service_store_open(self):
+        """close() never closes a MetaStore the caller injected."""
+        from semantiscan.api import SemantiscanAPI
+        from semantiscan.memory import MemoryService
+
+        mock_ms = MagicMock()
+        mock_ms.close = AsyncMock()
+        api = SemantiscanAPI(
+            storage=_mock_storage(),
+            embedder=_mock_embedder(),
+            memory_service=MemoryService(meta_store=mock_ms),
+        )
+
+        asyncio.run(api.close())
+        mock_ms.close.assert_not_awaited()
+
+    def test_auto_memory_releases_postgres_pool_from_temp_loop(self):
+        """The throwaway build loop must not leave an asyncpg pool behind.
+
+        An owned PostgresMetaStore has its pool released before the
+        temporary build loop is discarded so the first memory_* call in
+        the caller's real loop reconnects there (review finding on
+        api.py:1531).
+        """
+        pytest.importorskip("asyncpg")
+        from semantiscan.api import SemantiscanAPI
+        from semantiscan.memory.service import MemoryService
+        from semantiscan.metastore import PostgresMetaStore
+
+        store = PostgresMetaStore("postgresql://localhost:1/unused")
+        released: list[bool] = []
+
+        async def _fake_close() -> None:
+            released.append(True)
+
+        store.close = _fake_close  # type: ignore[method-assign]
+
+        async def _fake_build(*args: Any, **kwargs: Any) -> MemoryService:
+            return MemoryService(meta_store=store, owns_meta_store=True)
+
+        with patch("semantiscan.memory.factory.build_memory_service", _fake_build):
+            service = SemantiscanAPI._build_default_memory_service(
+                self._mock_adapters(), meta_store=None, config=None
+            )
+
+        assert isinstance(service, MemoryService)
+        assert released == [True]
+
+    def test_auto_memory_timeout_does_not_block_loop(self, caplog):
+        """A slow build inside async code is abandoned at the timeout.
+
+        The caller's event loop must not be blocked until the build
+        finishes (the old ThreadPoolExecutor joined the worker on
+        __exit__), and a service that completes late must be closed by
+        the worker instead of leaking (review finding on api.py:1537).
+        """
+        import threading
+        import time
+
+        from semantiscan.api import SemantiscanAPI
+
+        closed = threading.Event()
+        build_seconds = 1.0
+
+        class _LateService:
+            owns_meta_store = False
+
+            async def close(self) -> None:
+                closed.set()
+
+        async def _slow_build(*args: Any, **kwargs: Any) -> _LateService:
+            await asyncio.sleep(build_seconds)
+            return _LateService()
+
+        async def _test() -> float:
+            with patch("semantiscan.memory.factory.build_memory_service", _slow_build):
+                t0 = time.monotonic()
+                with caplog.at_level("WARNING", logger="semantiscan.api"):
+                    service = SemantiscanAPI._build_default_memory_service(
+                        self._mock_adapters(),
+                        meta_store=None,
+                        config=None,
+                        timeout=0.05,
+                    )
+                elapsed = time.monotonic() - t0
+            assert service is None
+            return elapsed
+
+        elapsed = asyncio.run(_test())
+        # Returned at the timeout, not after the full build.
+        assert elapsed < build_seconds * 0.7
+        assert [
+            r for r in caplog.records if "semantiscan memory disabled" in r.getMessage()
+        ]
+        # The abandoned late-completing service is disposed by the worker.
+        assert closed.wait(5.0)
 
 
 # =============================================================================

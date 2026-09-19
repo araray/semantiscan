@@ -17,8 +17,7 @@ Covers:
 
 from __future__ import annotations
 
-import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -35,8 +34,6 @@ from semantiscan.ingestion.catalog.identifier_extractor import (
 from semantiscan.ingestion.catalog.web_resolver import (
     BaseWebResolver,
     ResolvedField,
-    ResolutionCache,
-    TokenBucketRateLimiter,
     WebResolutionResult,
 )
 from semantiscan.ingestion.models import (
@@ -48,7 +45,6 @@ from semantiscan.ingestion.models import (
 )
 from semantiscan.ingestion.orchestrator import (
     RichDocumentIngestor,
-    StageResult,
 )
 
 

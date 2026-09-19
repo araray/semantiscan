@@ -33,7 +33,6 @@ from semantiscan.exceptions import ExtractionError
 from semantiscan.ingestion.extractors.epub_extractor import (
     EpubExtractor,
     _check_drm,
-    _extract_dc_metadata,
     _extract_toc_titles,
 )
 from semantiscan.ingestion.models import (
@@ -476,7 +475,6 @@ class TestEpubDrm:
         # Create a minimal EPUB then inject DRM encryption.xml
         path = _create_epub()
         # Rewrite ZIP with encryption.xml containing Adobe DRM URI
-        import shutil
         tmp = tempfile.NamedTemporaryFile(suffix=".epub", delete=False)
         tmp.close()
         with zipfile.ZipFile(str(path), "r") as zin:

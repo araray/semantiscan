@@ -536,7 +536,6 @@ class TestPdfImageExtraction:
         page = doc.new_page()
         page.insert_text((72, 100), "Text with image", fontsize=11)
         # Insert a small 1x1 red pixel as image
-        import struct
         # Minimal PNG: 1x1 red pixel
         img_bytes = _create_tiny_png()
         rect = fitz.Rect(72, 200, 172, 300)
@@ -720,7 +719,6 @@ class TestPdfConfigOverrides:
 
 def _create_tiny_png() -> bytes:
     """Create a minimal valid 1x1 red pixel PNG."""
-    import io
     import struct
     import zlib
 

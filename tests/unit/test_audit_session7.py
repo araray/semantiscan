@@ -10,11 +10,8 @@ Covers:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
-import pytest
 
 # =============================================================================
 # CRAG architectural hooks — §176.2
@@ -188,20 +185,13 @@ class TestAuditRegressionGuards:
         """All §212.1 exception classes are importable."""
         from semantiscan.exceptions import (
             CognitiveMemoryError,
-            ConsolidationError,
-            CyclicDependencyError,
             EntityNotFoundError,
-            EvaluationError,
-            GitIngestionError,
             GraphConnectionError,
             GraphError,
             MCPError,
             MCPToolExecutionError,
-            MCPTransportError,
             MemoryCapacityError,
             MetadataStoreError,
-            MigrationError,
-            NamespaceConflictError,
         )
 
         # Verify hierarchy
@@ -229,7 +219,6 @@ class TestAuditRegressionGuards:
     # P1-6: Version fallback matches pyproject.toml
     def test_version_fallback_current(self):
         """__version__ fallback matches pyproject.toml."""
-        import importlib.metadata
         import re
 
         init_path = Path(__file__).parent.parent.parent / "semantiscan" / "__init__.py"

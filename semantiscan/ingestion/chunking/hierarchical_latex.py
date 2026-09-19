@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
 
 from semantiscan.ingestion.models import Block, BlockType, DocumentIR
 from semantiscan.ingestion.normalize import NormalizationResult
@@ -35,7 +34,6 @@ from .base import (
     ChunkBudget,
     build_heading_path,
     create_rich_chunk,
-    estimate_tokens,
     merge_small_chunks,
     sub_chunk_text,
 )

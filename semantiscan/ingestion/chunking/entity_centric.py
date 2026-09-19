@@ -29,17 +29,15 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
 
 from semantiscan.ingestion.models import Block, BlockType, DocumentIR
 from semantiscan.ingestion.normalize import NormalizationResult
-from semantiscan.models.chunks import ContentType, RichChunk
+from semantiscan.models.chunks import RichChunk
 
 from .base import (
     ChunkBudget,
     build_heading_path,
     create_rich_chunk,
-    estimate_tokens,
     merge_small_chunks,
     sub_chunk_text,
 )

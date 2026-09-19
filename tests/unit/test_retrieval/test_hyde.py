@@ -5,7 +5,10 @@ Tests cover:
 - Successful HyDE pipeline (generate → embed → search → fuse)
 - Graceful degradation when all generations fail
 - Partial failure (some generations succeed)
+- Concurrent generation fan-out: order preservation and per-item fallback
 """
+
+import asyncio
 
 import pytest
 
@@ -134,6 +137,72 @@ class TestHyDEFallback:
 
         # Should still get results (from 1 successful hypothetical + original)
         assert len(results) > 0
+
+
+class TrackingEmbedder:
+    """Embedder that records every ``embed()`` call."""
+
+    def __init__(self):
+        self.calls: list[list[str]] = []
+
+    async def embed(self, texts, *, model=None):
+        self.calls.append(list(texts))
+        return [[0.1, 0.2]] * len(texts)
+
+
+class DelayedMockLLM:
+    """LLM with per-call delays, forcing out-of-order completion under fan-out."""
+
+    def __init__(self, responses, delays, fail_at=None):
+        self._responses = responses
+        self._delays = delays
+        self._fail_at = fail_at or set()
+        self._call_count = 0
+
+    async def chat(self, message, *, system=None, session_id=None, enable_rag=False):
+        idx = self._call_count
+        self._call_count += 1
+        await asyncio.sleep(self._delays[idx])
+        if idx in self._fail_at:
+            raise RuntimeError("LLM generation failed")
+        return self._responses[idx]
+
+
+class TestHyDEFanOut:
+    """Concurrent generation fan-out preserves order and per-item fallback."""
+
+    @pytest.mark.asyncio
+    async def test_order_preserved_despite_completion_order(self):
+        storage = MockStorage(_storage_results())
+        embedder = TrackingEmbedder()
+        llm = DelayedMockLLM(
+            responses=["hyp-a", "hyp-b", "hyp-c"],
+            delays=[0.05, 0.02, 0.0],  # first generation completes last
+        )
+        retriever = HyDERetriever(embedder, storage, "col", llm, num_hypotheticals=3)
+
+        await retriever.retrieve("query", top_k=2)
+
+        # Step 3 embeds hypotheticals sequentially, so embed-call order reveals
+        # the hypotheticals list order: generation order, not completion order.
+        hyp_embeds = [call[0] for call in embedder.calls if call[0].startswith("hyp-")]
+        assert hyp_embeds == ["hyp-a", "hyp-b", "hyp-c"]
+
+    @pytest.mark.asyncio
+    async def test_slow_failure_skips_item_without_failing_batch(self):
+        storage = MockStorage(_storage_results())
+        llm = DelayedMockLLM(
+            responses=["hyp-a", "hyp-b", "hyp-c"],
+            delays=[0.05, 0.0, 0.0],
+            fail_at={0},  # slowest generation fails after the others complete
+        )
+        retriever = HyDERetriever(MockEmbedder(), storage, "col", llm, num_hypotheticals=3)
+
+        results = await retriever.retrieve("query", top_k=2)
+
+        assert len(results) > 0
+        # 2 surviving hypotheticals + original query = 3 searches
+        assert storage.query_count == 3
 
 
 class TestHyDEConfig:

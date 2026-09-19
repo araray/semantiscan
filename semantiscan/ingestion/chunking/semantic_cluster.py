@@ -26,12 +26,11 @@ import numpy as np
 
 from semantiscan.ingestion.models import BlockType, DocumentIR
 from semantiscan.ingestion.normalize import NormalizationResult
-from semantiscan.models.chunks import ContentType, RichChunk
+from semantiscan.models.chunks import RichChunk
 
 from .base import (
     ChunkBudget,
     create_rich_chunk,
-    estimate_tokens,
     merge_small_chunks,
     split_sentences,
     sub_chunk_text,

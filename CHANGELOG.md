@@ -6,6 +6,20 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — Release Gate Verification
 
+### Added — Exact-generation indexing
+- Added `ExactIndexChunk`, `ExactIndexGeneration`, `ExactIndexReceipt`, and
+  `index_exact_generation()` for provenance-sensitive callers that own their
+  source retention and chunking.
+- Exact generations use deterministic manifests, stable IDs, bounded portable
+  metadata, collection-bound embedding dimension and finite-vector checks,
+  pre-write generation race checks, per-chunk digests, and complete
+  ID/document/metadata read-back verification.
+- `SemantiscanAPI.index_exact_generation()` exposes the same contract through
+  the class facade. Receipts explicitly declare an API-custody seal and do not
+  overstate mutable ChromaDB or pgvector collections as backend-immutable.
+- Added the exact-generation indexing guide and focused mutation, retry,
+  concurrency, validation, and facade tests.
+
 ### Added — Release Gate Tests (v0.39.26)
 - **G-05 CLI completeness**: 100 tests verifying all 15 top-level commands,
   30+ subcommands, --help output, exit codes (§145.2), global flags, and
@@ -30,6 +44,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   empty store search, nonexistent entity forget.
 
 ### Fixed
+- Memory persistence now round-trips tenant/workspace scope, summaries,
+  evidence, visibility, update timestamps, and custom metadata through the
+  existing generic MetaStore facts. Content-hash deduplication and both vector
+  and MetaStore fallback search now enforce tenant/workspace isolation.
+- `RetrievalBatch.total_found` now reports at least the returned result count
+  for ordinary, cached, and CRAG-fallback retrieval. Previously the API could
+  return non-empty results with `total_found=0`, producing a contradictory
+  provenance receipt for strict callers.
 - Stale docstrings in `retrieval/crag.py`: `assess_retrieval_confidence()`
   and `detect_knowledge_gap()` docstrings updated to reflect that they ARE
   now wired into the pipeline (no longer "v1.0 stub" since Phase 1 wired
