@@ -54,6 +54,9 @@ class InMemoryVectorStore:
     storage behavior without any infrastructure.
     """
 
+    persistence = "ephemeral"
+    supports_filter_delete = True
+
     def __init__(self) -> None:
         # collections: {name: {"metadata": {...}, "vectors": {id: {doc}}}}
         self._collections: dict[str, dict[str, Any]] = {}

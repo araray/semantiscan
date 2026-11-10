@@ -36,6 +36,8 @@ from __future__ import annotations
 
 import inspect
 import logging
+import math
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -1709,15 +1711,91 @@ class SemantiscanAPI:
             batch_size=batch_size,
         )
 
-    async def delete_collection(self, collection: str) -> None:
+    async def delete_collection(self, collection: str, *, force: bool = False) -> None:
         """Delete a collection and all its data.
 
         Args:
             collection: Collection to delete.
         """
-        await delete_collection(collection, storage=self._storage)
+        await delete_collection(collection, storage=self._storage, force=force)
 
     # -- retrieval ------------------------------------------------------------
+
+    def vector_capabilities(self) -> dict[str, Any]:
+        """Describe declared storage capabilities without claiming a health probe.
+
+        Unknown backends retain unknown persistence. Filter deletion requires
+        an explicit declaration: a silent zero from an unsupported adapter must
+        not be mistaken for verified absence of matching records.
+        """
+        return {
+            "backend": type(self._storage).__name__,
+            "persistence": getattr(self._storage, "persistence", "unknown"),
+            "filter_delete": getattr(self._storage, "supports_filter_delete", False) is True,
+        }
+
+    async def add_texts(
+        self, collection: str, texts: list[str], *,
+        ids: list[str] | None = None,
+        metadatas: list[dict[str, Any]] | None = None,
+    ) -> list[str]:
+        """Embed and upsert caller-owned text/IDs/metadata through bound adapters.
+
+        This is a mutable vector API, not an exact-generation custody receipt
+        or an authoritative memory lifecycle. Validation precedes embedding.
+        """
+        if not isinstance(collection, str) or not collection.strip():
+            raise ValueError("collection is required")
+        if not isinstance(texts, list) or any(not isinstance(t, str) or not t.strip() for t in texts):
+            raise ValueError("texts must contain nonblank strings")
+        ids = [str(uuid.uuid4()) for _ in texts] if ids is None else list(ids)
+        metadatas = [{} for _ in texts] if metadatas is None else [dict(m) for m in metadatas]
+        if len(ids) != len(texts) or len(metadatas) != len(texts):
+            raise ValueError("text, ID and metadata counts must match")
+        if any(not isinstance(i, str) or not i.strip() for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError("IDs must be unique nonblank strings")
+        for meta in metadatas:
+            for key, value in meta.items():
+                if (not isinstance(key, str) or not key
+                        or type(value) not in (str, int, float, bool)
+                        or isinstance(value, float) and not math.isfinite(value)):
+                    raise ValueError("metadata must contain finite scalar values with string keys")
+        if not texts:
+            return []
+        embeddings = await self._embedder.embed(texts)
+        if len(embeddings) != len(texts):
+            raise ValueError("embedder returned the wrong vector count")
+        if not embeddings[0] or any(len(v) != len(embeddings[0]) or any(type(x) not in (int, float) or not math.isfinite(x) for x in v) for v in embeddings):
+            raise ValueError("embedder returned invalid vector dimensions or values")
+        await self._storage.add(collection, ids, embeddings, texts, metadatas)
+        return ids
+
+    async def get_vectors(self, collection: str, ids: list[str]) -> list[dict[str, Any]]:
+        """Read stored text and metadata by ID, without private adapter access."""
+        return await self._storage.get(collection, ids) if ids else []
+
+    async def delete_vectors(
+        self, collection: str, *, ids: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> int:
+        """Delete by IDs or supported filters, returning the backend's count.
+
+        Mixed ID/filter semantics vary between adapters and are rejected.
+        Unsupported filter deletion raises rather than reporting zero matches.
+        """
+        if (ids is None) == (filters is None):
+            raise ValueError("provide exactly one of ids or filters")
+        if ids is not None and not ids:
+            return 0
+        if filters is not None:
+            if not filters:
+                raise ValueError("empty deletion filters are not allowed")
+            if not self.vector_capabilities()["filter_delete"]:
+                raise NotImplementedError("backend does not declare filter deletion support")
+        count = await self._storage.delete(collection, ids=ids, filters=filters)
+        if type(count) is not int or count < 0:
+            raise ValueError("backend did not report a valid deletion count")
+        return count
 
     async def retrieve(
         self,

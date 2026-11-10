@@ -54,6 +54,17 @@ class ChromaDBVectorStore:
         self._client = client
         self._distance_fn = default_distance_fn
 
+    supports_filter_delete = True
+
+    @property
+    def persistence(self) -> str:
+        """Report the client's declared mode, without inferring restore safety."""
+        try:
+            persistent = self._client.get_settings().is_persistent
+            return "persistent" if persistent is True else "ephemeral" if persistent is False else "unknown"
+        except Exception:
+            return "unknown"
+
     def _get_or_none(self, name: str) -> Any:
         """Get a collection or return None if it doesn't exist.
 

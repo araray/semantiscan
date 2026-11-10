@@ -54,6 +54,8 @@ class PgVectorStore:
     """
 
     # SQL constants
+    persistence = "persistent"
+    supports_filter_delete = True
     COLLECTIONS_TABLE = "semantiscan_collections"
     VECTORS_TABLE = "semantiscan_vectors"
 

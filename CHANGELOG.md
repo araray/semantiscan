@@ -6,6 +6,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased] — Release Gate Verification
 
+### Added — Bound mutable vector API (0.39.35)
+- `SemantiscanAPI.add_texts`, `get_vectors` and `delete_vectors` expose bound
+  adapters without callers reaching into private storage/embedder fields.
+  Input and embedding validation precede writes; filter deletion requires an
+  explicit backend capability and unsupported deletion raises rather than
+  returning a misleading zero. These are mutable vector operations, not an
+  authoritative memory or exact-generation guarantee.
+- `vector_capabilities` preserves unknown persistence; the standalone memory
+  backend declares ephemeral storage. Bound collection deletion accepts `force`.
+
 ### Added — Exact-generation indexing
 - Added `ExactIndexChunk`, `ExactIndexGeneration`, `ExactIndexReceipt`, and
   `index_exact_generation()` for provenance-sensitive callers that own their
