@@ -284,6 +284,7 @@ class IndexManager:
         # 4. Process each file: whole-file-first, chunking only when needed
         all_chunks: list[ProcessedChunk] = []
         rich_doc_results: list[Any] = []  # Phase 4: rich document results
+        pending_hashes: dict[str, str] = {}
         for i, file_path in enumerate(files):
             try:
                 # --- Phase 4: Rich document dispatch ---
@@ -389,7 +390,7 @@ class IndexManager:
 
                 # Update content hash state
                 content_hash = hashlib.sha256(content.encode()).hexdigest()[:16]
-                self._state[relative_path] = content_hash
+                pending_hashes[relative_path] = content_hash
 
             except Exception as e:
                 logger.error("Failed to process %s: %s", file_path, e)
@@ -441,12 +442,17 @@ class IndexManager:
 
         # 5. Batch embed and store
         if all_chunks:
-            # Phase 7B: Register chunks in MetaStore v2 (entities, events, linkage)
-            await self._register_chunks_in_metastore(all_chunks)
-            await self._batch_embed_and_store(all_chunks, batch_size)
+            stored = await self._batch_embed_and_store(all_chunks, batch_size, stats)
+            await self._register_chunks_in_metastore(stored)
             # Phase 2: Persist metadata to external store
-            self._persist_chunk_metadata(all_chunks)
+            self._persist_chunk_metadata(stored)
 
+        if stats.errors:
+            # A failed batch can include some chunks of a previously indexed file.
+            for relative_path in pending_hashes:
+                self._state.pop(relative_path, None)
+        else:
+            self._state.update(pending_hashes)
         stats.duration_seconds = time.monotonic() - start_time
         logger.info(
             "Indexed %d files, %d chunks in %.1fs",
@@ -705,12 +711,11 @@ class IndexManager:
 
         # Batch embed and store
         if all_chunks:
-            # Phase 7B: Register chunks in MetaStore v2 (entities, events, linkage)
-            await self._register_chunks_in_metastore(all_chunks)
-            await self._batch_embed_and_store(all_chunks, batch_size)
+            stored = await self._batch_embed_and_store(all_chunks, batch_size, stats)
+            await self._register_chunks_in_metastore(stored)
             # Phase 2: Persist metadata and update ingestion log
-            self._persist_chunk_metadata(all_chunks)
-            if self.metadata_store and enable_commit_tracking:
+            self._persist_chunk_metadata(stored)
+            if self.metadata_store and enable_commit_tracking and not stats.has_errors:
                 try:
                     # Find last commit SHA for ingestion log update
                     last_sha = next(
@@ -1124,8 +1129,9 @@ class IndexManager:
         self,
         chunks: list[ProcessedChunk],
         batch_size: int,
-    ) -> None:
-        """Embed and store chunks in batches.
+        stats: IndexStats,
+    ) -> list[ProcessedChunk]:
+        """Return acknowledged chunks and record batch failures in the index receipt.
 
         When late chunking is enabled (§59) and a token-level embedder is
         available, chunks are grouped by source file and embedded using the
@@ -1143,6 +1149,7 @@ class IndexManager:
         if late_enabled:
             chunks = await self._try_late_chunking(chunks)
 
+        stored: list[ProcessedChunk] = []
         total = len(chunks)
         for start in range(0, total, batch_size):
             batch = chunks[start : start + batch_size]
@@ -1195,7 +1202,8 @@ class IndexManager:
                     else:
                         embeddings = [c.embedding for c in batch]
 
-                # Store
+                if len(embeddings) != len(batch) or any(emb is None for emb in embeddings):
+                    raise ValueError("Embedder returned an incomplete batch")
                 await self.storage.add(
                     collection=self.collection,
                     ids=ids,
@@ -1203,6 +1211,8 @@ class IndexManager:
                     documents=texts,
                     metadatas=metadatas,
                 )
+                stored.extend(batch)
+                stats.chunks_embedded += len(batch)
                 logger.debug(
                     "Stored batch %d-%d/%d",
                     start + 1,
@@ -1210,12 +1220,15 @@ class IndexManager:
                     total,
                 )
             except Exception as e:
+                stats.errors.append(f"Chunks {start + 1}-{start + len(batch)}: {e}")
                 logger.error(
                     "Batch embed/store failed for chunks %d-%d: %s",
                     start,
                     start + len(batch),
                     e,
                 )
+
+        return stored
 
     async def _run_commit_analysis(
         self,

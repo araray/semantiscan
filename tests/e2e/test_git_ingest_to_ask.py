@@ -197,8 +197,7 @@ class TestPhase1GitIngestion:
         assert isinstance(stats, IndexStats)
         assert stats.files_processed >= 2  # auth.py + utils.py
         assert stats.chunks_created > 0
-        # Note: chunks_embedded is tracked by late chunking only;
-        # the standard path tracks chunks_created.
+        assert stats.chunks_embedded == stats.chunks_created
 
     @pytest.mark.asyncio
     async def test_snapshot_stores_chunks_in_vector_store(self, git_repo, embedder, storage):

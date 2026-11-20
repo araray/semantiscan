@@ -166,9 +166,26 @@ class TestIndexPipeline:
         assert isinstance(stats, IndexStats)
         assert stats.files_found >= 2  # main.py, utils.py, README.md
         assert stats.files_processed >= 2
-        assert stats.chunks_created > 0
+        assert stats.chunks_embedded == stats.chunks_created > 0
         assert stats.duration_seconds >= 0
         assert stats.collection == "test-col"
+
+    @pytest.mark.asyncio
+    async def test_failed_batch_keeps_acknowledged_count_and_can_retry(self, sample_repo):
+        class FailingStorage(MockStorage):
+            async def add(self, collection, ids, embeddings, documents, metadatas):
+                if "main.py:whole" in ids:
+                    raise OSError("storage unavailable")
+                await super().add(collection, ids, embeddings, documents, metadatas)
+
+        manager = IndexManager(MockEmbedder(), FailingStorage(), "test-col")
+        first = await manager.index(sample_repo / "src", incremental=True, batch_size=1)
+        assert first.has_errors
+        assert first.chunks_embedded == first.chunks_created - 1 > 0
+        manager.storage = MockStorage()
+        retried = await manager.index(sample_repo / "src", incremental=True, batch_size=1)
+        assert not retried.has_errors
+        assert retried.chunks_embedded == first.chunks_created
 
     @pytest.mark.asyncio
     async def test_creates_collection(self, sample_repo):
