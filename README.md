@@ -80,7 +80,7 @@ Semantiscan is structured around **protocol-based adapters** that cleanly separa
 
 ### Indexing & Storage
 - **Incremental indexing** — content-hash-based change detection, re-index only what changed
-- **Exact generations** — caller-owned chunks and provenance, deterministic manifests, fail-closed read-back receipts
+- **Exact generations** — caller-owned chunks and provenance, deterministic manifests, and read-only `verify_exact_generation(receipt, generation)` on the API facade for checking a saved receipt
 - **Git-aware ingestion** — snapshot, incremental, historical, and historical-delta modes with blame, commit metadata
 - **Storage backends** — ChromaDB (local dev, embedded) and pgvector (production, multi-user)
 - **Embedding cache** — avoid redundant embedding computations

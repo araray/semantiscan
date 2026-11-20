@@ -331,3 +331,83 @@ async def test_rejects_collection_name_outside_protocol_alphabet() -> None:
             storage=InMemoryVectorStore(),
             embedder=SimpleEmbedder(dim=8),
         )
+
+
+@pytest.mark.asyncio
+async def test_read_back_receipt_uses_only_storage_reads_and_never_recreates_missing_evidence(
+    monkeypatch,
+):
+    from semantiscan import verify_exact_generation
+    from semantiscan.exceptions import CollectionNotFoundError
+
+    expected = generation()
+    store = InMemoryVectorStore()
+    embedder = SimpleEmbedder(dim=8)
+    api = SemantiscanAPI(storage=store, embedder=embedder)
+    receipt = await api.index_exact_generation("previous", expected)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a receipt check tried to write, embed or list unrelated collections")
+
+    for method in ("add", "create_collection", "list_collections"):
+        monkeypatch.setattr(store, method, unexpected)
+    monkeypatch.setattr(embedder, "embed", unexpected)
+    observed = await api.verify_exact_generation(receipt, expected, batch_size=1)
+    assert observed.digest == receipt.digest and not observed.created
+    await store.delete_collection("previous")
+    with pytest.raises(CollectionNotFoundError):
+        await verify_exact_generation(receipt, expected, storage=store)
+    assert not store._collections
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mutation, code",
+    [
+        ("generation", "EXACT_INDEX_RECEIPT_MISMATCH"),
+        ("backend", "EXACT_INDEX_RECEIPT_MISMATCH"),
+        ("count", "EXACT_INDEX_RECEIPT_MISMATCH"),
+        ("text", "EXACT_INDEX_CONTENT_MISMATCH"),
+        ("scalar_type", "EXACT_INDEX_CHUNK_METADATA_MISMATCH"),
+        ("marker_after_read", "EXACT_INDEX_GENERATION_MISMATCH"),
+        ("added_after_read", "EXACT_INDEX_COUNT_MISMATCH"),
+    ],
+)
+async def test_read_back_requires_the_original_receipt_and_generation_across_batches(
+    monkeypatch, mutation, code
+):
+    from dataclasses import replace
+    from semantiscan import verify_exact_generation
+
+    store = InMemoryVectorStore()
+    expected = generation()
+    receipt = await index_exact_generation(
+        "pinned", expected, storage=store, embedder=SimpleEmbedder(dim=8)
+    )
+    coll = store._collections["pinned"]
+    if mutation == "generation":
+        expected = ExactIndexGeneration(expected.chunks, {"new": True})
+    elif mutation == "backend":
+        receipt = replace(receipt, backend="elsewhere")
+    elif mutation == "count":
+        receipt = replace(receipt, chunk_count=1)
+    elif mutation == "scalar_type":
+        coll["vectors"][expected.chunks[0].chunk_id]["metadata"]["start_byte"] = False
+    elif mutation == "text":
+        coll["vectors"][expected.chunks[0].chunk_id]["document"] = "changed"
+    else:
+        get = store.get
+
+        async def read_and_replace(collection, ids):
+            values = await get(collection, ids)
+            if ids == [expected.chunks[-1].chunk_id]:
+                if mutation == "marker_after_read":
+                    coll["metadata"]["semantiscan_exact_generation_digest"] = "d" * 64
+                else:
+                    coll["vectors"]["extra"] = {}
+            return values
+
+        monkeypatch.setattr(store, "get", read_and_replace)
+    with pytest.raises(IndexingError) as raised:
+        await verify_exact_generation(receipt, expected, storage=store, batch_size=1)
+    assert raised.value.code == code

@@ -54,6 +54,7 @@ from .indexing.exact import (
     ExactIndexGeneration,
     ExactIndexReceipt,
     index_exact_generation,
+    verify_exact_generation,
 )
 from .models.collections import CollectionInfo, IndexStats
 from .models.queries import Citation, QueryResult, RetrievalBatch, RetrievalResult
@@ -1709,6 +1710,14 @@ class SemantiscanAPI:
             storage=self._storage,
             embedder=self._embedder,
             batch_size=batch_size,
+        )
+
+    async def verify_exact_generation(
+        self, receipt: ExactIndexReceipt, generation: ExactIndexGeneration, *, batch_size: int = 100
+    ) -> ExactIndexReceipt:
+        """Check saved evidence against storage without creating a collection or using a model."""
+        return await verify_exact_generation(
+            receipt, generation, storage=self._storage, batch_size=batch_size
         )
 
     async def delete_collection(self, collection: str, *, force: bool = False) -> None:

@@ -18,7 +18,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -47,6 +47,15 @@ def _canonical_json(value: Any) -> bytes:
 
 def _sha256(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
+
+
+def _same_scalar(stored: Any, expected: str | int | float | bool) -> bool:
+    # Canonical JSON distinguishes booleans, integers, floats and signed zeros.
+    if type(stored) is not type(expected):
+        return False
+    if isinstance(expected, float):
+        return stored.hex() == expected.hex()
+    return stored == expected
 
 
 def _validate_metadata(metadata: Mapping[str, Any], *, field_name: str) -> None:
@@ -205,12 +214,12 @@ def _expected_collection_metadata(
 
 
 def _expected_chunk_metadata(
-    generation: ExactIndexGeneration,
+    generation_digest: str,
     chunk: ExactIndexChunk,
 ) -> dict[str, str | int | float | bool]:
     return {
         **chunk.metadata,
-        "semantiscan_exact_generation_digest": generation.digest,
+        "semantiscan_exact_generation_digest": generation_digest,
         "semantiscan_exact_chunk_digest": _sha256(_canonical_json(chunk.manifest_entry)),
         "semantiscan_exact_content_digest": chunk.content_digest,
     }
@@ -235,7 +244,7 @@ async def _verify_collection_contract(
     for key, expected_value in _expected_collection_metadata(
         generation, embedding_dimension
     ).items():
-        if stored_metadata.get(key) != expected_value:
+        if not _same_scalar(stored_metadata.get(key), expected_value):
             raise _index_error(
                 "collection generation metadata does not match",
                 code="EXACT_INDEX_GENERATION_MISMATCH",
@@ -270,6 +279,7 @@ async def _verify_generation(
             actual=count,
         )
 
+    generation_digest = generation.digest
     expected_by_id = {chunk.chunk_id: chunk for chunk in generation.chunks}
     for offset in range(0, len(generation.chunks), batch_size):
         chunk_batch = generation.chunks[offset : offset + batch_size]
@@ -293,9 +303,10 @@ async def _verify_generation(
                     chunk_id=item_id if isinstance(item_id, str) else None,
                 )
             stored_chunk_metadata = item.get("metadata", {})
-            expected_metadata = _expected_chunk_metadata(generation, expected_chunk)
+            expected_metadata = _expected_chunk_metadata(generation_digest, expected_chunk)
             if not isinstance(stored_chunk_metadata, dict) or any(
-                stored_chunk_metadata.get(key) != value for key, value in expected_metadata.items()
+                not _same_scalar(stored_chunk_metadata.get(key), value)
+                for key, value in expected_metadata.items()
             ):
                 raise _index_error(
                     "stored chunk metadata does not match the generation",
@@ -309,6 +320,68 @@ async def _verify_generation(
         dimension = 0
     backend = info.get("backend", "unknown")
     return dimension, backend if isinstance(backend, str) else "unknown"
+
+
+async def verify_exact_generation(
+    receipt: ExactIndexReceipt,
+    generation: ExactIndexGeneration,
+    *,
+    storage: VectorStoreProtocol,
+    batch_size: int = 100,
+) -> ExactIndexReceipt:
+    """Read back a previously admitted generation using its original custody receipt.
+
+    Supply the trusted receipt and caller-owned expected text and provenance.
+    Missing collections propagate the backend's lookup failure. No embeddings
+    or writes are requested. This verifies observed bytes, subject to the
+    original API-custody assumption and the caller's current storage authority.
+    """
+    if type(batch_size) is not int or not 1 <= batch_size <= 10_000:
+        raise ValueError("batch_size must be between 1 and 10000")
+    if receipt.generation_digest != generation.digest or receipt.chunk_count != len(
+        generation.chunks
+    ):
+        raise _index_error(
+            "expected generation differs from the saved receipt",
+            code="EXACT_INDEX_RECEIPT_MISMATCH",
+            collection=receipt.collection,
+        )
+    dimension, backend = await _verify_generation(
+        receipt.collection,
+        generation,
+        storage=storage,
+        batch_size=batch_size,
+        embedding_dimension=receipt.embedding_dimension,
+    )
+    if (dimension and dimension != receipt.embedding_dimension) or backend != receipt.backend:
+        raise _index_error(
+            "backend or embedding dimension differs from the saved receipt",
+            code="EXACT_INDEX_RECEIPT_MISMATCH",
+            collection=receipt.collection,
+        )
+    # A managed index could have been removed or replaced during the batched reads.
+    final_info = await _verify_collection_contract(
+        receipt.collection,
+        generation,
+        storage=storage,
+        embedding_dimension=receipt.embedding_dimension,
+    )
+    final_dimension = final_info.get("embedding_dimension")
+    if final_info.get("backend", "unknown") != backend or (
+        final_dimension is not None and final_dimension != receipt.embedding_dimension
+    ):
+        raise _index_error(
+            "backend or embedding dimension changed during read-back",
+            code="EXACT_INDEX_RECEIPT_MISMATCH",
+            collection=receipt.collection,
+        )
+    if await storage.count(receipt.collection) != receipt.chunk_count:
+        raise _index_error(
+            "collection count changed during read-back",
+            code="EXACT_INDEX_COUNT_MISMATCH",
+            collection=receipt.collection,
+        )
+    return replace(receipt, created=False)
 
 
 async def index_exact_generation(
@@ -358,6 +431,7 @@ async def index_exact_generation(
             storage=storage,
             embedding_dimension=expected_dimension,
         )
+        generation_digest = generation.digest
         for offset in range(0, len(generation.chunks), batch_size):
             chunk_batch = generation.chunks[offset : offset + batch_size]
             documents = [chunk.content for chunk in chunk_batch]
@@ -386,7 +460,7 @@ async def index_exact_generation(
                 [chunk.chunk_id for chunk in chunk_batch],
                 embeddings,
                 documents,
-                [_expected_chunk_metadata(generation, chunk) for chunk in chunk_batch],
+                [_expected_chunk_metadata(generation_digest, chunk) for chunk in chunk_batch],
             )
 
     dimension, backend = await _verify_generation(

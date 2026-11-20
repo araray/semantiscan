@@ -73,6 +73,7 @@ from semantiscan.api import (
     delete_collection,
     index_codebase,
     index_exact_generation,
+    verify_exact_generation,
     list_collections,
     retrieve,
 )
@@ -211,6 +212,7 @@ __all__: list[str] = [
     "ask",
     "index_codebase",
     "index_exact_generation",
+    "verify_exact_generation",
     # Builder pattern (§47)
     "IndexBuilder",
     # Event system (§48)
