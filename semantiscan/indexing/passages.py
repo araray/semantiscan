@@ -1,0 +1,83 @@
+"""Freeze UTF-8 source passages and compare their coordinates in an authorized snapshot."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+from .exact import _canonical_json, _sha256
+
+
+@dataclass(frozen=True, slots=True)
+class SourcePassage:
+    """Bytes actually selected from one revision of a named source."""
+
+    source: str
+    revision: str
+    start: int
+    end: int
+    text: str
+
+    def __post_init__(self) -> None:
+        if not self.source or not self.revision or not isinstance(self.text, str):
+            raise ValueError("A passage requires a source, revision and UTF-8 text")
+        if (
+            type(self.start) is not int
+            or type(self.end) is not int
+            or not 0 <= self.start < self.end
+        ):
+            raise ValueError("Invalid passage byte span")
+        if len(self.text.encode()) != self.end - self.start:
+            raise ValueError("Passage text differs from its byte span")
+
+    @property
+    def entry_id(self) -> str:
+        return _sha256(_canonical_json({"schema": "semantiscan.source-passage.v1", **asdict(self)}))
+
+    @property
+    def content_sha256(self) -> str:
+        return _sha256(self.text.encode())
+
+    @classmethod
+    def from_lines(
+        cls, source: str, revision: str, content: bytes, first: int, last: int
+    ) -> SourcePassage:
+        """Select inclusive one-based LF lines. Preserve CRLF and a missing final newline."""
+        if type(first) is not int or type(last) is not int or not 1 <= first <= last:
+            raise ValueError("Invalid source line range")
+        start = 0
+        end = 0
+        for line in range(1, last + 1):
+            if end >= len(content):
+                raise ValueError("Line range exceeds the source")
+            if line == first:
+                start = end
+            newline = content.find(b"\n", end)
+            end = len(content) if newline < 0 else newline + 1
+        return cls(source, revision, start, end, content[start:end].decode("utf-8"))
+
+    def compare(
+        self, *, granted: bool, current: bytes | None = None, revision: str | None = None
+    ) -> dict:
+        """Compare only within this source. Withholding a grant hides all current metadata."""
+        result = {"entry_id": self.entry_id}
+        if not granted:
+            return {**result, "status": "withdrawn"}
+        if current is None and revision is None:
+            return {**result, "status": "missing"}
+        if not revision or not isinstance(current, bytes):
+            raise ValueError("Provide the bytes and revision of the same current source")
+        result["revision"] = revision
+        original = self.text.encode()
+        if current[self.start : self.end] == original:
+            return {**result, "status": "unchanged", "start": self.start, "end": self.end}
+        position = current.find(original)
+        if position < 0:
+            return {**result, "status": "changed"}
+        if current.find(original, position + 1) >= 0:
+            return {**result, "status": "ambiguous"}
+        return {
+            **result,
+            "status": "reanchored",
+            "start": position,
+            "end": position + len(original),
+        }
