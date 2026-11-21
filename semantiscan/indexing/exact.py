@@ -324,7 +324,7 @@ async def read_exact_chunks(
         # Read a single document at a time so a backend cannot force the caller
         # to materialize the entire selected content before enforcing the budget.
         rows = await storage.get(collection, [key])
-        if len(rows) != 1 or rows[0].get("id") != key:
+        if len(rows) != 1 or not isinstance(rows[0], dict) or rows[0].get("id") != key:
             raise _index_error(
                 "storage did not return exactly the selected chunk",
                 code="EXACT_INDEX_CHUNK_MISSING",
@@ -339,7 +339,14 @@ async def read_exact_chunks(
                 code="EXACT_INDEX_SELECTION_INVALID",
                 collection=collection,
             )
-        data = content.encode("utf-8")
+        try:
+            data = content.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise _index_error(
+                "selected chunk is not UTF-8 text",
+                code="EXACT_INDEX_SELECTION_INVALID",
+                collection=collection,
+            ) from exc
         remaining -= len(data)
         if remaining < 0:
             raise _index_error(
