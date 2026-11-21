@@ -55,6 +55,24 @@ class SourcePassage:
             end = len(content) if newline < 0 else newline + 1
         return cls(source, revision, start, end, content[start:end].decode("utf-8"))
 
+    def locate_quote(self, quote: str, *, offset: int | None = None) -> SourcePassage:
+        """Bind a literal quote within these admitted bytes, preserving absolute source coordinates."""
+        if not isinstance(quote, str) or not quote.strip():
+            raise ValueError("A source quote requires nonempty text")
+        content, wanted = self.text.encode(), quote.encode()
+        if offset is None:
+            offset = content.find(wanted)
+            if offset >= 0 and content.find(wanted, offset + 1) >= 0:
+                raise ValueError("Repeated source quote requires its UTF-8 byte offset")
+        if (
+            type(offset) is not int
+            or offset < 0
+            or content[offset : offset + len(wanted)] != wanted
+        ):
+            raise ValueError("Source quote does not match the admitted passage")
+        start = self.start + offset
+        return SourcePassage(self.source, self.revision, start, start + len(wanted), quote)
+
     def compare(
         self, *, granted: bool, current: bytes | None = None, revision: str | None = None
     ) -> dict:

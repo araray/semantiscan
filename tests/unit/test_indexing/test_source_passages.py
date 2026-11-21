@@ -34,3 +34,14 @@ def test_freeze_and_compare_utf8_crlf_and_overlapping_matches():
 def test_require_a_real_utf8_span(data, first, last):
     with pytest.raises(ValueError):
         SourcePassage.from_lines("doc", "v1", data, first, last)
+
+
+def test_literal_quote_requires_the_correct_utf8_bytes_and_unique_position():
+    span = SourcePassage("doc", "v1", 30, 41, "é xx é xx")
+    with pytest.raises(ValueError, match="Repeated"):
+        span.locate_quote("xx")
+    with pytest.raises(ValueError, match="does not match"):
+        span.locate_quote("é", offset=1)
+    selected = span.locate_quote("xx", offset=9)
+    assert (selected.start, selected.end, selected.text) == (39, 41, "xx")
+    assert span.locate_quote("xx é").start == 33
