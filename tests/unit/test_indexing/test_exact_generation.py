@@ -411,3 +411,85 @@ async def test_read_back_requires_the_original_receipt_and_generation_across_bat
     with pytest.raises(IndexingError) as raised:
         await verify_exact_generation(receipt, expected, storage=store, batch_size=1)
     assert raised.value.code == code
+
+
+@pytest.mark.asyncio
+async def test_read_exact_chunks_preserves_order_and_fetches_only_requested_ids():
+    import json
+
+    class ObservedStore(InMemoryVectorStore):
+        def __init__(self):
+            super().__init__()
+            self.fetched = []
+
+        async def get(self, collection, ids, **kwargs):
+            self.fetched.extend(ids)
+            return await super().get(collection, ids, **kwargs)
+
+    store = ObservedStore()
+    api = SemantiscanAPI(storage=store, embedder=SimpleEmbedder(dim=8))
+    expected = generation()
+    receipt = await api.index_exact_generation("sources-gen-a", expected)
+    manifest = json.loads(json.dumps(expected.manifest))
+    store.fetched.clear()
+    a, b = expected.chunks
+    vectors = store._collections[receipt.collection]["vectors"]
+    vectors[a.chunk_id]["document"] = "tampered outside selection"
+    selected = await api.read_exact_chunks(receipt, manifest, [b.chunk_id])
+    assert selected.chunks == (b,) and selected.generation == receipt
+    assert store.fetched == [b.chunk_id] and len(selected.digest) == 64
+    with pytest.raises(IndexingError, match="content differs"):
+        await api.read_exact_chunks(receipt, manifest, [a.chunk_id])
+    vectors[a.chunk_id]["document"] = a.content
+    store.fetched.clear()
+    reversed_rows = await api.read_exact_chunks(receipt, manifest, [b.chunk_id, a.chunk_id])
+    assert reversed_rows.chunks == (b, a)
+    assert store.fetched == [b.chunk_id, a.chunk_id]
+    assert reversed_rows.digest != selected.digest
+    store.fetched.clear()
+    manifest["metadata"]["projection_digest"] = "f" * 64
+    with pytest.raises(IndexingError, match="manifest differs"):
+        await api.read_exact_chunks(receipt, manifest, [b.chunk_id])
+    assert store.fetched == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mutation", "code"),
+    [("marker", "EXACT_INDEX_GENERATION_MISMATCH"),
+     ("count", "EXACT_INDEX_COUNT_MISMATCH"),
+     ("metadata", "EXACT_INDEX_CHUNK_METADATA_MISMATCH"),
+     ("extra", "EXACT_INDEX_CHUNK_MISSING"),
+     ("budget", "EXACT_INDEX_SELECTION_INVALID")],
+)
+async def test_exact_selection_checks_returned_rows_and_rechecks_generation(mutation, code):
+    from semantiscan import read_exact_chunks
+
+    class ChangingStore(InMemoryVectorStore):
+        armed = False
+
+        async def get(self, collection, ids, **kwargs):
+            rows = await super().get(collection, ids, **kwargs)
+            if not self.armed:
+                return rows
+            cell = self._collections[collection]
+            if mutation == "marker":
+                cell["metadata"]["semantiscan_exact_generation_digest"] = "f" * 64
+            elif mutation == "count":
+                cell["vectors"].pop("artifact-b:0:5")
+            elif mutation == "metadata":
+                rows[0] = {**rows[0], "metadata": {**rows[0]["metadata"], "start_byte": False}}
+            elif mutation == "extra":
+                return [*rows, rows[0]]
+            return rows
+
+    store = ChangingStore()
+    expected = generation()
+    receipt = await index_exact_generation(
+        "sources-gen-a", expected, storage=store, embedder=SimpleEmbedder(dim=8)
+    )
+    store.armed = True
+    with pytest.raises(IndexingError) as problem:
+        await read_exact_chunks(receipt, expected.manifest, [expected.chunks[0].chunk_id],
+                                storage=store, byte_budget=4 if mutation == "budget" else 10)
+    assert problem.value.code == code

@@ -14,7 +14,10 @@ from .exact import (
     ExactIndexChunk,
     ExactIndexGeneration,
     ExactIndexReceipt,
+    ExactIndexSelection,
     index_exact_generation,
+    read_exact_chunks,
+    validate_exact_manifest,
     verify_exact_generation,
 )
 from .gitignore import GitIgnoreFilter
@@ -25,10 +28,13 @@ __all__ = [
     "ExactIndexChunk",
     "ExactIndexGeneration",
     "ExactIndexReceipt",
+    "ExactIndexSelection",
     "GitIgnoreFilter",
     "IndexManager",
     "SourcePassage",
     "index_exact_generation",
+    "read_exact_chunks",
+    "validate_exact_manifest",
     "validate_utf8_source",
     "verify_exact_generation",
 ]

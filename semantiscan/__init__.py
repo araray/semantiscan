@@ -73,6 +73,7 @@ from semantiscan.api import (
     delete_collection,
     index_codebase,
     index_exact_generation,
+    read_exact_chunks,
     verify_exact_generation,
     list_collections,
     retrieve,
@@ -122,6 +123,8 @@ from semantiscan.indexing.exact import (
     ExactIndexChunk,
     ExactIndexGeneration,
     ExactIndexReceipt,
+    ExactIndexSelection,
+    validate_exact_manifest,
 )
 from semantiscan.models.collections import CollectionInfo, IndexStats
 
@@ -203,6 +206,7 @@ __all__: list[str] = [
     "ExactIndexChunk",
     "ExactIndexGeneration",
     "ExactIndexReceipt",
+    "ExactIndexSelection",
     # Async API
     "list_collections",
     "collection_info",
@@ -212,6 +216,8 @@ __all__: list[str] = [
     "ask",
     "index_codebase",
     "index_exact_generation",
+    "read_exact_chunks",
+    "validate_exact_manifest",
     "verify_exact_generation",
     # Builder pattern (§47)
     "IndexBuilder",

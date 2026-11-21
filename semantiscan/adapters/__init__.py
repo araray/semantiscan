@@ -27,6 +27,7 @@ deployments that bypass llmcore.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ __all__: list[str] = [
     "InMemoryVectorStore",
     "SimpleEmbedder",
     "SimpleTokenizer",
+    "open_local_chroma",
 ]
 
 # =========================================================================
@@ -75,3 +77,19 @@ except ImportError:
 #   from semantiscan.adapters._chromadb_store import ChromaDBVectorStore
 #   from semantiscan.adapters._pgvector_store import PgVectorStore
 # =========================================================================
+
+
+def open_local_chroma(directory: str | Path):
+    """Open an existing local Chroma store through the protocol adapter."""
+    import chromadb
+    from chromadb.config import Settings
+
+    from ._chromadb_store import ChromaDBVectorStore
+
+    directory = Path(directory).resolve(strict=True)
+    if not (directory / "chroma.sqlite3").is_file():
+        raise ValueError("Expected an existing persistent Chroma store")
+    client = chromadb.PersistentClient(
+        path=str(directory), settings=Settings(anonymized_telemetry=False)
+    )
+    return ChromaDBVectorStore(client=client)

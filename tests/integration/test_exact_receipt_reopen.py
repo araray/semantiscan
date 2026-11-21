@@ -15,6 +15,7 @@ from semantiscan import (
     ExactIndexGeneration,
     ExactIndexReceipt,
     index_exact_generation,
+    read_exact_chunks,
     verify_exact_generation,
 )
 from semantiscan.adapters.standalone import SimpleEmbedder
@@ -53,7 +54,14 @@ async def test_read_back_in_a_new_process_detects_modified_and_deleted_chroma_ev
         env=os.environ.copy(),
     )
     receipt = ExactIndexReceipt(**json.loads((tmp_path / "receipt.json").read_text()))
-    store = storage(tmp_path)
+    from semantiscan.adapters import open_local_chroma
+
+    store = open_local_chroma(tmp_path / "store")
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    selected = await read_exact_chunks(receipt, manifest, ["rollback"], storage=store)
+    assert selected.chunks[0].content == "Restore the snapshot."
+    assert selected.generation.digest == receipt.digest
+    assert "Restore the snapshot." not in json.dumps(manifest)
     checked = await verify_exact_generation(receipt, evidence(), storage=store, batch_size=1)
     assert checked.digest == receipt.digest and not checked.created
     # Exercise a direct backend writer, outside the Semantiscan custody boundary.
@@ -84,3 +92,4 @@ if __name__ == "__main__":
         )
     )
     (directory / "receipt.json").write_text(json.dumps(asdict(receipt)))
+    (directory / "manifest.json").write_text(json.dumps(evidence().manifest))
