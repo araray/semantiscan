@@ -45,3 +45,14 @@ def test_literal_quote_requires_the_correct_utf8_bytes_and_unique_position():
     selected = span.locate_quote("xx", offset=9)
     assert (selected.start, selected.end, selected.text) == (39, 41, "xx")
     assert span.locate_quote("xx é").start == 33
+
+
+def test_display_window_maps_unicode_columns_and_original_mixed_separators():
+    content = "é\x85α😀old\r\nnew\u2028終\r".encode()
+    span = SourcePassage.from_display_window("rules", "v1", content, 2, 4, 1, 1)
+    assert span.text == "😀old\r\nnew\u2028終"
+    assert content[span.start:span.end] == span.text.encode()
+    assert SourcePassage.from_display_window("rules", "v1", content, 2, 2, 1, 2).text == "😀"
+    for coordinates in [(2, 2, 4, 2), (5, 5, 0, 1), (2, 3, 6, 1), (1, 1, 0, 4)]:
+        with pytest.raises(ValueError):
+            SourcePassage.from_display_window("rules", "v1", content, *coordinates)

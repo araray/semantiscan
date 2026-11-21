@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 
 from .exact import _canonical_json, _sha256
@@ -54,6 +55,41 @@ class SourcePassage:
             newline = content.find(b"\n", end)
             end = len(content) if newline < 0 else newline + 1
         return cls(source, revision, start, end, content[start:end].decode("utf-8"))
+
+    @classmethod
+    def from_display_window(
+        cls, source: str, revision: str, content: bytes, first: int, last: int,
+        first_column: int, end_column: int,
+    ) -> SourcePassage:
+        """Map Python splitlines() rows and half-open code-point columns to exact UTF-8 bytes.
+
+        Include original separators between rows. Exclude the final row's terminator.
+        The two columns belong to the first and last row respectively.
+        """
+        if any(type(n) is not int for n in (first, last, first_column, end_column)) or not (
+            1 <= first <= last and first_column >= 0 and end_column >= 0
+        ):
+            raise ValueError("Invalid source display window")
+        text = content.decode("utf-8")
+        separators = re.finditer(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", text)
+        row_start = start = 0
+        for number in range(1, last + 1):
+            if row_start >= len(text):
+                raise ValueError("Display window exceeds source rows")
+            separator = next(separators, None)
+            row_end = separator.start() if separator else len(text)
+            if number == first:
+                if first_column > row_end - row_start:
+                    raise ValueError("Starting column exceeds its row")
+                start = row_start + first_column
+            if number == last:
+                if end_column > row_end - row_start or row_start + end_column <= start:
+                    raise ValueError("Display window has no valid ending column")
+                selected = text[start : row_start + end_column]
+                byte_start = len(text[:start].encode())
+                return cls(source, revision, byte_start, byte_start + len(selected.encode()), selected)
+            row_start = separator.end() if separator else len(text)
+        raise ValueError("Invalid source display window")
 
     def locate_quote(self, quote: str, *, offset: int | None = None) -> SourcePassage:
         """Bind a literal quote within these admitted bytes, preserving absolute source coordinates."""
