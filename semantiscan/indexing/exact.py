@@ -291,33 +291,8 @@ async def read_exact_chunks(
     if len(expected) != len(chosen):
         raise ValueError("Selected chunk is outside the generation manifest")
     collection = receipt.collection
-    metadata = {
-        **manifest["metadata"],
-        "semantiscan_exact_contract": _CONTRACT_VERSION,
-        "semantiscan_exact_generation_digest": receipt.generation_digest,
-        "semantiscan_exact_generation_count": receipt.chunk_count,
-        "semantiscan_exact_embedding_dimension": receipt.embedding_dimension,
-    }
-
-    async def verify_collection():
-        info = await _verify_collection_metadata(collection, metadata, storage)
-        observed = info.get("embedding_dimension")
-        if info.get("backend", "unknown") != receipt.backend or (
-            observed is not None and not _same_scalar(observed, receipt.embedding_dimension)
-        ):
-            raise _index_error(
-                "storage differs from the saved receipt",
-                code="EXACT_INDEX_RECEIPT_MISMATCH",
-                collection=collection,
-            )
-        if await storage.count(collection) != receipt.chunk_count:
-            raise _index_error(
-                "collection count differs from the saved receipt",
-                code="EXACT_INDEX_COUNT_MISMATCH",
-                collection=collection,
-            )
-
-    await verify_collection()
+    generation_metadata = dict(manifest["metadata"])
+    await _verify_read_collection(receipt, generation_metadata, storage)
     chunks = []
     remaining = byte_budget
     for key in chosen:
@@ -330,49 +305,208 @@ async def read_exact_chunks(
                 code="EXACT_INDEX_CHUNK_MISSING",
                 collection=collection,
             )
-        row = rows[0]
-        content = row.get("document")
-        entry = expected[key]
-        if not isinstance(content, str) or not content or len(content) > remaining:
-            raise _index_error(
-                "selected chunk is invalid or exceeds the byte budget",
-                code="EXACT_INDEX_SELECTION_INVALID",
-                collection=collection,
-            )
-        try:
-            data = content.encode("utf-8")
-        except UnicodeEncodeError as exc:
-            raise _index_error(
-                "selected chunk is not UTF-8 text",
-                code="EXACT_INDEX_SELECTION_INVALID",
-                collection=collection,
-            ) from exc
-        remaining -= len(data)
-        if remaining < 0:
-            raise _index_error(
-                "selected chunks exceed the byte budget",
-                code="EXACT_INDEX_SELECTION_INVALID",
-                collection=collection,
-            )
-        if _sha256(data) != entry["content_digest"]:
-            raise _index_error(
-                "selected chunk content differs from the manifest",
-                code="EXACT_INDEX_CONTENT_MISMATCH",
-                collection=collection,
-            )
-        wanted = _manifest_chunk_metadata(receipt.generation_digest, entry)
-        stored = row.get("metadata")
-        if not isinstance(stored, dict) or any(
-            not _same_scalar(stored.get(name), value) for name, value in wanted.items()
-        ):
-            raise _index_error(
-                "selected chunk metadata differs from the manifest",
-                code="EXACT_INDEX_CHUNK_METADATA_MISMATCH",
-                collection=collection,
-            )
-        chunks.append(ExactIndexChunk(key, content, entry["metadata"]))
-    await verify_collection()
+        chunk, remaining = _verify_selected_row(
+            rows[0], expected[key], receipt.generation_digest, collection, remaining
+        )
+        chunks.append(chunk)
+    await _verify_read_collection(receipt, generation_metadata, storage)
     return ExactIndexSelection(receipt, tuple(chunks))
+
+
+async def _verify_read_collection(receipt, generation_metadata, storage):
+    collection = receipt.collection
+    metadata = {
+        **generation_metadata,
+        "semantiscan_exact_contract": _CONTRACT_VERSION,
+        "semantiscan_exact_generation_digest": receipt.generation_digest,
+        "semantiscan_exact_generation_count": receipt.chunk_count,
+        "semantiscan_exact_embedding_dimension": receipt.embedding_dimension,
+    }
+
+    info = await _verify_collection_metadata(collection, metadata, storage)
+    observed = info.get("embedding_dimension")
+    if info.get("backend", "unknown") != receipt.backend or (
+        observed is not None and not _same_scalar(observed, receipt.embedding_dimension)
+    ):
+        raise _index_error(
+            "storage differs from the saved receipt",
+            code="EXACT_INDEX_RECEIPT_MISMATCH",
+            collection=collection,
+        )
+    if await storage.count(collection) != receipt.chunk_count:
+        raise _index_error(
+            "collection count differs from the saved receipt",
+            code="EXACT_INDEX_COUNT_MISMATCH",
+            collection=collection,
+        )
+
+
+def _verify_selected_row(row, entry, generation, collection, remaining):
+    key = entry["chunk_id"]
+    content = row.get("document")
+    if not isinstance(content, str) or not content or len(content) > remaining:
+        raise _index_error(
+            "selected chunk is invalid or exceeds the byte budget",
+            code="EXACT_INDEX_SELECTION_INVALID",
+            collection=collection,
+        )
+    try:
+        data = content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise _index_error(
+            "selected chunk is not UTF-8 text",
+            code="EXACT_INDEX_SELECTION_INVALID",
+            collection=collection,
+        ) from exc
+    remaining -= len(data)
+    if remaining < 0:
+        raise _index_error(
+            "selected chunks exceed the byte budget",
+            code="EXACT_INDEX_SELECTION_INVALID",
+            collection=collection,
+        )
+    if _sha256(data) != entry["content_digest"]:
+        raise _index_error(
+            "selected chunk content differs from the manifest",
+            code="EXACT_INDEX_CONTENT_MISMATCH",
+            collection=collection,
+        )
+    wanted = _manifest_chunk_metadata(generation, entry)
+    stored = row.get("metadata")
+    if not isinstance(stored, dict) or any(
+        not _same_scalar(stored.get(name), value) for name, value in wanted.items()
+    ):
+        raise _index_error(
+            "selected chunk metadata differs from the manifest",
+            code="EXACT_INDEX_CHUNK_METADATA_MISMATCH",
+            collection=collection,
+        )
+    return ExactIndexChunk(key, content, entry["metadata"]), remaining
+
+
+@dataclass(frozen=True, slots=True)
+class ExactIndexHit:
+    """A backend score paired with the verified bytes observed for one result."""
+
+    chunk: ExactIndexChunk
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class ExactIndexSearch:
+    """An ordered ranking of an explicitly scoped generation."""
+
+    generation: ExactIndexReceipt
+    hits: tuple[ExactIndexHit, ...]
+    query_sha256: str
+    scope_sha256: str
+
+    @property
+    def digest(self) -> str:
+        return _sha256(
+            _canonical_json(
+                {
+                    "schema": "semantiscan.exact-search.v1",
+                    "receipt": self.generation.digest,
+                    "query": self.query_sha256,
+                    "scope": self.scope_sha256,
+                    "hits": [{**hit.chunk.manifest_entry, "score": hit.score} for hit in self.hits],
+                }
+            )
+        )
+
+
+async def search_exact_chunks(
+    receipt: ExactIndexReceipt,
+    manifest: Mapping[str, Any],
+    query_embedding: Sequence[float],
+    chunk_ids: Sequence[str],
+    *,
+    storage: VectorStoreProtocol,
+    top_k: int = 8,
+    byte_budget: int = 65_536,
+) -> ExactIndexSearch:
+    """Rank from a registered generation, checking the bytes of every returned hit."""
+    if getattr(storage, "supports_metadata_inclusion", False) is not True:
+        raise ValueError("Exact search requires backend metadata inclusion filtering")
+    if type(top_k) is not int or not 1 <= top_k <= 24:
+        raise ValueError("top_k must be between 1 and 24")
+    if type(byte_budget) is not int or not 1 <= byte_budget <= _MAX_CHUNK_BYTES:
+        raise ValueError(f"byte_budget must be between 1 and {_MAX_CHUNK_BYTES}")
+    if (
+        not isinstance(query_embedding, Sequence)
+        or len(query_embedding) != receipt.embedding_dimension
+        or any(type(value) not in (int, float) for value in query_embedding)
+    ):
+        raise ValueError("Query vector must match the registered embedding dimension")
+    try:
+        vector = [float(value) for value in query_embedding]
+    except OverflowError as exc:
+        raise ValueError("Query vector values must be finite") from exc
+    if not all(map(math.isfinite, vector)) or not any(vector):
+        raise ValueError("Query vector must be finite and nonzero")
+    if not isinstance(chunk_ids, Sequence) or isinstance(chunk_ids, (str, bytes)):
+        raise ValueError("Choose an explicit search scope of chunk IDs")
+    selected = tuple(chunk_ids)
+    if (
+        not 1 <= len(selected) <= 4096
+        or any(not isinstance(key, str) for key in selected)
+        or len(set(selected)) != len(selected)
+    ):
+        raise ValueError("Choose between 1 and 4096 distinct search chunk IDs")
+
+    validate_exact_manifest(receipt, manifest)
+    keys = set(selected)
+    allowed = {
+        row["chunk_id"]: {**row, "metadata": dict(row["metadata"])}
+        for row in manifest["chunks"]
+        if row["chunk_id"] in keys
+    }
+    if allowed.keys() != keys:
+        raise ValueError("Search scope includes a chunk outside the registered generation")
+    generation_metadata = dict(manifest["metadata"])
+    collection, generation = receipt.collection, receipt.generation_digest
+    manifest_keys = [_sha256(_canonical_json(entry)) for entry in allowed.values()]
+    # A bounded, backend-side filter keeps unrelated document text out of
+    # the query response. The checks below also fence a misbehaving adapter.
+    filters = {"semantiscan_exact_chunk_digest": {"$in": manifest_keys}}
+    await _verify_read_collection(receipt, generation_metadata, storage)
+    rows = await storage.query(collection, vector, top_k=min(top_k, len(keys)), filters=filters)
+    if len(rows) > min(top_k, len(keys)):
+        raise _index_error(
+            "Backend returned too many exact-search results",
+            code="EXACT_INDEX_SEARCH_INVALID",
+            collection=collection,
+        )
+    hits = []
+    observed = set()
+    for row in rows:
+        key = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(key, str) or key in observed or key not in allowed:
+            raise _index_error(
+                "Backend returned an invalid or out-of-scope exact-search result",
+                code="EXACT_INDEX_SEARCH_INVALID",
+                collection=collection,
+            )
+        score = row.get("score")
+        if type(score) is not float or not math.isfinite(score):
+            raise _index_error(
+                "Backend returned a nonfinite or malformed search score",
+                code="EXACT_INDEX_SEARCH_INVALID",
+                collection=collection,
+            )
+        chunk, byte_budget = _verify_selected_row(
+            row, allowed[key], generation, collection, byte_budget
+        )
+        hits.append(ExactIndexHit(chunk, score))
+        observed.add(key)
+    await _verify_read_collection(receipt, generation_metadata, storage)
+    return ExactIndexSearch(
+        receipt,
+        tuple(hits),
+        _sha256(_canonical_json(vector)),
+        _sha256(_canonical_json(sorted(keys))),
+    )
 
 
 def _index_error(message: str, *, code: str, **details: Any) -> IndexingError:

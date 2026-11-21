@@ -493,3 +493,62 @@ async def test_exact_selection_checks_returned_rows_and_rechecks_generation(muta
         await read_exact_chunks(receipt, expected.manifest, [expected.chunks[0].chunk_id],
                                 storage=store, byte_budget=4 if mutation == "budget" else 10)
     assert problem.value.code == code
+
+
+@pytest.mark.asyncio
+async def test_exact_rank_is_scoped_and_observes_the_bounded_backend_order():
+    from semantiscan import search_exact_chunks
+
+    class ObservedStore(InMemoryVectorStore):
+        async def query(self, collection, vector, top_k=10, filters=None):
+            rows = await super().query(collection, vector, top_k, filters)
+            assert filters and len(filters["semantiscan_exact_chunk_digest"]["$in"]) == 1
+            assert len(rows) == 1
+            return rows
+
+    store = ObservedStore()
+    expected = generation()
+    embedder = SimpleEmbedder(dim=8)
+    api = SemantiscanAPI(storage=store, embedder=embedder)
+    receipt = await api.index_exact_generation("rank", expected)
+    a, b = expected.chunks
+    [vector] = await embedder.embed([a.content])
+    first = await api.search_exact_chunks(receipt, expected.manifest, vector, [b.chunk_id])
+    assert [hit.chunk for hit in first.hits] == [b]
+    assert first.generation.digest == receipt.digest
+    assert first.digest == (
+        await search_exact_chunks(receipt, expected.manifest, vector, [b.chunk_id], storage=store)
+    ).digest
+    with pytest.raises(ValueError, match="outside"):
+        await api.search_exact_chunks(receipt, expected.manifest, vector, ["another-index"])
+    with pytest.raises(ValueError, match="finite"):
+        await api.search_exact_chunks(receipt, expected.manifest, [float("nan")] * 8, [b.chunk_id])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["outside", "wrong-type", "content", "marker"])
+async def test_exact_search_rejects_invalid_ranked_rows_and_mid_query_replacement(fault):
+    from semantiscan import search_exact_chunks
+
+    class MutatingStore(InMemoryVectorStore):
+        async def query(self, collection, vector, top_k=10, filters=None):
+            rows = await super().query(collection, vector, top_k, filters)
+            if fault == "outside":
+                return await super().query(collection, vector, 2)
+            if fault == "wrong-type":
+                rows[0] = {**rows[0], "score": float("inf")}
+            elif fault == "content":
+                rows[0] = {**rows[0], "document": "altered"}
+            else:
+                self._collections[collection]["metadata"]["semantiscan_exact_generation_digest"] = "f" * 64
+            return rows
+
+    expected = generation()
+    store = MutatingStore()
+    embedder = SimpleEmbedder(dim=8)
+    receipt = await index_exact_generation("rank", expected, storage=store, embedder=embedder)
+    [vector] = await embedder.embed([expected.chunks[0].content])
+    with pytest.raises(IndexingError):
+        await search_exact_chunks(
+            receipt, expected.manifest, vector, [expected.chunks[1].chunk_id], storage=store
+        )

@@ -55,6 +55,7 @@ class ChromaDBVectorStore:
         self._distance_fn = default_distance_fn
 
     supports_filter_delete = True
+    supports_metadata_inclusion = True
 
     @property
     def persistence(self) -> str:

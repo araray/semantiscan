@@ -56,6 +56,7 @@ class InMemoryVectorStore:
 
     persistence = "ephemeral"
     supports_filter_delete = True
+    supports_metadata_inclusion = True
 
     def __init__(self) -> None:
         # collections: {name: {"metadata": {...}, "vectors": {id: {doc}}}}
@@ -240,9 +241,14 @@ class InMemoryVectorStore:
 
     @staticmethod
     def _matches_filters(metadata: dict[str, Any], filters: dict[str, Any]) -> bool:
-        """Check if metadata matches all filter criteria (simple equality)."""
+        """Check equality and explicit inclusion filters."""
         for key, value in filters.items():
-            if key not in metadata or metadata[key] != value:
+            if key not in metadata:
+                return False
+            if isinstance(value, dict) and set(value) == {"$in"}:
+                if metadata[key] not in value["$in"]:
+                    return False
+            elif metadata[key] != value:
                 return False
         return True
 

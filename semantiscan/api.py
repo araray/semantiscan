@@ -54,8 +54,10 @@ from .indexing.exact import (
     ExactIndexGeneration,
     ExactIndexReceipt,
     ExactIndexSelection,
+    ExactIndexSearch,
     index_exact_generation,
     read_exact_chunks,
+    search_exact_chunks,
     verify_exact_generation,
 )
 from .models.collections import CollectionInfo, IndexStats
@@ -1729,6 +1731,17 @@ class SemantiscanAPI:
         """Read a verified, ordered subset without embeddings or index writes."""
         return await read_exact_chunks(
             receipt, manifest, chunk_ids, storage=self._storage, byte_budget=byte_budget,
+        )
+
+    async def search_exact_chunks(
+        self, receipt: ExactIndexReceipt, manifest: dict[str, Any],
+        query_embedding: list[float], chunk_ids: list[str], *, top_k: int = 8,
+        byte_budget: int = 65_536,
+    ) -> ExactIndexSearch:
+        """Rank and verify results from an explicitly scoped exact generation."""
+        return await search_exact_chunks(
+            receipt, manifest, query_embedding, chunk_ids, storage=self._storage,
+            top_k=top_k, byte_budget=byte_budget,
         )
 
     async def delete_collection(self, collection: str, *, force: bool = False) -> None:
