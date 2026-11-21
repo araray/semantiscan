@@ -34,7 +34,6 @@ from semantiscan.api import _build_prompt_with_vars, _rewrite_query
 # _build_prompt_with_vars
 # =========================================================================
 
-version_to_test = "0.39.34"
 
 
 class TestBuildPromptWithVars:
@@ -827,51 +826,17 @@ class TestModelsRetrievalShimRemoved:
 
 
 class TestVersionSync:
-    """Version strings are synchronized across entry points."""
+    """The runtime and README agree with the release in pyproject.toml."""
 
-    def test_init_version_is_0_26(self):
+    def test_version_sync(self):
         import semantiscan
 
-        assert version_to_test in semantiscan.__version__
-
-    def test_pyproject_version(self):
-        """Validates that the project version in pyproject.toml matches the expected application version.
-
-        This test parses the TOML file structurally to avoid brittle substring matching and
-        ensures the version is checked strictly within the correct project section (PEP 621).
-
-        Raises:
-            AssertionError: If pyproject.toml does not exist, lacks the version key, or
-                            if the defined version does not match `version_to_test`.
-        """
-
         project_root = Path(__file__).resolve().parents[2]
-        pyproject_path = project_root / "pyproject.toml"
-
-        assert pyproject_path.exists(), f"Critical configuration file missing: {pyproject_path}"
-
-        with open(pyproject_path, "rb") as f:
-            pyproject_data = tomllib.load(f)
-
-        parsed_version = pyproject_data.get("project", {}).get("version")
-
-        assert parsed_version is not None, (
-            "The 'version' key is completely missing from pyproject.toml."
-        )
-        assert parsed_version == version_to_test, (
-            f"Version mismatch detected.\n"
-            f"Expected: {version_to_test}\n"
-            f"Found in TOML: {parsed_version}"
-        )
-
-    def test_readme_version(self):
-        from pathlib import Path
-
-        readme = Path(__file__).parent.parent.parent / "README.md"
-        if readme.exists():
-            # README may still say 0.24.0 until explicitly updated
-            content = readme.read_text()
-            assert version_to_test in content
+        with (project_root / "pyproject.toml").open("rb") as source:
+            expected = tomllib.load(source)["project"]["version"]
+        assert semantiscan.__version__ == expected
+        readme = (project_root / "README.md").read_text(encoding="utf-8")
+        assert f"**Version**: {expected} " in readme
 
 
 # =========================================================================
