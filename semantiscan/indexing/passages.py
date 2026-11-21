@@ -2,10 +2,54 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 from dataclasses import asdict, dataclass
 
 from .exact import _canonical_json, _sha256
+
+
+_UTF8_BLOCK = 65536
+# UTF-8 encodings of str.splitlines() endings. Match CRLF before either character.
+_DISPLAY_END = re.compile(rb"\r\n|[\n\r\v\f\x1c-\x1e]|\xc2\x85|\xe2\x80[\xa8\xa9]")
+
+
+def validate_utf8_source(content: bytes) -> None:
+    """Check an entire source in bounded blocks, preserving absolute UTF-8 error offsets."""
+    if content.isascii():
+        return
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    view = memoryview(content)
+    for start in range(0, len(view), _UTF8_BLOCK):
+        pending = len(decoder.getstate()[0])
+        end = min(start + _UTF8_BLOCK, len(view))
+        try:
+            decoder.decode(view[start:end], final=end == len(view))
+        except UnicodeDecodeError as exc:
+            # The public error identifies the offending bytes in the original source.
+            base = start - pending
+            raise UnicodeDecodeError(
+                exc.encoding, content, base + exc.start, base + exc.end, exc.reason
+            ) from None
+
+
+def _byte_column(content: bytes, start: int, end: int, column: int) -> int | None:
+    """Locate one Unicode column in a validated row without decoding its entire prefix."""
+    if column > end - start:
+        return None
+    if not column:
+        return start
+    while start < end:
+        stop = min(start + min(column, _UTF8_BLOCK), end)
+        # End the block on the boundary of the scalar crossing its final byte.
+        while stop < end and content[stop] & 0xC0 == 0x80:
+            stop += 1
+        fragment = content[start:stop].decode("utf-8")
+        if column <= len(fragment):
+            return start + len(fragment[:column].encode("utf-8"))
+        column -= len(fragment)
+        start = stop
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,25 +114,25 @@ class SourcePassage:
             1 <= first <= last and first_column >= 0 and end_column >= 0
         ):
             raise ValueError("Invalid source display window")
-        text = content.decode("utf-8")
-        separators = re.finditer(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", text)
+        validate_utf8_source(content)
+        separators = _DISPLAY_END.finditer(content)
         row_start = start = 0
         for number in range(1, last + 1):
-            if row_start >= len(text):
+            if row_start >= len(content):
                 raise ValueError("Display window exceeds source rows")
             separator = next(separators, None)
-            row_end = separator.start() if separator else len(text)
+            row_end = separator.start() if separator else len(content)
             if number == first:
-                if first_column > row_end - row_start:
+                start = _byte_column(content, row_start, row_end, first_column)
+                if start is None:
                     raise ValueError("Starting column exceeds its row")
-                start = row_start + first_column
             if number == last:
-                if end_column > row_end - row_start or row_start + end_column <= start:
+                end = _byte_column(content, row_start, row_end, end_column)
+                if end is None or end <= start:
                     raise ValueError("Display window has no valid ending column")
-                selected = text[start : row_start + end_column]
-                byte_start = len(text[:start].encode())
-                return cls(source, revision, byte_start, byte_start + len(selected.encode()), selected)
-            row_start = separator.end() if separator else len(text)
+                selected = str(memoryview(content)[start:end], "utf-8")
+                return cls(source, revision, start, end, selected)
+            row_start = separator.end() if separator else len(content)
         raise ValueError("Invalid source display window")
 
     def locate_quote(self, quote: str, *, offset: int | None = None) -> SourcePassage:

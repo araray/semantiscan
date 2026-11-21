@@ -83,3 +83,47 @@ def test_every_display_window_matches_the_original_bytes(separator):
                     else:
                         with pytest.raises(ValueError):
                             SourcePassage.from_display_window(*args)
+
+
+@pytest.mark.parametrize("block_size", [1, 2, 3, 7, 65536])
+def test_strict_validation_preserves_absolute_utf8_error_in_the_unselected_suffix(block_size, monkeypatch):
+    from semantiscan.indexing import passages, validate_utf8_source
+
+    monkeypatch.setattr(passages, "_UTF8_BLOCK", block_size)
+    prefix = "known\r\n😀é".encode() + b"x" * 65535
+    for invalid in [b"\xe2\x82", b"\xf0\x9f\x80x", b"\x80", b"\xe0\x80", b"\xfe"]:
+        raw = prefix + invalid
+        with pytest.raises(UnicodeDecodeError) as baseline:
+            raw.decode("utf-8")
+        for action in (validate_utf8_source, lambda data: SourcePassage.from_display_window("doc", "r", data, 1, 1, 0, 1)):
+            with pytest.raises(UnicodeDecodeError) as caught:
+                action(raw)
+            error = caught.value
+            assert error.object is raw
+            assert (error.start, error.end, error.reason) == (
+                baseline.value.start, baseline.value.end, baseline.value.reason
+            )
+
+
+@pytest.mark.parametrize("window", ["second_row", "end_of_first_row"])
+def test_small_display_window_has_bounded_overhead_on_resident_blob(window):
+    import tracemalloc
+
+    suffix = "😀\u2028cité\n".encode()
+    prefix_size = 8 * 1024 * 1024 - len(suffix)
+    content = b"x" * prefix_size + suffix
+    if window == "second_row":
+        args = (2, 2, 0, 4)
+        expected, start = "cité", prefix_size + len("😀\u2028".encode())
+    else:
+        args = (1, 1, prefix_size - 1, prefix_size + 1)
+        expected, start = "x😀", prefix_size - 1
+    tracemalloc.start()
+    try:
+        span = SourcePassage.from_display_window("doc", "blob", content, *args)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * 1024 * 1024
+    assert (span.start, span.text) == (start, expected)
+    assert content[start:span.end] == expected.encode()

@@ -19,7 +19,7 @@ from .exact import (
 )
 from .gitignore import GitIgnoreFilter
 from .manager import IndexManager
-from .passages import SourcePassage
+from .passages import SourcePassage, validate_utf8_source
 
 __all__ = [
     "ExactIndexChunk",
@@ -29,5 +29,6 @@ __all__ = [
     "IndexManager",
     "SourcePassage",
     "index_exact_generation",
+    "validate_utf8_source",
     "verify_exact_generation",
 ]
