@@ -307,7 +307,10 @@ class TestSemantiscanAPICollections:
         async def _test():
             with patch("semantiscan.api.delete_collection", new_callable=AsyncMock) as mock_dc:
                 await api.delete_collection("old_coll")
-                mock_dc.assert_awaited_once_with("old_coll", storage=api._storage)
+                mock_dc.assert_awaited_once_with("old_coll", storage=api._storage, force=False)
+                mock_dc.reset_mock()
+                await api.delete_collection("old_coll", force=True)
+                mock_dc.assert_awaited_once_with("old_coll", storage=api._storage, force=True)
 
         asyncio.run(_test())
 

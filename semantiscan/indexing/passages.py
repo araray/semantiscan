@@ -8,7 +8,6 @@ from dataclasses import asdict, dataclass
 
 from .exact import _canonical_json, _sha256
 
-
 _UTF8_BLOCK = 65536
 # UTF-8 encodings of str.splitlines() endings. Match CRLF before either character.
 _DISPLAY_END = re.compile(rb"\r\n|[\n\r\v\f\x1c-\x1e]|\xc2\x85|\xe2\x80[\xa8\xa9]")
