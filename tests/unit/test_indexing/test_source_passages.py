@@ -56,3 +56,30 @@ def test_display_window_maps_unicode_columns_and_original_mixed_separators():
     for coordinates in [(2, 2, 4, 2), (5, 5, 0, 1), (2, 3, 6, 1), (1, 1, 0, 4)]:
         with pytest.raises(ValueError):
             SourcePassage.from_display_window("rules", "v1", content, *coordinates)
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r", "\r\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_every_display_window_matches_the_original_bytes(separator):
+    # Cover an empty row, a multibyte scalar, a combining sequence and a trailing separator.
+    text = separator.join(("é", "", "😀a", "o\u0302", ""))
+    content = text.encode()
+    lines = text.splitlines()
+    offsets = []
+    pos = 0
+    for physical in text.splitlines(keepends=True):
+        offsets.append(pos)
+        pos += len(physical.encode())
+    for i, first in enumerate(lines):
+        for j in range(i, len(lines)):
+            last = lines[j]
+            for left in range(len(first) + 1):
+                for right in range(len(last) + 1):
+                    start = offsets[i] + len(first[:left].encode())
+                    end = offsets[j] + len(last[:right].encode())
+                    args = ("rule", "commit", content, i + 1, j + 1, left, right)
+                    if start < end:
+                        span = SourcePassage.from_display_window(*args)
+                        assert (span.start, span.end, span.text.encode()) == (start, end, content[start:end])
+                    else:
+                        with pytest.raises(ValueError):
+                            SourcePassage.from_display_window(*args)
