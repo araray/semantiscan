@@ -21,7 +21,7 @@ References:
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -202,12 +202,32 @@ class TestMemorySearch:
     @pytest.mark.asyncio
     async def test_search_finds_items(self, memory_service):
         """search() returns matching items via MetaStore fallback."""
-        await memory_service.add(MemoryItem(text="Python is great for ML"))
+        wanted = await memory_service.add(MemoryItem(text="Python is great for ML"))
         await memory_service.add(MemoryItem(text="JavaScript for frontend"))
 
         # MetaStore-only search (no vector store configured)
-        response = await memory_service.search(MemoryQuery(text="memory_item"))
-        assert len(response.results) >= 1
+        response = await memory_service.search(MemoryQuery(text="What did we learn about Python?"))
+        assert [row.item.entity_id for row in response.results] == [wanted.entity_id]
+        assert response.strategy_used == "metastore" and response.relevance_source == "lexical"
+
+    @pytest.mark.asyncio
+    async def test_empty_vector_index_finds_older_eligible_word_matches(self, memory_service, meta_store):
+        from semantiscan.adapters.standalone import InMemoryVectorStore, SimpleEmbedder
+
+        wanted = await memory_service.add(MemoryItem(text="SQLite data is retained here."))
+        for number in range(4):
+            await memory_service.add(MemoryItem(
+                text=f"SQLite data in expired memory {number}",
+                expires_at=datetime.now(UTC) - timedelta(days=1),
+            ))
+        vector = InMemoryVectorStore()
+        await vector.create_collection(wanted.collection_name())
+        service = MemoryService(meta_store=meta_store, embedder=SimpleEmbedder(dim=64), vector_store=vector)
+        result = await service.preview_search(MemoryQuery(text="SQLite data", limit=1))
+        assert result.collections_searched == [wanted.collection_name()]
+        assert result.strategy_used == "metastore" and result.relevance_source == "lexical"
+        assert result.eligible_candidates == 1
+        assert [row.item.entity_id for row in result.results] == [wanted.entity_id]
 
     @pytest.mark.asyncio
     async def test_search_filters_tombstoned(self, memory_service):

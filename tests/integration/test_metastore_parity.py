@@ -96,6 +96,39 @@ def _unique(prefix: str = "") -> str:
     return f"{prefix}{uuid.uuid4().hex[:8]}"
 
 
+@pytest.mark.asyncio
+async def test_scoped_memory_text_ranks_current_word_matches(meta_store):
+    from semantiscan.memory import MemoryItem, MemoryQuery, MemoryService
+
+    service = MemoryService(meta_store=meta_store)
+    scope = {"tenant_id": _unique("tenant-"), "workspace_id": "team_one"}
+    exact = await service.add(MemoryItem(text="CONFIGURAÇÃO SQLITE em testes.", **scope))
+    summary = await service.add(MemoryItem(text="Discussed migration choices.", summary="Configuração robusta", **scope))
+    stale = await service.add(MemoryItem(text="Configuração SQLite antiga.", **scope))
+    forgotten = await service.add(MemoryItem(text="Configuração SQLite a remover.", **scope))
+    await service.add(MemoryItem(text="Configuração SQLite fora daqui.", **{**scope, "workspace_id": "teamXone"}))
+    await service.forget_with_receipt(forgotten.entity_id, **scope)
+    await meta_store.put_facts([{
+        "entity_id": stale.entity_id, "key": "memory.text", "value": "Replaced by a different fact.",
+    }], mode="replace_key")
+    [legacy_id] = await meta_store.upsert_entities([{
+        "entity_type": "memory_item",
+        "natural_key": f"memory_item://{scope['tenant_id']}/{scope['workspace_id']}/legacy",
+    }])
+    await meta_store.put_facts([{"entity_id": legacy_id, "key": "memory.text", "value": "Use SQLite localmente."}])
+
+    query = MemoryQuery(text="configurac\u0327a\u0303o sqlite", weight_recency=0, **scope)
+    preview = await service.preview_search(query)
+    assert preview.strategy_used == "metastore" and preview.relevance_source == "lexical"
+    assert preview.total_candidates == preview.eligible_candidates == 3
+    assert [hit.item.entity_id for hit in preview.results] == [exact.entity_id, legacy_id, summary.entity_id]
+    assert [hit.vector_score for hit in preview.results] == [1.0, 0.4, 0.4]
+    assert not (await service.preview_search(MemoryQuery(text="team_one", **scope))).results
+    assert not (await service.preview_search(MemoryQuery(text="...", **scope))).results
+    assert not (await meta_store.get_events(event_type="memory_searched"))
+    assert (await service.get(exact.entity_id)).access_count == 0
+
+
 # =============================================================================
 # 1. SCHEMA & HEALTH
 # =============================================================================

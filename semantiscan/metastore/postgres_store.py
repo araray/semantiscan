@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,6 +34,7 @@ except ImportError:
     asyncpg = None  # type: ignore[assignment]
 
 from .dialect import SqlDialect, decode_json, encode_json
+from .memory_rows import memory_text_query, memory_text_row
 from .migrator import MetaStoreMigrator
 from .models import namespace_priority
 from .protocol import MetaStoreProtocol
@@ -265,6 +267,13 @@ class PostgresMetaStore(MetaStoreProtocol):
             f"ORDER BY e.created_at DESC LIMIT ${idx}",
             *params,
         )
+
+    async def iter_memory_text(self, tenant_id: str, workspace_id: str) -> AsyncIterator[tuple[str, str, str]]:
+        """Stream current body and summary facts for scoped memory recall."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn, conn.transaction(readonly=True):
+            async for row in conn.cursor(memory_text_query(self._dialect), tenant_id, workspace_id):
+                yield memory_text_row(row)
 
     # ------------------------------------------------------------------
     # Fact operations

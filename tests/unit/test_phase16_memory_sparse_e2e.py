@@ -729,7 +729,8 @@ class TestMemoryServiceSearchWithVector:
             # Search with vector failure → should fall back
             query = MemoryQuery(text="security")
             response = await svc.search(query)
-            assert response.strategy_used in ("metastore_fallback", "metastore")
+            assert response.strategy_used == "metastore_fallback" and response.relevance_source == "lexical"
+            assert [hit.item.text for hit in response.results] == [item.text]
             await meta.close()
 
         asyncio.run(_run())

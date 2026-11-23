@@ -295,6 +295,9 @@ class MemorySearchResponse(BaseModel):
     eligible_candidates: int | None = Field(default=None, ge=0)
     retrieval_time_ms: int = 0
     strategy_used: str = "vector"
+    relevance_source: Literal["vector_similarity", "lexical", "key_baseline"] | None = Field(
+        default=None, description="Source of the relevance component read from each result's vector_score field."
+    )
     collections_searched: list[str] = Field(default_factory=list)
 
 

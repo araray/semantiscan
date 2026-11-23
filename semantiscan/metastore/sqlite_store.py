@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ except ImportError:
     aiosqlite = None  # type: ignore[assignment]
 
 from .dialect import SqlDialect, decode_json, encode_json
+from .memory_rows import memory_text_query, memory_text_row
 from .migrator import MetaStoreMigrator
 from .models import namespace_priority
 from .protocol import MetaStoreProtocol
@@ -263,6 +265,13 @@ class SqliteMetaStore(MetaStoreProtocol):
         query = f"SELECT e.* FROM meta_entities e WHERE {where} ORDER BY e.created_at DESC LIMIT ?"
         params.append(limit)
         return await self._fetchall(query, tuple(params))
+
+    async def iter_memory_text(self, tenant_id: str, workspace_id: str) -> AsyncIterator[tuple[str, str, str]]:
+        """Stream current body and summary facts for scoped memory recall."""
+        conn = await self._get_conn()
+        async with conn.execute(memory_text_query(self._dialect), (tenant_id, workspace_id)) as cursor:
+            async for row in cursor:
+                yield memory_text_row(row)
 
     # ------------------------------------------------------------------
     # Fact operations

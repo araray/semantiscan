@@ -43,6 +43,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from ..events import EventType
+from .lexical import memory_lexical_score, memory_query_words
 from .models import (
     ConsolidationResult,
     MemoryForgetReceipt,
@@ -376,7 +377,7 @@ class MemoryService:
 
         Retrieval pipeline:
         1. If vector store available → vector similarity search
-        2. Else → MetaStore entity search (text match on natural_key)
+        2. Else → scoped lexical matching on current text and summary facts
         3. Hydrate candidates from MetaStore facts
         4. Apply composite scoring
         5. Filter (tombstone, expired, importance threshold)
@@ -393,6 +394,8 @@ class MemoryService:
         candidates: list[dict[str, Any]] = []
         collections_searched: list[str] = []
         strategy = "metastore"
+        relevance_source: Literal["vector_similarity", "lexical", "key_baseline"] = "vector_similarity"
+        lexical_words: tuple[str, ...] = ()
         workspace_id = query.workspace_id if query.workspace_id is not None else "default"
 
         # Route 1: Vector similarity search (preferred)
@@ -422,22 +425,26 @@ class MemoryService:
         # Route 2: MetaStore fallback
         if not candidates:
             strategy = "metastore" if strategy != "metastore_fallback" else strategy
-            entities = await self._meta.search_entities(
-                entity_type="memory_item",
-                text=query.text,
-                keys={
-                    "memory.tenant_id": query.tenant_id,
-                    "memory.workspace_id": workspace_id,
-                },
-                limit=query.limit * 2,
-            )
-            for ent in entities:
-                candidates.append(
-                    {
-                        "entity_id": ent["entity_id"],
-                        "vector_score": 0.5,  # No vector score available
-                    }
+            query_text = query.text.strip()
+            read_memory = getattr(self._meta, "iter_memory_text", None)
+            key_lookup = query_text == "memory_item" or query_text.startswith("memory_item://")
+            if callable(read_memory) and not key_lookup:
+                relevance_source = "lexical"
+                lexical_words = memory_query_words(query_text)
+                if lexical_words:
+                    async for eid, text, summary in read_memory(query.tenant_id, workspace_id):
+                        if score := memory_lexical_score(lexical_words, text, summary):
+                            candidates.append({"entity_id": eid, "vector_score": score})
+                    candidates.sort(key=lambda row: row["vector_score"], reverse=True)
+            else:
+                relevance_source = "key_baseline"
+                entities = await self._meta.search_entities(
+                    entity_type="memory_item",
+                    text=query.text,
+                    keys={"memory.tenant_id": query.tenant_id, "memory.workspace_id": workspace_id},
+                    limit=query.limit * 2,
                 )
+                candidates = [{"entity_id": entity["entity_id"], "vector_score": 0.5} for entity in entities]
 
         # Hydrate and score candidates
         results: list[MemorySearchResult] = []
@@ -486,7 +493,13 @@ class MemoryService:
                 continue
 
             # Composite scoring (Decision D7)
-            vector_score = float(cand.get("vector_score", 0.0))
+            if relevance_source == "lexical":
+                # The projection and hydration can observe different revisions.
+                vector_score = memory_lexical_score(lexical_words, item.text, item.summary or "")
+                if not vector_score:
+                    continue
+            else:
+                vector_score = float(cand.get("vector_score", 0.0))
             importance_score = item.importance
             recency_score = self._compute_recency_score(item, now)
             access_score = self._compute_access_score(item)
@@ -508,6 +521,8 @@ class MemoryService:
                     access_score=access_score,
                 )
             )
+            if relevance_source == "lexical" and len(results) >= query.limit * 2:
+                break
 
         # Sort by composite score descending
         eligible_candidates = len(results)
@@ -532,6 +547,7 @@ class MemoryService:
                 {
                     "query_text": query.text[:100],
                     "strategy": strategy,
+                    "relevance_source": relevance_source,
                     "result_count": len(results),
                     "time_ms": elapsed_ms,
                 },
@@ -544,6 +560,7 @@ class MemoryService:
             eligible_candidates=eligible_candidates,
             retrieval_time_ms=elapsed_ms,
             strategy_used=strategy,
+            relevance_source=relevance_source,
             collections_searched=collections_searched,
         )
 
