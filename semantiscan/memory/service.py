@@ -362,7 +362,11 @@ class MemoryService:
     # 2. SEARCH — Memory Retrieval (§85)
     # ------------------------------------------------------------------
 
-    async def search(self, query: MemoryQuery) -> MemorySearchResponse:
+    async def preview_search(self, query: MemoryQuery) -> MemorySearchResponse:
+        """Apply the recall ranking while leaving access counts and search events untouched."""
+        return await self.search(query, observe=False)
+
+    async def search(self, query: MemoryQuery, *, observe: bool = True) -> MemorySearchResponse:
         """Search memory using composite scoring (§85).
 
         Decision D7: Composite scoring combines four signals:
@@ -390,6 +394,7 @@ class MemoryService:
 
         Args:
             query: Search parameters.
+            observe: Record the access and search event for this selection.
 
         Returns:
             MemorySearchResponse with scored results.
@@ -512,36 +517,38 @@ class MemoryService:
             )
 
         # Sort by composite score descending
+        eligible_candidates = len(results)
         results.sort(key=lambda r: r.score, reverse=True)
         results = results[: query.limit]
 
-        # Bump access counts on returned items
-        for r in results:
-            if r.item.entity_id:
-                try:
-                    await self._bump_access(r.item.entity_id)
-                except Exception as exc:
-                    logger.debug(
-                        "Non-critical: bump_access failed for %s: %s", r.item.entity_id, exc
-                    )
+        if observe:
+            for r in results:
+                if r.item.entity_id:
+                    try:
+                        await self._bump_access(r.item.entity_id)
+                    except Exception as exc:
+                        logger.debug(
+                            "Non-critical: bump_access failed for %s: %s", r.item.entity_id, exc
+                        )
 
         elapsed_ms = int((time.monotonic() - t0) * 1000)
 
-        # Emit search event (§92.1)
-        await self._meta.emit_event(
-            EventType.MEMORY_SEARCHED,
-            {
-                "query_text": query.text[:100],
-                "strategy": strategy,
-                "result_count": len(results),
-                "time_ms": elapsed_ms,
-            },
-        )
+        if observe:
+            await self._meta.emit_event(
+                EventType.MEMORY_SEARCHED,
+                {
+                    "query_text": query.text[:100],
+                    "strategy": strategy,
+                    "result_count": len(results),
+                    "time_ms": elapsed_ms,
+                },
+            )
 
         return MemorySearchResponse(
             results=results,
             query=query,
             total_candidates=len(candidates),
+            eligible_candidates=eligible_candidates,
             retrieval_time_ms=elapsed_ms,
             strategy_used=strategy,
             collections_searched=collections_searched,

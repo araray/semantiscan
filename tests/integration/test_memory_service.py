@@ -250,6 +250,32 @@ class TestMemorySearch:
         assert len(events) >= 1
 
     @pytest.mark.asyncio
+    async def test_preview_uses_same_ranking_without_recording_access(self, memory_service, meta_store):
+        first = await memory_service.add(MemoryItem(
+            text="Prefer SQLite", tenant_id="tenant-a", workspace_id="workspace-a", importance=0.9,
+        ))
+        await memory_service.add(MemoryItem(
+            text="Use Postgres for shared jobs", tenant_id="tenant-a", workspace_id="workspace-a", importance=0.3,
+        ))
+        await memory_service.add(MemoryItem(
+            text="Other workspace fact", tenant_id="tenant-a", workspace_id="workspace-b", importance=1,
+        ))
+        query = MemoryQuery(text="memory_item", tenant_id="tenant-a", workspace_id="workspace-a", limit=1)
+        access = (await memory_service.get(first.entity_id)).access_count
+        preview = await memory_service.preview_search(query)
+        assert preview.strategy_used == "metastore"
+        assert preview.eligible_candidates == 2
+        selected, = preview.results
+        assert selected.item.entity_id == first.entity_id and selected.vector_score == 0.5
+        assert (await memory_service.get(first.entity_id)).access_count == access
+        assert await meta_store.get_events(event_type="memory_searched") == []
+        observed = await memory_service.search(query)
+        assert observed.eligible_candidates == preview.eligible_candidates
+        assert observed.results[0].item.entity_id == selected.item.entity_id
+        assert (await memory_service.get(first.entity_id)).access_count == access + 1
+        assert len(await meta_store.get_events(event_type="memory_searched")) == 1
+
+    @pytest.mark.asyncio
     async def test_search_returns_scores(self, memory_service):
         """search() returns composite scores (Decision D7)."""
         await memory_service.add(MemoryItem(text="Scored item"))

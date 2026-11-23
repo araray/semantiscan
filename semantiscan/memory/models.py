@@ -292,6 +292,7 @@ class MemorySearchResponse(BaseModel):
     results: list[MemorySearchResult]
     query: MemoryQuery
     total_candidates: int = 0
+    eligible_candidates: int | None = Field(default=None, ge=0)
     retrieval_time_ms: int = 0
     strategy_used: str = "vector"
     collections_searched: list[str] = Field(default_factory=list)
