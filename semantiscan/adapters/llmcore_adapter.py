@@ -394,6 +394,8 @@ class LLMCoreVectorStoreAdapter:
         self,
         collection: str,
         ids: list[str],
+        *,
+        strict: bool = False,
     ) -> list[dict[str, Any]]:
         """Get vectors by ID.
 
@@ -440,6 +442,8 @@ class LLMCoreVectorStoreAdapter:
                                 }
                             )
                     except Exception as e:
+                        if strict:
+                            raise
                         logger.debug("get_document(%s) failed, skipping: %s", doc_id, e)
                 return results
 
@@ -460,6 +464,10 @@ class LLMCoreVectorStoreAdapter:
                 cause=e,
                 details={"collection": collection, "ids": ids},
             ) from e
+
+    async def get_exact(self, collection: str, ids: list[str]) -> list[dict[str, Any]]:
+        """Read exact IDs, propagating failures on backends with singular reads."""
+        return await self.get(collection, ids, strict=True)
 
     async def count(self, collection: str) -> int:
         """Count vectors in a collection.

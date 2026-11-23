@@ -37,12 +37,16 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import deque
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from ..events import EventType
 from .models import (
     ConsolidationResult,
+    MemoryForgetReceipt,
+    MemoryForgetRecord,
     MemoryItem,
     MemoryKind,
     MemoryLink,
@@ -55,6 +59,9 @@ from .models import (
 from .working import WorkingMemoryBuffer
 
 logger = logging.getLogger(__name__)
+_RECALL_REVOCATION = "memory.recall_revoked"
+_TOMBSTONE = "memory.tombstone"
+_MAX_LINEAGE_ITEMS = 256
 
 
 # =============================================================================
@@ -279,33 +286,16 @@ class MemoryService:
                 try:
                     embeddings = await self._embedder.embed([item.text])
                     vector_doc_id = entity_id  # Use same ID for linkage
-                    await self._vector_add(
+                    indexed = await self._vector_add(
                         collection,
                         vector_doc_id,
                         item.text,
                         embeddings[0],
                         self._build_vector_metadata(item),
                     )
-                    item.vector_doc_id = vector_doc_id
-                    # Record vector linkage as facts
-                    await self._meta.put_facts(
-                        [
-                            {
-                                "entity_id": entity_id,
-                                "key": "vector.collection",
-                                "value": collection,
-                                "namespace": "system",
-                                "run_id": run_id,
-                            },
-                            {
-                                "entity_id": entity_id,
-                                "key": "vector.doc_id",
-                                "value": vector_doc_id,
-                                "namespace": "system",
-                                "run_id": run_id,
-                            },
-                        ]
-                    )
+                    if indexed:
+                        item.vector_doc_id = vector_doc_id
+                        await self._record_vector_link(entity_id, collection, run_id)
                 except Exception as e:
                     # Decision: Partial failure → record desync, don't crash
                     logger.error("Vector write failed for %s: %s", entity_id, e)
@@ -469,7 +459,7 @@ class MemoryService:
                 continue
 
             # Filter: tombstoned (Decision D5)
-            if item.metadata.get("tombstoned"):
+            if item.metadata.get("tombstoned") or item.metadata.get("recall_revoked"):
                 continue
 
             # Filter: expired
@@ -490,6 +480,9 @@ class MemoryService:
 
             # Filter: tags (any match)
             if query.tags and not set(query.tags) & set(item.tags):
+                continue
+
+            if not await self._lineage_allows_recall(item):
                 continue
 
             # Composite scoring (Decision D7)
@@ -599,19 +592,168 @@ class MemoryService:
     # 4. FORGET — Tombstone deletion (§83.2)
     # ------------------------------------------------------------------
 
+    async def forget_with_receipt(
+        self, entity_id: str, *, tenant_id: str, workspace_id: str
+    ) -> MemoryForgetReceipt:
+        """Revoke recall and verify configured vector cleanup for same-scope memories."""
+        resolved = await self._resolve_entity_id(entity_id)
+        entity = await self._meta.get_entity(resolved) if resolved is not None else None
+        if entity is None or entity.get("entity_type") != "memory_item":
+            return MemoryForgetReceipt(status="not_found")
+        item = await self._hydrate_item(entity["entity_id"])
+        if (item.tenant_id, item.workspace_id) != (tenant_id, workspace_id):
+            return MemoryForgetReceipt(status="not_found")
+
+        run_id = await self._meta.begin_run(
+            kind="memory", actor="system", tool="MemoryService.forget_with_receipt"
+        )
+        receipt = MemoryForgetReceipt(status="unconfirmed", run_id=run_id)
+        try:
+            root = await self._forget_record(item, "requested", run_id)
+            receipt.records.append(root)
+            if root.metastore == "excluded":
+                receipt.recall = "excluded"
+                receipt.lineage = "checked"
+                try:
+                    async for derived in self._walk_memory_lineage(item, "incoming"):
+                        receipt.records.append(await self._forget_record(derived, "derived", run_id))
+                except Exception:
+                    receipt.lineage = "partial"
+                    logger.warning("Could not check all memory derivatives", exc_info=True)
+                clean = {"removed", "absent", "unconfigured"}
+                cleanup_complete = receipt.lineage == "checked" and all(
+                    row.metastore == "excluded" and row.vector in clean for row in receipt.records
+                )
+                receipt.status = "forgotten" if cleanup_complete else "partial"
+            await self._meta.emit_event(
+                EventType.MEMORY_FORGOTTEN,
+                {"entity_id": root.entity_id, **receipt.model_dump(mode="json")},
+                run_id=run_id,
+            )
+        finally:
+            await self._meta.finish_run(run_id, notes=receipt.status)
+        return receipt
+
+    async def _forget_record(
+        self, item: MemoryItem, relation: Literal["requested", "derived"], run_id: str
+    ) -> MemoryForgetRecord:
+        assert item.entity_id is not None  # Every item in this operation is hydrated.
+        record = MemoryForgetRecord(
+            entity_id=item.entity_id, relation=relation, metastore="unconfirmed", vector="unverified"
+        )
+        try:
+            if not await self._revoke_recall(record.entity_id, run_id):
+                return record
+        except Exception:
+            logger.warning("Could not verify the memory recall revocation", exc_info=True)
+            return record
+        record.metastore = "excluded"
+        record.vector = await self._clean_memory_vector(item)
+        return record
+
+    async def _revoke_recall(self, entity_id: str, run_id: str) -> bool:
+        keys = {_RECALL_REVOCATION, _TOMBSTONE}
+
+        async def persisted() -> set[str]:
+            facts = await self._meta.get_facts(entity_id, keys=sorted(keys), namespace="system")
+            return {fact["key"] for fact in facts if fact.get("value_json", fact.get("value")) is True}
+
+        present = await persisted()
+        if keys <= present:
+            return True
+        await self._meta.put_facts(
+            [
+                {"entity_id": entity_id, "key": key, "value": True,
+                 "namespace": "system", "run_id": run_id}
+                for key in sorted(keys - present)
+            ]
+        )
+        return keys <= await persisted()
+
+    async def _clean_memory_vector(
+        self, item: MemoryItem
+    ) -> Literal["removed", "absent", "unconfigured", "pending", "unverified", "invalid_link"]:
+        collection, doc_id = item.collection_name(), item.entity_id
+        assert doc_id is not None
+        if item.vector_collection not in (None, collection) or item.vector_doc_id not in (None, doc_id):
+            return "invalid_link"
+        if self._vector is None:
+            previously_indexed = item.vector_collection or item.vector_doc_id or item.metadata.get("vector_sync_pending")
+            return "unverified" if previously_indexed else "unconfigured"
+
+        async def present() -> bool | None:
+            try:
+                get = getattr(self._vector, "get_exact", None) or self._vector.get
+                rows = await get(collection=collection, ids=[doc_id])
+                if isinstance(rows, list):
+                    if not rows:
+                        return False
+                    if len(rows) == 1 and rows[0]["id"] == doc_id:
+                        return True
+            except Exception:
+                logger.debug("Exact vector read failed during forget", exc_info=True)
+            return None
+
+        before = await present()
+        if before is False:
+            return "absent"
+        try:
+            await self._vector_delete(collection, doc_id)
+        except Exception:
+            logger.warning("Memory vector deletion failed", exc_info=True)
+        after = await present()
+        if after is False:
+            return "removed" if before is True else "absent"
+        return "pending" if after is True else "unverified"
+
+    async def _walk_memory_lineage(
+        self, root: MemoryItem, direction: Literal["incoming", "outgoing"]
+    ) -> AsyncIterator[MemoryItem]:
+        assert root.entity_id is not None
+        seen = {root.entity_id}
+        queue = deque([root.entity_id])
+        endpoint = "src_entity_id" if direction == "incoming" else "dst_entity_id"
+        scope = (root.tenant_id, root.workspace_id)
+        while queue:
+            edges = await self._meta.get_edges(queue.popleft(), rel_types=["DERIVED_FROM"], direction=direction)
+            for edge in edges:
+                entity_id = edge[endpoint]
+                if entity_id in seen:
+                    continue
+                if len(seen) >= _MAX_LINEAGE_ITEMS:
+                    raise ValueError("Memory lineage exceeds the traversal limit")
+                seen.add(entity_id)
+                item = await self._hydrate_item(entity_id)
+                if (item.tenant_id, item.workspace_id) != scope:
+                    raise ValueError("Memory lineage crosses a scope boundary")
+                queue.append(entity_id)
+                yield item
+
+    async def _lineage_allows_recall(self, item: MemoryItem) -> bool:
+        try:
+            async for source in self._walk_memory_lineage(item, "outgoing"):
+                if source.metadata.get("recall_revoked"):
+                    return False
+            return True
+        except Exception:
+            logger.debug("Could not verify memory recall lineage", exc_info=True)
+            return False
+
+    async def is_recallable(self, item: MemoryItem) -> bool:
+        """Apply the recall revocation and expiration rules to a hydrated item."""
+        if item.metadata.get("tombstoned") or item.metadata.get("recall_revoked"):
+            return False
+        if item.expires_at and item.expires_at < datetime.now(UTC):
+            return False
+        return await self._lineage_allows_recall(item)
+
     async def forget(self, entity_id: str, hard: bool = False) -> bool:
         """Tombstone a memory item (Decision D5: append-only deletion).
 
         Why tombstone instead of DELETE?
         - Preserves the full audit trail (who created, when, why)
         - DERIVED_FROM edges from consolidated memories still resolve
-        - Undo is trivial (remove tombstone fact)
-        - Physical deletion (crypto-shredding) is reserved for
-          compliance scenarios and requires ``hard=True``
-
-        For ``hard=True``: we set the tombstone AND delete the vector
-        document.  The MetaStore entity remains for audit, but the
-        text content could be crypto-shredded (deferred to post-v1.0).
+        - The MetaStore entity and its history are retained.
 
         Args:
             entity_id: Entity ID or natural key.
@@ -631,19 +773,9 @@ class MemoryService:
         )
 
         try:
-            # Set tombstone fact (Decision D5)
-            await self._meta.put_facts(
-                [
-                    {
-                        "entity_id": eid,
-                        "key": "memory.tombstone",
-                        "value": True,
-                        "namespace": "system",
-                        "run_id": run_id,
-                    }
-                ],
-                mode="replace_key",
-            )
+            if not await self._revoke_recall(eid, run_id):
+                await self._meta.finish_run(run_id, notes="recall revocation unconfirmed")
+                return False
 
             # Hard delete: remove vector document
             if hard and self._vector is not None:
@@ -1264,6 +1396,20 @@ class MemoryService:
             ]
         )
 
+        # Publish lineage before making the derived text or vector recallable.
+        await self._meta.put_edges(
+            [
+                {
+                    "src_entity_id": entity_id,
+                    "rel_type": "DERIVED_FROM",
+                    "dst_entity_id": member["entity_id"],
+                    "namespace": "system",
+                    "run_id": run_id,
+                }
+                for member in members
+            ]
+        )
+
         # Store facts for the new semantic memory
         import hashlib
 
@@ -1336,7 +1482,7 @@ class MemoryService:
             try:
                 embeddings = await self._embedder.embed([distilled_text])
                 collection = f"mem_{tenant}_{workspace}"
-                await self._vector_add(
+                indexed = await self._vector_add(
                     collection,
                     entity_id,
                     distilled_text,
@@ -1351,39 +1497,10 @@ class MemoryService:
                         "created_at": now_iso,
                     },
                 )
-                await self._meta.put_facts(
-                    [
-                        {
-                            "entity_id": entity_id,
-                            "key": "vector.collection",
-                            "value": collection,
-                            "namespace": "system",
-                            "run_id": run_id,
-                        },
-                        {
-                            "entity_id": entity_id,
-                            "key": "vector.doc_id",
-                            "value": entity_id,
-                            "namespace": "system",
-                            "run_id": run_id,
-                        },
-                    ],
-                )
+                if indexed:
+                    await self._record_vector_link(entity_id, collection, run_id)
             except Exception as e:
                 logger.warning("Vector write for distilled memory %s failed: %s", entity_id, e)
-
-        # Create DERIVED_FROM edges: new → each cluster member
-        edges = [
-            {
-                "src_entity_id": entity_id,
-                "rel_type": "DERIVED_FROM",
-                "dst_entity_id": m["entity_id"],
-                "namespace": "system",
-                "run_id": run_id,
-            }
-            for m in members
-        ]
-        await self._meta.put_edges(edges)
 
         logger.info(
             "Distilled %d episodic memories into semantic memory %s",
@@ -1549,6 +1666,18 @@ class MemoryService:
                 ]
             )
 
+            await self._meta.put_edges(
+                [
+                    {
+                        "src_entity_id": entity_id,
+                        "rel_type": "DERIVED_FROM",
+                        "dst_entity_id": source_entity_id,
+                        "namespace": "system",
+                        "run_id": run_id,
+                    }
+                ]
+            )
+
             import hashlib
 
             content_hash = hashlib.sha256(summary_text.lower().strip().encode()).hexdigest()
@@ -1614,19 +1743,6 @@ class MemoryService:
                     },
                 ],
                 mode="replace_key",
-            )
-
-            # DERIVED_FROM edge: summary → source
-            await self._meta.put_edges(
-                [
-                    {
-                        "src_entity_id": entity_id,
-                        "rel_type": "DERIVED_FROM",
-                        "dst_entity_id": source_entity_id,
-                        "namespace": "system",
-                        "run_id": run_id,
-                    }
-                ]
             )
 
             return entity_id
@@ -2053,8 +2169,8 @@ class MemoryService:
         a field on the MemoryItem.
         """
         entity = await self._meta.get_entity(entity_id)
-        if entity is None:
-            raise ValueError(f"Entity not found: {entity_id}")
+        if entity is None or entity.get("entity_type") != "memory_item":
+            raise ValueError(f"Memory entity not found: {entity_id}")
 
         facts = await self._meta.get_facts(entity_id)
         fact_map: dict[str, Any] = {}
@@ -2108,8 +2224,17 @@ class MemoryService:
         if not isinstance(custom_metadata, dict):
             custom_metadata = {}
         metadata = dict(custom_metadata)
-        if fact_map.get("memory.tombstone", False):
+        if fact_map.get(_TOMBSTONE, False):
             metadata["tombstoned"] = True
+        if fact_map.get("memory.vector_sync_pending", False):
+            metadata["vector_sync_pending"] = True
+        metadata.pop("recall_revoked", None)
+        if any(
+            fact["key"] == _RECALL_REVOCATION and fact.get("namespace") == "system"
+            and fact.get("value_json", fact.get("value")) is True
+            for fact in facts
+        ):
+            metadata["recall_revoked"] = True
 
         return MemoryItem(
             id=mem_id,
@@ -2233,6 +2358,15 @@ class MemoryService:
     # interface.  They exist because the vector store API may vary between
     # ChromaDB and pgvector backends.
 
+    async def _record_vector_link(self, entity_id: str, collection: str, run_id: str) -> None:
+        await self._meta.put_facts(
+            [
+                {"entity_id": entity_id, "key": key, "value": value,
+                 "namespace": "system", "run_id": run_id}
+                for key, value in (("vector.collection", collection), ("vector.doc_id", entity_id))
+            ]
+        )
+
     async def _vector_add(
         self,
         collection: str,
@@ -2240,10 +2374,10 @@ class MemoryService:
         text: str,
         embedding: list[float],
         metadata: dict[str, Any],
-    ) -> None:
-        """Add a document to the vector store."""
-        if self._vector is None:
-            return
+    ) -> bool:
+        """Add a vector while respecting recall changes made during indexing."""
+        if self._vector is None or not await self.is_recallable(await self._hydrate_item(doc_id)):
+            return False
         # Adapt to common vector store interfaces
         if hasattr(self._vector, "add_documents"):
             await self._vector.add_documents(
@@ -2261,6 +2395,13 @@ class MemoryService:
                 embeddings=[embedding],
                 metadatas=[metadata],
             )
+        else:
+            return False
+
+        if await self.is_recallable(await self._hydrate_item(doc_id)):
+            return True
+        await self._vector_delete(collection, doc_id)
+        return False
 
     async def _vector_search(
         self,

@@ -34,6 +34,8 @@ from .factory import build_memory_service, build_meta_store
 from .models import (
     ConsolidationResult,
     DecayUpdate,
+    MemoryForgetReceipt,
+    MemoryForgetRecord,
     MemoryItem,
     MemoryKind,
     MemoryLink,
@@ -61,6 +63,8 @@ __all__ = [
     "MemoryQuery",
     "MemorySearchResult",
     "MemorySearchResponse",
+    "MemoryForgetReceipt",
+    "MemoryForgetRecord",
     "MemoryLink",
     "ConsolidationResult",
     "DecayUpdate",

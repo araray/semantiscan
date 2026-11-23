@@ -2295,7 +2295,7 @@ class SemantiscanAPI:
 
         Args:
             entity_id: Entity ID to forget.
-            hard: If True, permanently delete (crypto-shredding).
+            hard: If True, also request vector deletion. MetaStore history is retained.
 
         Returns:
             True if the item was found and forgotten.
@@ -2305,6 +2305,13 @@ class SemantiscanAPI:
         """
         svc = self._require_memory_service("memory_forget")
         return await svc.forget(entity_id, hard=hard)
+
+    async def memory_forget_with_receipt(
+        self, entity_id: str, *, tenant_id: str, workspace_id: str
+    ) -> Any:
+        """Revoke scoped recall and return per-store cleanup evidence."""
+        svc = self._require_memory_service("memory_forget_with_receipt")
+        return await svc.forget_with_receipt(entity_id, tenant_id=tenant_id, workspace_id=workspace_id)
 
     async def memory_consolidate(self) -> Any:
         """Run memory decay/consolidation sweep.

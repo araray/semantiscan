@@ -20,6 +20,7 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 import pytest
@@ -409,6 +410,100 @@ class TestMemoryForget:
         """forget() on nonexistent entity returns False."""
         result = await memory_service.forget("nonexistent-uuid")
         assert result is False
+
+    @pytest.mark.asyncio
+    async def test_receipt_retries_vector_cleanup_and_guards_linked_derivatives(self, meta_store):
+        from semantiscan.adapters.standalone import InMemoryVectorStore, SimpleEmbedder
+
+        class UnavailableExactReads(InMemoryVectorStore):
+            unavailable = False
+
+            async def get(self, collection, ids):
+                if self.unavailable:
+                    raise ConnectionError("vector read unavailable")
+                return await super().get(collection, ids)
+
+            async def delete(self, collection, ids):
+                if not self.unavailable:
+                    return await super().delete(collection, ids)
+                return 0
+
+        vector = UnavailableExactReads()
+        service = MemoryService(meta_store=meta_store, embedder=SimpleEmbedder(dim=64), vector_store=vector)
+        scope = {"tenant_id": "wairu", "workspace_id": "project"}
+        root = await service.add(MemoryItem(text="Wairu alpha source", **scope))
+        child = await service.add(MemoryItem(text="Wairu alpha summary", **scope))
+        leaf = await service.add(MemoryItem(text="Wairu alpha distilled", **scope))
+        safe = await service.add(MemoryItem(text="Wairu alpha independent", **scope))
+        for derived, source in ((child, root), (leaf, child)):
+            await service.link(MemoryLink(src_id=derived.entity_id, dst_id=source.entity_id, rel_type="DERIVED_FROM"))
+
+        query = MemoryQuery(text="Wairu alpha", **scope)
+
+        async def recalled():
+            return {row.item.entity_id for row in (await service.preview_search(query)).results}
+
+        await meta_store.put_facts([
+            {"entity_id": root.entity_id, "key": "memory.tombstone", "value": True, "namespace": "system"},
+        ])
+        assert await recalled() == {child.entity_id, leaf.entity_id, safe.entity_id}
+        foreign = await service.forget_with_receipt(root.entity_id, tenant_id="wairu", workspace_id="other")
+        assert foreign.status == "not_found" and foreign.run_id is None and not foreign.records
+        assert await recalled() == {child.entity_id, leaf.entity_id, safe.entity_id}
+
+        vector.unavailable = True
+        partial = await service.forget_with_receipt(root.entity_id, **scope)
+        assert partial.status == "partial" and partial.recall == "excluded" and partial.lineage == "checked"
+        assert {(r.entity_id, r.relation, r.vector) for r in partial.records} == {
+            (root.entity_id, "requested", "unverified"),
+            (child.entity_id, "derived", "unverified"),
+            (leaf.entity_id, "derived", "unverified"),
+        }
+        assert await recalled() == {safe.entity_id}
+
+        vector.unavailable = False
+        late = await service.add(MemoryItem(text="Wairu alpha late-linked", **scope))
+        await service.link(MemoryLink(src_id=late.entity_id, dst_id=leaf.entity_id, rel_type="DERIVED_FROM"))
+        assert await recalled() == {safe.entity_id}
+        assert not await service.is_recallable(await service.get(late.entity_id))
+        final = await service.forget_with_receipt(root.entity_id, **scope)
+        assert final.status == "forgotten" and len(final.records) == 4
+        assert all(row.metastore == "excluded" and row.vector == "removed" for row in final.records)
+        assert [row["id"] for row in await vector.get(root.collection_name(), [safe.entity_id, root.entity_id])] == [safe.entity_id]
+        assert (await service.get(root.entity_id)).text == "Wairu alpha source"
+        events = await meta_store.get_events(event_type="memory_forgotten")
+        assert [event["payload"] for event in events if event["run_id"] == final.run_id] == [
+            {"entity_id": root.entity_id, **final.model_dump(mode="json")}
+        ]
+        assert "Wairu alpha" not in final.model_dump_json()
+        again = await service.forget_with_receipt(root.entity_id, **scope)
+        assert again.status == "forgotten" and {row.vector for row in again.records} == {"absent"}
+
+    @pytest.mark.asyncio
+    async def test_forget_during_vector_upsert_does_not_restore_recall(self, meta_store):
+        from semantiscan.adapters.standalone import InMemoryVectorStore, SimpleEmbedder
+
+        started, release = asyncio.Event(), asyncio.Event()
+
+        class PausedUpsert(InMemoryVectorStore):
+            async def add(self, collection, ids, embeddings, documents, metadatas=None):
+                started.set()
+                await release.wait()
+                await super().add(collection, ids, embeddings, documents, metadatas)
+
+        vector = PausedUpsert()
+        service = MemoryService(meta_store=meta_store, embedder=SimpleEmbedder(dim=64), vector_store=vector)
+        item = MemoryItem(text="Forget me during indexing", tenant_id="wairu", workspace_id="project")
+        add = asyncio.create_task(service.add(item))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            receipt = await service.forget_with_receipt(item.entity_id, tenant_id="wairu", workspace_id="project")
+            assert receipt.status == "forgotten" and receipt.records[0].vector == "absent"
+        finally:
+            release.set()
+            await add
+        assert await vector.get(item.collection_name(), [item.entity_id]) == []
+        assert not await service.is_recallable(await service.get(item.entity_id))
 
 
 class TestMemoryLink:

@@ -29,7 +29,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -296,6 +296,25 @@ class MemorySearchResponse(BaseModel):
     retrieval_time_ms: int = 0
     strategy_used: str = "vector"
     collections_searched: list[str] = Field(default_factory=list)
+
+
+class MemoryForgetRecord(BaseModel):
+    """Read-back results for one memory in the requested scope."""
+
+    entity_id: str
+    relation: Literal["requested", "derived"]
+    metastore: Literal["excluded", "unconfirmed"]
+    vector: Literal["removed", "absent", "unconfigured", "pending", "unverified", "invalid_link"]
+
+
+class MemoryForgetReceipt(BaseModel):
+    """Forget outcome for a scoped memory and its current recorded derivatives."""
+
+    status: Literal["not_found", "forgotten", "partial", "unconfirmed"]
+    recall: Literal["excluded", "unconfirmed"] = "unconfirmed"
+    lineage: Literal["checked", "partial", "unverified"] = "unverified"
+    records: list[MemoryForgetRecord] = Field(default_factory=list)
+    run_id: str | None = None
 
 
 class MemoryLink(BaseModel):

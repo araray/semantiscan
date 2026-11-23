@@ -158,7 +158,10 @@ class ChromaDBVectorStore:
                 "include": ["documents", "metadatas", "distances"],
             }
             if filters:
-                kwargs["where"] = filters
+                kwargs["where"] = (
+                    {"$and": [{key: value} for key, value in filters.items()]}
+                    if len(filters) > 1 else filters
+                )
 
             raw = coll.query(**kwargs)
             return raw
@@ -233,12 +236,25 @@ class ChromaDBVectorStore:
         self,
         collection: str,
         ids: list[str],
+        *,
+        strict: bool = False,
     ) -> list[dict[str, Any]]:
         """Get vectors by ID."""
         loop = asyncio.get_event_loop()
 
         def _get():
-            coll = self._get_or_none(collection)
+            if strict:
+                try:
+                    coll = self._client.get_collection(collection)
+                except Exception as exc:
+                    from chromadb import errors
+
+                    missing = getattr(errors, "NotFoundError", None)
+                    if missing is not None and isinstance(exc, missing):
+                        return {"ids": []}
+                    raise
+            else:
+                coll = self._get_or_none(collection)
             if coll is None:
                 return []
 
@@ -253,6 +269,8 @@ class ChromaDBVectorStore:
         except Exception as e:
             raise StorageError(f"ChromaDB get failed: {e}", cause=e) from e
 
+        if strict and (not isinstance(raw, dict) or not isinstance(raw.get("ids"), list)):
+            raise StorageError("ChromaDB exact lookup did not return a document ID list")
         if not raw or not raw.get("ids"):
             return []
 
@@ -266,6 +284,10 @@ class ChromaDBVectorStore:
                 }
             )
         return results
+
+    async def get_exact(self, collection: str, ids: list[str]) -> list[dict[str, Any]]:
+        """Verify exact IDs even when collection lookup can fail."""
+        return await self.get(collection, ids, strict=True)
 
     async def count(self, collection: str) -> int:
         """Count vectors in collection."""

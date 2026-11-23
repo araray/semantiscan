@@ -202,6 +202,8 @@ class VectorStoreProtocolShim:
         self,
         collection: str,
         ids: list[str],
+        *,
+        strict: bool = False,
     ) -> list[dict[str, Any]]:
         """Get documents by ID.
 
@@ -243,6 +245,8 @@ class VectorStoreProtocolShim:
                             }
                         )
                 except Exception as e:
+                    if strict:
+                        raise
                     logger.debug("get_document(%s) failed, skipping: %s", doc_id, e)
             return results
 
@@ -257,6 +261,10 @@ class VectorStoreProtocolShim:
             f"support get_documents() or get_document(). Use a backend with "
             f"native ID-based retrieval (e.g., ChromaDB) for this operation."
         )
+
+    async def get_exact(self, collection: str, ids: list[str]) -> list[dict[str, Any]]:
+        """Read exact IDs while propagating storage failures."""
+        return await self.get(collection, ids, strict=True)
 
     async def count(self, collection: str) -> int:
         """Count documents in a collection via adapter stats.
