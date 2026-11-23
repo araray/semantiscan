@@ -15,7 +15,7 @@ DESCRIPTION = "Add graph relationship tables (folded into v2 schema)"
 
 # No-op — graph tables are managed by ArangoDB adapter or v2 schema.
 SQLITE_UP = "-- 0003: graph tables (managed by ArangoDB adapter / v2 schema)"
-POSTGRES_UP = "-- 0003: graph tables (managed by ArangoDB adapter / v2 schema)"
+POSTGRES_UP = "SELECT 1"
 
 SQLITE_DOWN = "-- 0003 rollback: no-op (see ArangoDB adapter)"
-POSTGRES_DOWN = "-- 0003 rollback: no-op (see ArangoDB adapter)"
+POSTGRES_DOWN = "SELECT 1"

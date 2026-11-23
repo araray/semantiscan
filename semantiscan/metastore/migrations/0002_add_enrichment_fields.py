@@ -15,7 +15,8 @@ DESCRIPTION = "Add enrichment tracking fields (folded into v1_to_v2)"
 
 # No-op — changes were applied as part of the v1→v2 data migration.
 SQLITE_UP = "-- 0002: enrichment fields (applied in v1_to_v2 migration)"
-POSTGRES_UP = "-- 0002: enrichment fields (applied in v1_to_v2 migration)"
+# An executable no-op gives asyncpg a command result and keeps the ledger entry.
+POSTGRES_UP = "SELECT 1"
 
 SQLITE_DOWN = "-- 0002 rollback: no-op (see v1_to_v2 rollback)"
-POSTGRES_DOWN = "-- 0002 rollback: no-op (see v1_to_v2 rollback)"
+POSTGRES_DOWN = "SELECT 1"
