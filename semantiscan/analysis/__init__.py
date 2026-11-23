@@ -47,8 +47,10 @@ from .language_registry import (
 from .structure import (
     ModuleStructure,
     ProjectStructure,
+    PythonImport,
     StructureExtractor,
     Symbol,
+    extract_python_imports,
     extract_python_structure,
     extract_structure,
 )
@@ -63,8 +65,10 @@ __all__ = [
     "Symbol",
     "ModuleStructure",
     "ProjectStructure",
+    "PythonImport",
     "StructureExtractor",
     "extract_python_structure",
+    "extract_python_imports",
     "extract_structure",
     # Symbols (§30)
     "SymbolIndex",

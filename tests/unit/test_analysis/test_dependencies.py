@@ -22,6 +22,7 @@ from semantiscan.analysis.dependencies import (
 from semantiscan.analysis.structure import (
     ModuleStructure,
     ProjectStructure,
+    extract_python_imports,
 )
 
 # ─── DependencyGraph direct API ────────────────────────────────────────
@@ -241,3 +242,57 @@ class TestBuildDependencyGraph:
         proj = ProjectStructure(root_path="/empty")
         graph = build_dependency_graph(proj)
         assert len(graph) == 0
+
+
+def test_static_python_edges_keep_multiline_import_sites_and_resolve_src_layout():
+    files = {
+        "src/app/__init__.py": "",
+        "src/app/database.py": "def connect(): pass\n",
+        "src/app/routing.py": "from . import (\n    database as store,\n)\ndef setup():\n    from app.database import connect\n",
+        "src/app/main.py": "import app.routing\n",
+        "src/other.py": "",
+        "src/app/invalid.py": "from .. import other\n",
+    }
+    project = ProjectStructure(root_path="/project")
+    for name, source in files.items():
+        path = f"/project/{name}"
+        project.add_module(ModuleStructure(path, "python", import_sites=extract_python_imports(source, file_path=path)))
+    graph = build_dependency_graph(project)
+    assert graph.resolve_modules("app.database") == {"src.app.database"}
+    assert graph.resolve_modules("database", match_basename=True) == {"src.app.database"}
+    assert graph.resolve_modules("src/app/database.py") == {"src.app.database"}
+    assert graph.get_dependency("src.app.database").file_path == "/project/src/app/database.py"
+    assert graph.get_dependents("src.app.database") == {"src.app.routing", "src.app.main"}
+    assert graph.get_imports("src.app.invalid") == set()
+    sites = graph.get_import_sites("src.app.routing", "src.app.database")
+    assert [(site.module, site.member, site.level, site.start_line, site.end_line) for site in sites] == [
+        ("", "database", 1, 1, 3), ("app.database", "connect", 0, 5, 5),
+    ]
+
+
+def test_ambiguous_static_targets_keep_separate_nodes_without_guessing():
+    files = {
+        "pkg/store.py": "",
+        "pkg/store/__init__.py": "",
+        "src/pkg/store.py": "",
+        "use.py": "from pkg import store\n",
+        "src/pkg/use.py": "from . import store\n",
+    }
+    project = ProjectStructure(root_path="/project")
+    for name, source in files.items():
+        path = f"/project/{name}"
+        project.add_module(ModuleStructure(path, "python", import_sites=extract_python_imports(source, file_path=path)))
+    graph = build_dependency_graph(project)
+    assert graph.resolve_modules("pkg.store") == {"pkg/store.py", "pkg/store/__init__.py", "src.pkg.store"}
+    assert graph.resolve_modules("pkg/store.py") == {"pkg/store.py"}
+    assert graph.get_imports("use") == set()
+    assert graph.get_imports("src.pkg.use") == {"src.pkg.store"}
+
+
+def test_directory_opened_at_package_root_keeps_relative_imports():
+    project = ProjectStructure(root_path="/project/account")
+    for name, text in {"__init__.py": "", "store.py": "", "views.py": "from . import store\n"}.items():
+        path = f"/project/account/{name}"
+        project.add_module(ModuleStructure(path, "python", import_sites=extract_python_imports(text, file_path=path)))
+    graph = build_dependency_graph(project)
+    assert graph.get_imports("account.views") == {"account.store"}

@@ -40,9 +40,11 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "Symbol",
     "ModuleStructure",
+    "PythonImport",
     "ProjectStructure",
     "StructureExtractor",
     "extract_python_structure",
+    "extract_python_imports",
     "extract_structure",
 ]
 
@@ -100,6 +102,39 @@ class Symbol:
         }
 
 
+@dataclass(frozen=True)
+class PythonImport:
+    """A static import statement and its inclusive one-based source span."""
+
+    module: str
+    member: str | None
+    level: int
+    start_line: int
+    end_line: int
+
+
+def _python_imports(tree: ast.AST) -> tuple[PythonImport, ...]:
+    sites = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            end = node.end_lineno or node.lineno
+            if isinstance(node, ast.ImportFrom):
+                sites.extend(
+                    PythonImport(node.module or "", alias.name, node.level, node.lineno, end)
+                    for alias in node.names
+                )
+            else:
+                sites.extend(
+                    PythonImport(alias.name, None, 0, node.lineno, end) for alias in node.names
+                )
+    return tuple(sorted(sites, key=lambda site: site.start_line))
+
+
+def extract_python_imports(source: str | bytes, *, file_path: str) -> tuple[PythonImport, ...]:
+    """Parse caller-owned Python source without loading the module or reading its imports."""
+    return _python_imports(ast.parse(source, filename=file_path))
+
+
 @dataclass
 class ModuleStructure:
     """Structural model of a single source file.
@@ -110,6 +145,7 @@ class ModuleStructure:
         imports: Raw import strings found in the file.
         symbols: Top-level and nested symbols extracted.
         module_docstring: Module-level docstring, if present.
+        import_sites: Parsed Python import statements, or None for legacy structure data.
     """
 
     file_path: str
@@ -117,6 +153,7 @@ class ModuleStructure:
     imports: list[str] = field(default_factory=list)
     symbols: list[Symbol] = field(default_factory=list)
     module_docstring: str | None = None
+    import_sites: tuple[PythonImport, ...] | None = None
 
 
 @dataclass
@@ -300,6 +337,7 @@ def extract_python_structure(
         file_path=file_path,
         language="python",
         module_docstring=_get_docstring_first_line(tree),
+        import_sites=_python_imports(tree),
     )
 
     # ── Extract imports ─────────────────────────────────────────────

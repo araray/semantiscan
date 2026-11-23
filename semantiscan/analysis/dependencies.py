@@ -9,9 +9,9 @@ Analyses import / dependency relationships between modules:
 - Smart context assembly: when retrieving auth code, pull related
   database code too.
 
-The graph is built from :class:`~semantiscan.analysis.structure.ProjectStructure`
-import data.  For Python files it uses the extracted ``imports`` list;
-for other languages it falls back to regex-based import detection.
+The graph consumes import data from :class:`~semantiscan.analysis.structure.ProjectStructure`.
+Python AST import statements retain their source spans. Module producers
+with a legacy ``imports`` list can still supply adjacency without spans.
 
 References:
     - SEMANTISCAN_SPECIFICATION.md Section 31 (Dependency Graph Analysis)
@@ -20,11 +20,11 @@ References:
 from __future__ import annotations
 
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .structure import ProjectStructure
+from .structure import ProjectStructure, PythonImport
 
 logger = logging.getLogger(__name__)
 
@@ -83,17 +83,23 @@ class DependencyGraph:
         self._edges: dict[str, set[str]] = defaultdict(set)
         # Reverse adjacency: imported → set of importers
         self._reverse_edges: dict[str, set[str]] = defaultdict(set)
+        self._aliases: dict[str, set[str]] = defaultdict(set)
+        self._sites: dict[tuple[str, str], list[PythonImport]] = defaultdict(list)
 
     # ── Mutation ────────────────────────────────────────────────────
 
-    def add_module(self, dep: ModuleDependency) -> None:
+    def add_module(self, dep: ModuleDependency, *, aliases: tuple[str, ...] = ()) -> None:
         """Add a module node to the graph."""
         self._nodes[dep.module_name] = dep
+        for alias in (dep.module_name, *aliases):
+            self._aliases[alias].add(dep.module_name)
 
-    def add_edge(self, importer: str, imported: str) -> None:
+    def add_edge(self, importer: str, imported: str, *, site: PythonImport | None = None) -> None:
         """Record that *importer* imports *imported*."""
         self._edges[importer].add(imported)
         self._reverse_edges[imported].add(importer)
+        if site is not None:
+            self._sites[(importer, imported)].append(site)
         # Update the ModuleDependency objects if they exist
         if importer in self._nodes:
             self._nodes[importer].imports.add(imported)
@@ -113,6 +119,19 @@ class DependencyGraph:
     def get_dependency(self, module_name: str) -> ModuleDependency | None:
         """Get the :class:`ModuleDependency` for a module."""
         return self._nodes.get(module_name)
+
+    def get_import_sites(self, importer: str, imported: str) -> tuple[PythonImport, ...]:
+        """Return the source statements supporting this directed edge."""
+        return tuple(self._sites.get((importer, imported), ()))
+
+    def resolve_modules(self, name: str, *, match_basename: bool = False) -> set[str]:
+        """Return all matching node IDs. Multiple matches require a qualified name or path."""
+        if name in self._aliases or not match_basename or not name.isidentifier():
+            return set(self._aliases.get(name, ()))
+        return {
+            module for alias, modules in self._aliases.items()
+            if alias.rpartition(".")[2] == name for module in modules
+        }
 
     # ── Transitive queries ──────────────────────────────────────────
 
@@ -276,7 +295,7 @@ class DependencyGraph:
 # =====================================================================
 
 
-def _file_path_to_module_name(file_path: str, root: str) -> str:
+def _file_path_to_module_name(file_path: str, root: str, package: str = "") -> str:
     """Derive a module name from a file path relative to a root.
 
     ``src/auth/manager.py`` → ``src.auth.manager``
@@ -290,6 +309,8 @@ def _file_path_to_module_name(file_path: str, root: str) -> str:
     # Remove __init__ since the package name is the directory
     if parts and parts[-1] == "__init__":
         parts = parts[:-1]
+    if package:
+        parts.insert(0, package)
 
     return ".".join(parts) if parts else file_path
 
@@ -321,6 +342,25 @@ def _resolve_import(
     return None
 
 
+def _resolve_site(
+    graph: DependencyGraph, site: PythonImport, module_name: str, path: Path, *, src_layout: bool,
+) -> set[str]:
+    base = site.module
+    if site.level:
+        parts = module_name.split(".")
+        package = parts if path.stem == "__init__" else parts[:-1]
+        layout_prefix = 1 if src_layout and package[:1] == ["src"] else 0
+        if site.level > len(package) - layout_prefix:
+            return set()
+        head = package[:len(package) - site.level + 1]
+        base = ".".join([*head, base] if base else head)
+    if site.member and site.member != "*":
+        # A from-import may name a submodule or an attribute of the base module.
+        if modules := graph.resolve_modules(f"{base}.{site.member}"):
+            return modules
+    return graph.resolve_modules(base)
+
+
 def build_dependency_graph(
     project: ProjectStructure,
 ) -> DependencyGraph:
@@ -338,10 +378,27 @@ def build_dependency_graph(
     graph = DependencyGraph()
 
     # Phase 1: Register all modules and compute module names
-    file_to_module: dict[str, str] = {}
-    for file_path in project.modules:
-        module_name = _file_path_to_module_name(file_path, project.root_path)
-        file_to_module[file_path] = module_name
+    root = Path(project.root_path)
+    initializer = project.modules.get(str(root / "__init__.py"))
+    root_package = root.name if initializer and initializer.import_sites is not None and root.name.isidentifier() else ""
+    src_layout = not root_package and str(root / "src" / "__init__.py") not in project.modules
+    names = {
+        file_path: _file_path_to_module_name(
+            file_path, project.root_path, root_package if module.import_sites is not None else "",
+        )
+        for file_path, module in project.modules.items()
+    }
+    multiplicity = Counter(names.values())
+    file_to_module = {}
+    for file_path, module_name in names.items():
+        path = Path(file_path)
+        relative = path.relative_to(root) if path.is_relative_to(root) else path
+        module_id = module_name if multiplicity[module_name] == 1 else relative.as_posix()
+        file_to_module[file_path] = module_id
+        aliases = (module_name, relative.as_posix())
+        if src_layout and project.modules[file_path].import_sites is not None and module_name.startswith("src."):
+            aliases = (*aliases, module_name.removeprefix("src."))
+        graph.add_module(ModuleDependency(file_path, module_id), aliases=aliases)
 
     known_modules: set[str] = set(file_to_module.values())
 
@@ -352,15 +409,7 @@ def build_dependency_graph(
         if parts:
             root_packages.add(parts[0])
 
-    # Phase 2: Create nodes
-    for file_path, module_name in file_to_module.items():
-        dep = ModuleDependency(
-            file_path=file_path,
-            module_name=module_name,
-        )
-        graph.add_module(dep)
-
-    # Phase 3: Resolve imports and create edges
+    # Resolve each dependency only when its target is unambiguous.
     for file_path, mod_struct in project.modules.items():
         importer = file_to_module.get(file_path)
         if not importer:
@@ -370,6 +419,16 @@ def build_dependency_graph(
         if not dep:
             continue
 
+        if mod_struct.import_sites is not None:
+            for site in mod_struct.import_sites:
+                targets = _resolve_site(graph, site, names[file_path], Path(file_path), src_layout=src_layout)
+                if len(targets) == 1:
+                    target, = targets
+                    if target != importer:
+                        graph.add_edge(importer, target, site=site)
+                elif not targets and not site.level:
+                    dep.external_imports.add(site.module.split(".")[0])
+            continue
         for imp in mod_struct.imports:
             resolved = _resolve_import(imp, known_modules, root_packages)
             if resolved and resolved != importer:
