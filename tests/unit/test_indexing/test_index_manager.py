@@ -119,6 +119,39 @@ async def test_snapshot_cancel_waits_for_admitted_store_mutation(tmp_path, monke
     assert len(storage.add_calls) == int(mutation == "add")
 
 
+@pytest.mark.asyncio
+async def test_snapshot_sink_sees_only_acknowledged_batches_and_stops_on_error(tmp_path, monkeypatch):
+    for index in range(4):
+        (tmp_path / f"sample_{index}.py").write_text(f"value_{index} = {index}\n")
+    storage = MockStorage()
+    original = storage.add
+    attempts = []
+
+    async def add(collection, ids, embeddings, documents, metadatas):
+        attempts.append(ids)
+        if len(attempts) == 1:
+            raise OSError("storage write failed")
+        await original(collection, ids, embeddings, documents, metadatas)
+
+    monkeypatch.setattr(storage, "add", add)
+    consumed = []
+
+    async def sink(chunks):
+        consumed.extend(chunks)
+        assert [chunk.id for chunk in chunks] == storage.add_calls[-1]["ids"]
+        raise OSError("keyword write failed")
+
+    manager = IndexManager(MockEmbedder(), storage, "snapshot")
+    stats = await manager.index(
+        tmp_path, incremental=False, batch_size=1,
+        snapshot_reader=lambda path: path.read_bytes(), snapshot_sink=sink,
+    )
+    assert [ids[0] for ids in attempts] == ["sample_0.py:whole", "sample_1.py:whole"]
+    assert len(consumed) == stats.chunks_embedded == 1
+    assert consumed[0].metadata.source_revision.startswith("sha256:")
+    assert stats.has_errors and any("keyword write failed" in error for error in stats.errors)
+
+
 # =========================================================================
 # Fixtures
 # =========================================================================

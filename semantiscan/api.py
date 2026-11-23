@@ -38,7 +38,7 @@ import inspect
 import logging
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -62,6 +62,7 @@ from .indexing.exact import (
     search_exact_chunks,
     verify_exact_generation,
 )
+from .models.chunks import ProcessedChunk
 from .models.collections import CollectionInfo, IndexStats
 from .models.queries import Citation, QueryResult, RetrievalBatch, RetrievalResult
 from .protocols import (
@@ -1076,6 +1077,7 @@ async def index_codebase(
     meta_store_v2: Any | None = None,
     enrichment_manager: Any | None = None,
     snapshot_reader: Callable[[Path], bytes | None] | None = None,
+    snapshot_sink: Callable[[Sequence[ProcessedChunk]], Awaitable[None]] | None = None,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
 
@@ -1121,6 +1123,8 @@ async def index_codebase(
         snapshot_reader: Optional read policy for a working-tree text snapshot.
             Returning None skips a discovered file. Each included chunk stores
             the SHA-256 revision of the bytes supplied by this callback.
+        snapshot_sink: Optional consumer of each acknowledged vector batch.
+            Requires snapshot_reader. Consumers must leave the chunks unchanged.
 
     Returns:
         IndexStats with processing metrics.
@@ -1145,6 +1149,8 @@ async def index_codebase(
         git_mode = None
 
     incremental = mode == "incremental" and git_mode is None
+    if snapshot_sink is not None and snapshot_reader is None:
+        raise ValueError("snapshot_sink requires snapshot_reader")
     if snapshot_reader is not None and (mode != "snapshot" or git_mode is not None):
         raise ValueError("snapshot_reader requires a working-tree snapshot without Git flags")
 
@@ -1217,6 +1223,7 @@ async def index_codebase(
             force=force,
             progress_callback=progress_callback,
             snapshot_reader=snapshot_reader,
+            snapshot_sink=snapshot_sink,
         )
 
         emit(
@@ -2049,6 +2056,7 @@ class SemantiscanAPI:
         metadata_db_path: str | None = None,
         enrichment_manager: Any | None = None,
         snapshot_reader: Callable[[Path], bytes | None] | None = None,
+        snapshot_sink: Callable[[Sequence[ProcessedChunk]], Awaitable[None]] | None = None,
     ) -> IndexStats:
         """Index a codebase for semantic search.
 
@@ -2081,6 +2089,7 @@ class SemantiscanAPI:
                 ``EnrichmentManager``.  When *None* and a meta_store
                 is available, a default manager is created.
             snapshot_reader: Read policy for a working-tree text snapshot.
+            snapshot_sink: Optional consumer of acknowledged snapshot batches.
 
         Returns:
             IndexStats with processing metrics.
@@ -2118,6 +2127,7 @@ class SemantiscanAPI:
             meta_store_v2=self._meta_store,
             enrichment_manager=_enr_manager,
             snapshot_reader=snapshot_reader,
+            snapshot_sink=snapshot_sink,
         )
 
     # -- memory (§157.1) -----------------------------------------------------

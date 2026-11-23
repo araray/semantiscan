@@ -15,7 +15,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -213,6 +213,7 @@ class IndexManager:
         chunker: ChunkerProtocol | None = None,
         progress_callback: Callable[[int, int], None] | None = None,
         snapshot_reader: Callable[[Path], bytes | None] | None = None,
+        snapshot_sink: Callable[[Sequence[ProcessedChunk]], Awaitable[None]] | None = None,
     ) -> IndexStats:
         """Run the full indexing pipeline.
 
@@ -229,6 +230,8 @@ class IndexManager:
             snapshot_reader: Optional caller-owned read policy for a full text
                 snapshot. Returning None skips the file. Source revisions hash
                 the exact bytes returned by this reader.
+            snapshot_sink: Consumer of acknowledged vector batches. A write
+                failure stops the snapshot and appears in its receipt.
 
         Returns:
             ``IndexStats`` with processing metrics.
@@ -238,6 +241,8 @@ class IndexManager:
             self.git_mode if self.git_mode else ("incremental" if incremental else "snapshot")
         )
         stats = IndexStats(collection=self.collection, mode=mode_label)
+        if snapshot_sink is not None and snapshot_reader is None:
+            raise ValueError("snapshot_sink requires snapshot_reader")
         if snapshot_reader is not None and (self.git_mode is not None or (incremental and not force)):
             raise ValueError("snapshot_reader requires a full working-tree snapshot")
 
@@ -490,6 +495,7 @@ class IndexManager:
         if all_chunks:
             stored = await self._batch_embed_and_store(
                 all_chunks, batch_size, stats, drain_writes=snapshot_reader is not None,
+                snapshot_sink=snapshot_sink,
             )
             await self._register_chunks_in_metastore(stored)
             # Phase 2: Persist metadata to external store
@@ -1180,6 +1186,7 @@ class IndexManager:
         stats: IndexStats,
         *,
         drain_writes: bool = False,
+        snapshot_sink: Callable[[Sequence[ProcessedChunk]], Awaitable[None]] | None = None,
     ) -> list[ProcessedChunk]:
         """Return acknowledged chunks and record batch failures in the index receipt.
 
@@ -1281,6 +1288,13 @@ class IndexManager:
                     start + len(batch),
                     e,
                 )
+                continue
+            if snapshot_sink is not None:
+                try:
+                    await _settle_snapshot_write(snapshot_sink(tuple(batch)))
+                except Exception as e:
+                    stats.errors.append(f"Snapshot sink failed: {e}")
+                    break
 
         return stored
 
