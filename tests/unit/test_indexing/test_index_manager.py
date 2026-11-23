@@ -10,6 +10,7 @@ Tests cover:
 - Error handling for bad files
 """
 
+import asyncio
 import hashlib
 import json
 
@@ -82,6 +83,40 @@ async def test_snapshot_reader_revisions_hash_original_bytes(tmp_path):
         await api.index_codebase(
             str(tmp_path), collection="snapshot", mode="incremental", snapshot_reader=lambda _: data,
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mutation", ["create_collection", "add"])
+async def test_snapshot_cancel_waits_for_admitted_store_mutation(tmp_path, monkeypatch, mutation):
+    source = tmp_path / "source.py"
+    source.write_bytes(b"sample = 1\n")
+    storage = MockStorage()
+    original_write = getattr(storage, mutation)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def write(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        await original_write(*args, **kwargs)
+
+    monkeypatch.setattr(storage, mutation, write)
+    manager = IndexManager(MockEmbedder(), storage, "snapshot")
+    attempt = asyncio.create_task(manager.index(
+        tmp_path, incremental=False, snapshot_reader=lambda path: path.read_bytes(),
+    ))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        for _ in range(2):
+            attempt.cancel()
+            await asyncio.sleep(0)
+            assert not attempt.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(attempt, timeout=5)
+    assert storage.collections_created == ["snapshot"]
+    assert len(storage.add_calls) == int(mutation == "add")
 
 
 # =========================================================================

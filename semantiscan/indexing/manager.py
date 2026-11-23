@@ -10,11 +10,12 @@ References:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,21 @@ from ..models.collections import IndexStats
 from ..protocols import EmbedderProtocol, VectorStoreProtocol
 
 logger = logging.getLogger(__name__)
+
+
+async def _settle_snapshot_write(write: Awaitable[None]) -> None:
+    """Keep an admitted store mutation alive until its adapter has returned."""
+    pending = asyncio.ensure_future(write)
+    try:
+        await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        drained = asyncio.gather(pending, return_exceptions=True)
+        while not drained.done():
+            try:
+                await asyncio.shield(drained)
+            except asyncio.CancelledError:
+                continue
+        raise
 
 
 # ======================================================================
@@ -255,7 +271,11 @@ class IndexManager:
 
         # Ensure collection exists
         try:
-            await self.storage.create_collection(self.collection)
+            creation = self.storage.create_collection(self.collection)
+            if snapshot_reader is None:
+                await creation
+            else:
+                await _settle_snapshot_write(creation)
         except Exception as e:
             logger.debug("Collection creation (idempotent): %s", e)
 
@@ -468,7 +488,9 @@ class IndexManager:
 
         # 5. Batch embed and store
         if all_chunks:
-            stored = await self._batch_embed_and_store(all_chunks, batch_size, stats)
+            stored = await self._batch_embed_and_store(
+                all_chunks, batch_size, stats, drain_writes=snapshot_reader is not None,
+            )
             await self._register_chunks_in_metastore(stored)
             # Phase 2: Persist metadata to external store
             self._persist_chunk_metadata(stored)
@@ -1156,6 +1178,8 @@ class IndexManager:
         chunks: list[ProcessedChunk],
         batch_size: int,
         stats: IndexStats,
+        *,
+        drain_writes: bool = False,
     ) -> list[ProcessedChunk]:
         """Return acknowledged chunks and record batch failures in the index receipt.
 
@@ -1230,13 +1254,17 @@ class IndexManager:
 
                 if len(embeddings) != len(batch) or any(emb is None for emb in embeddings):
                     raise ValueError("Embedder returned an incomplete batch")
-                await self.storage.add(
+                write = self.storage.add(
                     collection=self.collection,
                     ids=ids,
                     embeddings=embeddings,
                     documents=texts,
                     metadatas=metadatas,
                 )
+                if drain_writes:
+                    await _settle_snapshot_write(write)
+                else:
+                    await write
                 stored.extend(batch)
                 stats.chunks_embedded += len(batch)
                 logger.debug(
