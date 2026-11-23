@@ -196,6 +196,7 @@ class IndexManager:
         batch_size: int = 100,
         chunker: ChunkerProtocol | None = None,
         progress_callback: Callable[[int, int], None] | None = None,
+        snapshot_reader: Callable[[Path], bytes | None] | None = None,
     ) -> IndexStats:
         """Run the full indexing pipeline.
 
@@ -209,6 +210,9 @@ class IndexManager:
             chunker: Optional pre-configured chunker.  If *None*, one is
                 created from config.
             progress_callback: ``callback(current, total)`` for progress updates.
+            snapshot_reader: Optional caller-owned read policy for a full text
+                snapshot. Returning None skips the file. Source revisions hash
+                the exact bytes returned by this reader.
 
         Returns:
             ``IndexStats`` with processing metrics.
@@ -218,6 +222,8 @@ class IndexManager:
             self.git_mode if self.git_mode else ("incremental" if incremental else "snapshot")
         )
         stats = IndexStats(collection=self.collection, mode=mode_label)
+        if snapshot_reader is not None and (self.git_mode is not None or (incremental and not force)):
+            raise ValueError("snapshot_reader requires a full working-tree snapshot")
 
         # ---- Git-aware dispatch (Phase 1) ----
         # When git_mode is set, delegate to _index_via_git() which uses
@@ -293,7 +299,19 @@ class IndexManager:
                 # instead of the code-oriented chunking pipeline.
                 from ..ingestion.identify import is_rich_document as _is_rich_doc
 
-                if _is_rich_doc(file_path):
+                if snapshot_reader is not None:
+                    if _is_rich_doc(file_path):
+                        stats.files_skipped += 1
+                        continue
+                    data = snapshot_reader(file_path)
+                    if data is None:
+                        stats.files_skipped += 1
+                        continue
+                    content = (
+                        data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+                    )
+                    source_revision = "sha256:" + hashlib.sha256(data).hexdigest()
+                elif _is_rich_doc(file_path):
                     try:
                         rich_chunks = await self._process_rich_document(
                             file_path, path,
@@ -312,10 +330,12 @@ class IndexManager:
                         )
                         # Fall through to standard text pipeline as fallback
 
-                content = file_path.read_text(encoding="utf-8", errors="replace")
+                if snapshot_reader is None:
+                    content = file_path.read_text(encoding="utf-8", errors="replace")
                 language = detect_language(file_path) or "text"
                 relative_path = str(file_path.relative_to(path))
                 ext = file_path.suffix.lower()
+                first_chunk = len(all_chunks)
 
                 # Skip empty / tiny files (fixes F9)
                 if not content or not content.strip():
@@ -342,6 +362,9 @@ class IndexManager:
                 if not must_chunk:
                     # --- Whole-file embedding (no chunking) ---
                     chunk_id = f"{relative_path}:whole"
+                    end_line = content.count("\n") + 1
+                    if snapshot_reader is not None and content.endswith("\n"):
+                        end_line -= 1
                     metadata = ChunkMetadata(
                         file_path=relative_path,
                         language=language,
@@ -349,7 +372,7 @@ class IndexManager:
                         total_chunks=1,
                         chunk_type="whole_file",
                         start_line=1,
-                        end_line=content.count("\n") + 1,
+                        end_line=end_line,
                     )
                     whole_chunk = ProcessedChunk(id=chunk_id, content=content, metadata=metadata)
                     all_chunks.append(whole_chunk)
@@ -386,6 +409,9 @@ class IndexManager:
                         embedding_max_tokens,
                     )
 
+                if snapshot_reader is not None:
+                    for chunk in all_chunks[first_chunk:]:
+                        chunk.metadata.source_revision = source_revision
                 stats.files_processed += 1
 
                 # Update content hash state

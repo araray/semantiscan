@@ -108,6 +108,7 @@ class ChunkMetadata:
         file_status: Git file change status (A/M/D/R)
         git_branch: Git branch name at time of ingestion
         git_repo_name: Repository name derived from remote/directory
+        source_revision: SHA-256 of the raw file bytes read for a working-tree snapshot
     """
 
     file_path: str
@@ -135,6 +136,7 @@ class ChunkMetadata:
     file_status: str | None = None  # A=Added, M=Modified, D=Deleted, R=Renamed
     git_branch: str | None = None
     git_repo_name: str | None = None
+    source_revision: str | None = None
 
     # Additional metadata for extensibility
     extra: dict[str, Any] = field(default_factory=dict)

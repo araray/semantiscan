@@ -38,7 +38,9 @@ import inspect
 import logging
 import math
 import uuid
+from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from llmcore.tokens import count_tokens
@@ -53,8 +55,8 @@ from .exceptions import (
 from .indexing.exact import (
     ExactIndexGeneration,
     ExactIndexReceipt,
-    ExactIndexSelection,
     ExactIndexSearch,
+    ExactIndexSelection,
     index_exact_generation,
     read_exact_chunks,
     search_exact_chunks,
@@ -1073,6 +1075,7 @@ async def index_codebase(
     prompt_manager: Any | None = None,
     meta_store_v2: Any | None = None,
     enrichment_manager: Any | None = None,
+    snapshot_reader: Callable[[Path], bytes | None] | None = None,
 ) -> IndexStats:
     """Index a codebase or directory for semantic search.
 
@@ -1115,6 +1118,9 @@ async def index_codebase(
             knowledge graph updates and event emission (§58).
         enrichment_manager: Optional ``EnrichmentManager`` for inline
             enrichment after ``CHUNK_INGESTED`` events (§72.2).
+        snapshot_reader: Optional read policy for a working-tree text snapshot.
+            Returning None skips a discovered file. Each included chunk stores
+            the SHA-256 revision of the bytes supplied by this callback.
 
     Returns:
         IndexStats with processing metrics.
@@ -1122,8 +1128,6 @@ async def index_codebase(
     Raises:
         IndexingError: If indexing fails.
     """
-    from pathlib import Path as _Path
-
     from .indexing.manager import IndexManager
 
     # ---- Mode routing (Phase 1 git wiring) ----
@@ -1141,6 +1145,8 @@ async def index_codebase(
         git_mode = None
 
     incremental = mode == "incremental" and git_mode is None
+    if snapshot_reader is not None and (mode != "snapshot" or git_mode is not None):
+        raise ValueError("snapshot_reader requires a working-tree snapshot without Git flags")
 
     # Phase 2: Metadata store initialization
     metadata_store = None
@@ -1206,10 +1212,11 @@ async def index_codebase(
 
     try:
         stats = await manager.index(
-            _Path(path),
+            Path(path),
             incremental=incremental,
             force=force,
             progress_callback=progress_callback,
+            snapshot_reader=snapshot_reader,
         )
 
         emit(
@@ -2041,6 +2048,7 @@ class SemantiscanAPI:
         enable_blame: bool = False,
         metadata_db_path: str | None = None,
         enrichment_manager: Any | None = None,
+        snapshot_reader: Callable[[Path], bytes | None] | None = None,
     ) -> IndexStats:
         """Index a codebase for semantic search.
 
@@ -2072,6 +2080,7 @@ class SemantiscanAPI:
             enrichment_manager: Optional pre-configured
                 ``EnrichmentManager``.  When *None* and a meta_store
                 is available, a default manager is created.
+            snapshot_reader: Read policy for a working-tree text snapshot.
 
         Returns:
             IndexStats with processing metrics.
@@ -2108,6 +2117,7 @@ class SemantiscanAPI:
             metadata_db_path=metadata_db_path,
             meta_store_v2=self._meta_store,
             enrichment_manager=_enr_manager,
+            snapshot_reader=snapshot_reader,
         )
 
     # -- memory (§157.1) -----------------------------------------------------

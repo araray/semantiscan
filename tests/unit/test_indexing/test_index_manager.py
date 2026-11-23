@@ -10,6 +10,7 @@ Tests cover:
 - Error handling for bad files
 """
 
+import hashlib
 import json
 
 import pytest
@@ -55,6 +56,32 @@ class MockStorage:
 
     async def query(self, collection, query_embedding, top_k=10, filters=None):
         return []
+
+
+@pytest.mark.asyncio
+async def test_snapshot_reader_revisions_hash_original_bytes(tmp_path):
+    from semantiscan.api import SemantiscanAPI
+
+    data = b"def example():\r\n    return 1\r\n"
+    (tmp_path / "source.py").write_text("raise RuntimeError('unexpected disk read')\n")
+    (tmp_path / "skip.py").write_text("raise RuntimeError('outside read policy')\n")
+    storage = MockStorage()
+    api = SemantiscanAPI(storage=storage, embedder=MockEmbedder())
+    stats = await api.index_codebase(
+        str(tmp_path), collection="snapshot",
+        snapshot_reader=lambda path: data if path.name == "source.py" else None,
+    )
+    assert not stats.has_errors
+    assert (stats.files_processed, stats.files_skipped, stats.chunks_embedded) == (1, 1, 1)
+    (batch,) = storage.add_calls
+    assert batch["documents"] == ["def example():\n    return 1\n"]
+    (meta,) = batch["metadatas"]
+    assert meta["file_path"] == "source.py"
+    assert meta["source_revision"] == "sha256:" + hashlib.sha256(data).hexdigest()
+    with pytest.raises(ValueError, match="working-tree snapshot"):
+        await api.index_codebase(
+            str(tmp_path), collection="snapshot", mode="incremental", snapshot_reader=lambda _: data,
+        )
 
 
 # =========================================================================
