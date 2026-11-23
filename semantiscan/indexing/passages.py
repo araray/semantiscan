@@ -10,7 +10,10 @@ from .exact import _canonical_json, _sha256
 
 _UTF8_BLOCK = 65536
 # UTF-8 encodings of str.splitlines() endings. Match CRLF before either character.
-_DISPLAY_END = re.compile(rb"\r\n|[\n\r\v\f\x1c-\x1e]|\xc2\x85|\xe2\x80[\xa8\xa9]")
+_DISPLAY_ASCII = b"\n\r\v\f\x1c\x1d\x1e"
+_DISPLAY_MULTIBYTE = (b"\xc2\x85", b"\xe2\x80\xa8", b"\xe2\x80\xa9")
+_DISPLAY_ENDINGS = tuple(bytes((end,)) for end in _DISPLAY_ASCII) + _DISPLAY_MULTIBYTE
+_DISPLAY_END = re.compile(rb"\r\n|[" + re.escape(_DISPLAY_ASCII) + rb"]|" + b"|".join(_DISPLAY_MULTIBYTE))
 
 
 def validate_utf8_source(content: bytes) -> None:

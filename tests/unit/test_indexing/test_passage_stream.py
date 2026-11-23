@@ -89,3 +89,16 @@ def test_large_stream_selects_late_columns_with_bounded_memory():
         tracemalloc.stop()
     assert peak < 2 * 1024 * 1024
     assert [(p.start, p.text) for p in result.passages] == [(prefix - 1, "x😀"), (prefix + 7, "cité")]
+
+
+def test_dense_64_mib_prefix_preserves_lf_and_display_rows():
+    block = b"x\n" * (SOURCE_BLOCK_BYTES // 2)
+    count = 1024
+    size = len(block) * count
+    rows = size // 2
+    result = scan_source("file", "current", repeat(block, count), windows=[
+        PassageWindow(rows, rows), PassageWindow(rows, rows, 0, 1),
+    ], input_limit=size, passage_limit=3)
+    assert [(p.start, p.end, p.text) for p in result.passages] == [
+        (size - 2, size, "x\n"), (size - 2, size - 1, "x"),
+    ]

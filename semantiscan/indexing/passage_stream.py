@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from .passages import _DISPLAY_END, SourcePassage
+from .passages import _DISPLAY_END, _DISPLAY_ENDINGS, SourcePassage
 
 SOURCE_BLOCK_BYTES = 64 * 1024
 _LF = re.compile(rb"\n")
@@ -58,8 +58,9 @@ class _Point:
 
 
 class _RowScan:
-    def __init__(self, separator: re.Pattern[bytes]):
+    def __init__(self, separator: re.Pattern[bytes], endings: tuple[bytes, ...]):
         self.separator = separator
+        self.endings = endings
         self.points: dict[int, list[_Point]] = defaultdict(list)
         self.row = 1
         self.column = 0
@@ -92,12 +93,25 @@ class _RowScan:
     def feed(self, block: bytes, offset: int, *, final: bool) -> None:
         if not self.points:
             return
+        first = min(self.points)
+        if block and self.row < first:
+            breaks = sum(block.count(ending) for ending in self.endings)
+            if self.separator is _DISPLAY_END:
+                breaks -= block.count(b"\r\n")
+            if self.row + breaks < first:
+                # The whole block precedes the next requested row.
+                self.row += breaks
+                self.column = 0
+                self.open_row = not block.endswith(self.endings)
+                return
         start = 0
         for sep in self.separator.finditer(block):
             if self.row in self.points:
                 self._piece(block[start:sep.start()], offset + start, offset + sep.end())
                 # An unresolved column on a completed row is invalid.
                 self.points.pop(self.row, None)
+                if not self.points:
+                    return
             self.row += 1
             self.column = 0
             start = sep.end()
@@ -197,7 +211,7 @@ def scan_source(
     """
     digest = hashlib.sha256()
     decoder = codecs.getincrementaldecoder("utf-8")()
-    display, lf = _RowScan(_DISPLAY_END), _RowScan(_LF)
+    display, lf = _RowScan(_DISPLAY_END, _DISPLAY_ENDINGS), _RowScan(_LF, (b"\n",))
     points = []
     for window in windows:
         if window.first_column is None:
