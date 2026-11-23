@@ -238,7 +238,7 @@ def memory_add(ctx, text, kind, tags, importance, workspace, source, link_to, li
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON.")
 @click.pass_obj
 def memory_search(ctx, query, kind, tags, limit, min_importance, workspace, as_json):
-    """Search memories by semantic similarity.
+    """Search stored memories by semantic or lexical relevance.
 
     \b
     Examples:
@@ -269,25 +269,24 @@ def memory_search(ctx, query, kind, tags, limit, min_importance, workspace, as_j
         try:
             return await svc.search(mq)
         finally:
-            if hasattr(svc, "_meta_store"):
-                await svc._meta_store.close()
+            await svc.close()
 
     response = _run(_run_search())
 
     if as_json:
         _echo_json(
             {
-                "total": response.total,
+                "total": len(response.results),
+                "strategy": response.strategy_used,
+                "relevance_source": response.relevance_source,
                 "results": [
                     {
-                        "entity_id": r.entity_id,
-                        "text": r.text[:200] if hasattr(r, "text") else "",
+                        "entity_id": r.item.entity_id,
+                        "text": r.item.text[:200],
                         "score": r.score,
-                        "kind": r.kind.value
-                        if hasattr(r, "kind") and hasattr(r.kind, "value")
-                        else str(getattr(r, "kind", "")),
-                        "importance": getattr(r, "importance", None),
-                        "tags": getattr(r, "tags", []),
+                        "kind": r.item.kind.value,
+                        "importance": r.item.importance,
+                        "tags": r.item.tags,
                     }
                     for r in response.results
                 ],
@@ -298,15 +297,14 @@ def memory_search(ctx, query, kind, tags, limit, min_importance, workspace, as_j
             click.echo("No memories found.")
             return
 
-        click.echo(f"Found {response.total} memories:\n")
+        click.echo(f"Found {len(response.results)} memories:\n")
         for i, r in enumerate(response.results, 1):
-            text_preview = r.text[:80] if hasattr(r, "text") else ""
-            if len(getattr(r, "text", "")) > 80:
+            text_preview = r.item.text[:80]
+            if len(r.item.text) > 80:
                 text_preview += "…"
-            score_str = f"{r.score:.3f}" if hasattr(r, "score") else "?"
-            click.echo(f"  {i}. [{score_str}] {text_preview}")
-            click.echo(f"     ID: {r.entity_id}")
-            tags_str = ", ".join(getattr(r, "tags", [])) if getattr(r, "tags", []) else "—"
+            click.echo(f"  {i}. [{r.score:.3f}] {text_preview}")
+            click.echo(f"     ID: {r.item.entity_id}")
+            tags_str = ", ".join(r.item.tags) or "—"
             click.echo(f"     Tags: {tags_str}")
             click.echo()
 
@@ -636,7 +634,7 @@ def memory_forget(ctx, entity_id, reason, yes, as_json):
 @click.option("--format", "fmt", default="jsonl", type=click.Choice(["jsonl", "json"]))
 @click.pass_obj
 def memory_export(ctx, workspace, kind, tags, fmt):
-    """Export memories to JSONL (stdout).
+    """Export up to 100 recallable memories from a workspace (stdout).
 
     \b
     Examples:
@@ -648,7 +646,6 @@ def memory_export(ctx, workspace, kind, tags, fmt):
     async def _run_export():
         svc = await _get_memory_service(ctx)
         try:
-            # Broad search to find all memories
             tiers = None
             if kind:
                 tiers = [k.strip() for k in kind.split(",")]
@@ -656,47 +653,33 @@ def memory_export(ctx, workspace, kind, tags, fmt):
             tag_list = [t.strip() for t in tags.split(",")] if tags else None
 
             mq = MemoryQuery(
-                text="*",
+                text="memory_item",
                 tiers=tiers,
                 tags=tag_list,
                 workspace_id=workspace,
                 limit=100,
             )
-            response = await svc.search(mq)
-            return response.results
+            response = await svc.preview_search(mq)
+            return [
+                {
+                    "entity_id": hit.item.entity_id,
+                    "text": hit.item.text,
+                    "kind": hit.item.kind.value,
+                    "importance": hit.item.importance,
+                    "tags": hit.item.tags,
+                }
+                for hit in response.results
+            ]
         finally:
-            if hasattr(svc, "_meta_store"):
-                await svc._meta_store.close()
+            await svc.close()
 
     results = _run(_run_export())
 
     if fmt == "json":
-        items = []
-        for r in results:
-            items.append(
-                {
-                    "entity_id": r.entity_id,
-                    "text": r.text if hasattr(r, "text") else "",
-                    "kind": r.kind.value
-                    if hasattr(r, "kind") and hasattr(r.kind, "value")
-                    else str(getattr(r, "kind", "")),
-                    "importance": getattr(r, "importance", 0.5),
-                    "tags": getattr(r, "tags", []),
-                }
-            )
-        _echo_json(items)
+        _echo_json(results)
     else:
-        for r in results:
-            line = {
-                "entity_id": r.entity_id,
-                "text": r.text if hasattr(r, "text") else "",
-                "kind": r.kind.value
-                if hasattr(r, "kind") and hasattr(r.kind, "value")
-                else str(getattr(r, "kind", "")),
-                "importance": getattr(r, "importance", 0.5),
-                "tags": getattr(r, "tags", []),
-            }
-            click.echo(json.dumps(line, default=str))
+        for item in results:
+            click.echo(json.dumps(item, default=str))
 
 
 # =============================================================================

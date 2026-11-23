@@ -21,7 +21,9 @@ Spec references:
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -29,6 +31,12 @@ import pytest
 from click.testing import CliRunner
 
 from semantiscan.cli.commands.memory import memory_group
+from semantiscan.memory import (
+    MemoryItem,
+    MemorySearchResponse,
+    MemorySearchResult,
+    build_memory_service,
+)
 
 # ---------------------------------------------------------------------------
 # Test doubles
@@ -133,27 +141,6 @@ class FakeMemoryItem:
         self.workspace_id = kw.get("workspace_id", "default")
 
 
-class FakeSearchResult:
-    """Fake search result."""
-
-    def __init__(self, **kw: Any) -> None:
-        self.entity_id = kw.get("entity_id", "mem-001")
-        self.text = kw.get("text", "test memory")
-        self.score = kw.get("score", 0.85)
-        self.kind = MagicMock(value=kw.get("kind", "semantic"))
-        self.importance = kw.get("importance", 0.5)
-        self.tags = kw.get("tags", [])
-
-
-class FakeSearchResponse:
-    """Fake search response."""
-
-    def __init__(self, results: list | None = None) -> None:
-        self.results = results or []
-        self.total = len(self.results)
-        self.duration_ms = 1.0
-
-
 class FakeMemoryService:
     """Fake MemoryService that records calls."""
 
@@ -168,18 +155,23 @@ class FakeMemoryService:
         self._items[item.entity_id] = item
         return item
 
-    async def search(self, query: Any) -> FakeSearchResponse:
+    async def search(self, query: Any) -> MemorySearchResponse:
         self.calls.append(("search", query))
-        return FakeSearchResponse(
-            [
-                FakeSearchResult(
-                    entity_id="mem-001",
-                    text="test memory content",
+        return MemorySearchResponse(
+            query=query,
+            results=[
+                MemorySearchResult(
+                    item=MemoryItem(entity_id="mem-001", text="test memory content", tags=["test"]),
                     score=0.92,
-                    tags=["test"],
                 )
-            ]
+            ],
         )
+
+    async def close(self) -> None:
+        await self._meta_store.close()
+
+    async def preview_search(self, query: Any) -> MemorySearchResponse:
+        return await self.search(query)
 
     async def get(self, entity_id: str) -> FakeMemoryItem | None:
         if entity_id in self._items:
@@ -386,6 +378,33 @@ class TestMemorySearch:
         assert "total" in data
         assert "results" in data
         assert data["total"] > 0
+
+    def test_search_real_sqlite_memory(self, runner, tmp_path):
+        config = {"metastore": {"backend": "sqlite", "sqlite_path": str(tmp_path / "memories.db")}}
+
+        async def remember():
+            service = await build_memory_service(config)
+            try:
+                return await service.add(MemoryItem(text="SQLite backups use the local disk.", tags=["backup"]))
+            finally:
+                await service.close()
+
+        saved = asyncio.run(remember())
+        ctx = SimpleNamespace(raw_config=config)
+        table = runner.invoke(memory_group, ["search", "SQLite backups"], obj=ctx)
+        assert table.exit_code == 0, table.exception
+        assert saved.entity_id in table.output and "SQLite backups use the local disk." in table.output
+
+        result = runner.invoke(memory_group, ["search", "SQLite backups", "--json"], obj=ctx)
+        assert result.exit_code == 0, result.exception
+        report = json.loads(result.output)
+        assert report["total"] == 1
+        assert report["strategy"] == "metastore" and report["relevance_source"] == "lexical"
+        assert report["results"][0]["entity_id"] == saved.entity_id
+
+        exported = runner.invoke(memory_group, ["export"], obj=ctx)
+        assert exported.exit_code == 0, exported.exception
+        assert json.loads(exported.output)["entity_id"] == saved.entity_id
 
 
 # ===========================================================================

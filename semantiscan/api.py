@@ -2201,7 +2201,7 @@ class SemantiscanAPI:
         tags: list[str] | None = None,
         min_importance: float | None = None,
     ) -> Any:
-        """Search memories by semantic similarity.
+        """Search memories using semantic similarity or local word matches.
 
         Args:
             text: Search query text.
