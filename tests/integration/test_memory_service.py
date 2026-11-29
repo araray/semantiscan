@@ -297,6 +297,56 @@ class TestMemorySearch:
         assert len(await meta_store.get_events(event_type="memory_searched")) == 1
 
     @pytest.mark.asyncio
+    async def test_sqlite_preview_reads_existing_scope_without_schema_or_access_writes(self, tmp_path, monkeypatch):
+        from sqlite3 import OperationalError
+
+        from semantiscan.exceptions import ConfigurationError
+        from semantiscan.memory import factory
+
+        path = tmp_path / "memory #1.db"
+        writer = SqliteMetaStore(path)
+        await writer.ensure_schema()
+        reader = SqliteMetaStore(path, read_only=True)
+        service = MemoryService(meta_store=writer)
+        query = MemoryQuery(text="SQLite design", tenant_id="tenant", workspace_id="repo", limit=1)
+        config = {"metastore": {"backend": "sqlite", "sqlite_path": str(path)}}
+
+        async def forbidden(*args, **kwargs):
+            pytest.fail("Draft lookup initialized a backend")
+
+        monkeypatch.setattr(factory, "build_meta_store", forbidden)
+        try:
+            saved = await service.add(MemoryItem(
+                text="The SQLite design uses a single writer.", tenant_id="tenant", workspace_id="repo", importance=1,
+            ))
+            await service.add(MemoryItem(
+                text="A foreign SQLite design.", tenant_id="tenant", workspace_id="another", importance=1,
+            ))
+            preview = await factory.preview_sqlite_memory(query, config)
+            assert preview.relevance_source == "lexical"
+            assert [result.item.entity_id for result in preview.results] == [saved.entity_id]
+            assert not await writer.get_events(event_type="memory_searched")
+            assert (await service.get(saved.entity_id)).access_count == 0
+            assert (await service.search(query)).results[0].item.entity_id == saved.entity_id
+            assert len(await writer.get_events(event_type="memory_searched")) == 1
+
+            original = await reader.get_entity(saved.entity_id)
+            late = await service.add(MemoryItem(text="Newly committed SQLite design.", tenant_id="tenant", workspace_id="repo"))
+            assert await reader.get_entity(saved.entity_id) == original
+            assert await reader.get_entity(late.entity_id) is None
+            with pytest.raises(OperationalError, match="readonly"):
+                await reader.execute("DELETE FROM meta_entities")
+            missing = tmp_path / "missing" / "memories.db"
+            with pytest.raises(ConfigurationError, match="does not exist"):
+                await factory.preview_sqlite_memory(query, {"metastore": {"sqlite_path": str(missing)}})
+            assert not missing.parent.exists()
+            with pytest.raises(ConfigurationError, match="requires a persistent SQLite"):
+                await factory.preview_sqlite_memory(query, {"metastore": {"backend": "postgres"}})
+        finally:
+            await reader.close()
+            await writer.close()
+
+    @pytest.mark.asyncio
     async def test_search_returns_scores(self, memory_service):
         """search() returns composite scores (Decision D7)."""
         await memory_service.add(MemoryItem(text="Scored item"))

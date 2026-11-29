@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from ..exceptions import ConfigurationError
+from .models import MemoryQuery, MemorySearchResponse
 from .service import MemoryService
 
 logger = logging.getLogger(__name__)
@@ -154,3 +155,29 @@ async def build_memory_service(
         config=_config_section(config, "memory"),
         owns_meta_store=owns_meta_store,
     )
+
+
+async def preview_sqlite_memory(
+    query: MemoryQuery, config: dict[str, Any] | None = None,
+) -> MemorySearchResponse:
+    """Rank an existing local SQLite snapshot without initializing any backend."""
+    from ..metastore import SqliteMetaStore
+
+    config = config or {}
+    metastore = _config_section(config, "metastore")
+    db_path = str(metastore.get("sqlite_path", DEFAULT_SQLITE_PATH))
+    if metastore.get("backend", "sqlite") != "sqlite" or db_path == ":memory:":
+        raise ConfigurationError(
+            "Local memory preview requires a persistent SQLite MetaStore", code="MEMORY_PREVIEW_UNAVAILABLE",
+        )
+    path = Path(db_path).expanduser()
+    if not path.is_file():
+        raise ConfigurationError(
+            "The local memory database does not exist", code="MEMORY_PREVIEW_UNAVAILABLE",
+        )
+    store = SqliteMetaStore(path, read_only=True)
+    try:
+        service = await build_memory_service(config, meta_store=store)
+        return await service.preview_search(query)
+    finally:
+        await store.close()

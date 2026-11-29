@@ -64,16 +64,20 @@ class SqliteMetaStore(MetaStoreProtocol):
         db_path: Path to the SQLite database file.  Use ``":memory:"``
             for in-memory (testing) databases.
 
+        read_only: Open an existing file as a read-only snapshot. Close the
+            store to release the snapshot.
+
     Example:
         >>> store = SqliteMetaStore(":memory:")
         >>> await store.ensure_schema()
         >>> run_id = await store.begin_run("ingest", "user:alice", "semantiscan")
     """
 
-    def __init__(self, db_path: str | Path = ":memory:") -> None:
+    def __init__(self, db_path: str | Path = ":memory:", *, read_only: bool = False) -> None:
         if aiosqlite is None:
             raise ImportError("aiosqlite is required for SqliteMetaStore")
         self._db_path = str(db_path)
+        self._read_only = read_only
         self._conn: aiosqlite.Connection | None = None
         self._dialect = SqlDialect.SQLITE
 
@@ -84,11 +88,21 @@ class SqliteMetaStore(MetaStoreProtocol):
     async def _get_conn(self) -> aiosqlite.Connection:
         """Get or create the database connection."""
         if self._conn is None:
-            self._conn = await aiosqlite.connect(self._db_path)
-            self._conn.row_factory = aiosqlite.Row
-            await self._conn.execute("PRAGMA journal_mode=WAL")
-            await self._conn.execute("PRAGMA foreign_keys=ON")
-            await self._conn.execute("PRAGMA busy_timeout=5000")
+            path = Path(self._db_path).absolute().as_uri() + "?mode=ro" if self._read_only else self._db_path
+            conn = await aiosqlite.connect(path, uri=self._read_only)
+            try:
+                conn.row_factory = aiosqlite.Row
+                if self._read_only:
+                    await conn.execute("PRAGMA query_only=ON")
+                    await conn.execute("BEGIN")
+                else:
+                    await conn.execute("PRAGMA journal_mode=WAL")
+                    await conn.execute("PRAGMA foreign_keys=ON")
+                await conn.execute("PRAGMA busy_timeout=5000")
+            except BaseException:
+                await conn.close()
+                raise
+            self._conn = conn
         return self._conn
 
     async def _execute(self, sql: str, params: tuple[Any, ...] = ()) -> aiosqlite.Cursor:
