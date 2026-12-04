@@ -34,6 +34,11 @@ References:
 
 from __future__ import annotations
 
+from .declarations import (
+    DeclarationSpan,
+    ecmascript_language,
+    extract_ecmascript_declarations,
+)
 from .dependencies import (
     DependencyGraph,
     ModuleDependency,
@@ -61,6 +66,10 @@ from .symbols import (
 )
 
 __all__ = [
+    # ECMAScript declarations (exact byte spans)
+    "DeclarationSpan",
+    "ecmascript_language",
+    "extract_ecmascript_declarations",
     # Structure (§29)
     "Symbol",
     "ModuleStructure",
