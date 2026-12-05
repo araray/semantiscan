@@ -42,8 +42,9 @@ def suggest_declarations(
 ) -> tuple[_Span, ...]:
     """Return up to eight suggestions from a caller-supplied declaration stream.
 
-    A qualified spelling stays in its lexical scope. Matching uses normalized
-    identifier words and character trigrams. Results remain the original
+    A qualified spelling matches complete scope components. An initial ``::``
+    requires a root-qualified match. Ranking uses identifier words and
+    character trigrams. Results remain the original
     declaration records, including byte spans and overload selectors. The
     checkpoint may raise to stop a long scan. This function never opens files.
     """
@@ -51,7 +52,10 @@ def suggest_declarations(
         raise ValueError("Declaration suggestion limit must be between 1 and 8")
     if not isinstance(spelling, str) or not 0 < len(spelling) <= _NAME_LIMIT:
         return ()
-    scope, leaf = _scope_and_leaf(spelling.partition("(")[0].strip())
+    locator = spelling.partition("(")[0].strip()
+    scope, leaf = _scope_and_leaf(locator)
+    absolute = locator.startswith("::")
+    separator = "::" if "::" in locator else "."
     words = _words(leaf)
     query = "".join(words)
     if len(query) < 3:
@@ -66,7 +70,7 @@ def suggest_declarations(
         if not (0 < len(name) <= _NAME_LIMIT and 0 < len(qualified) <= _NAME_LIMIT):
             continue
         candidate_scope, _ = _scope_and_leaf(qualified)
-        if scope and candidate_scope != scope and not candidate_scope.endswith("." + scope):
+        if candidate_scope != scope and (absolute or (scope and not candidate_scope.endswith(separator + scope))):
             continue
         candidate_words = _words(name)
         candidate = "".join(candidate_words)

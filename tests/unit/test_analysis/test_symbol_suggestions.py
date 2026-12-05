@@ -13,6 +13,16 @@ def test_suggest_declarations_stays_in_scope_and_returns_the_original_selector()
     assert suggest_declarations([make, wrong_type], "Another::make_move") == ()
 
 
+def test_suggest_declarations_preserves_cpp_namespace_components_and_absolute_scope():
+    make = CppDeclarationSpan("make", "chess::Position::make", 0, 60, "chess::Position::make(Move m)")
+    other = CppDeclarationSpan("make_move", "chess::OtherPosition::make_move", 60, 110, "chess::OtherPosition::make_move()")
+    entries = (other, make)
+    assert suggest_declarations(entries, "Position::make_move") == (make,)
+    assert suggest_declarations(entries, "::chess::Position::make_move") == (make,)
+    assert suggest_declarations(entries, "::Position::make_move") == ()
+    assert suggest_declarations(entries, "::make_move") == ()
+
+
 def test_suggest_declarations_ranks_typos_and_partial_qualification_stably():
     first = DeclarationSpan("repetition_key", "engine.State.repetition_key", 0, 40)
     second = DeclarationSpan("other_key", "engine.State.other_key", 45, 80)
