@@ -69,6 +69,7 @@ from .symbols import (
     SymbolReference,
     build_symbol_index,
 )
+from .symbol_suggestions import suggest_declarations
 
 __all__ = [
     # ECMAScript declarations (exact byte spans)
@@ -92,6 +93,7 @@ __all__ = [
     "SymbolIndex",
     "SymbolReference",
     "build_symbol_index",
+    "suggest_declarations",
     # Dependencies (§31)
     "DependencyGraph",
     "ModuleDependency",
