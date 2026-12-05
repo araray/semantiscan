@@ -21,7 +21,7 @@ durationpy==0.9
 fastapi==0.115.9
 filelock==3.18.0
 flatbuffers==25.2.10
-fsspec==2025.3.2
+fsspec==2026.6.0
 gitignorefile==1.1.2
 google-auth==2.38.0
 googleapis-common-protos==1.69.2
