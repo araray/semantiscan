@@ -106,3 +106,53 @@ def test_proposal_review_migrates_existing_spaces_and_preserves_source(tmp_path)
         db.execute("DELETE FROM semantiscan_persona_proposal_sources WHERE space=? AND lesson=?", (space, approved.id))
         with pytest.raises(ValueError, match="provenance digest"):
             memory.resolve_current([correction.receipt()])
+
+
+def test_private_proposal_lineage_excludes_descendants_after_revision_change(tmp_path):
+    path = tmp_path / "private-persona.sqlite3"
+    scope = PersonaMemoryScope("alice", "catalog", "reviewer", "project")
+
+    def stage(memory, name, parent):
+        return memory.propose(operation=f"propose-{name}", text=f"Keep the {name} receipt.",
+                              conversation="private-session", reply_id="a" * 32, reply_sha256="b" * 64,
+                              first_line=1, last_line=1, audience="owner", lesson_pins=[parent.receipt()])
+
+    def approve(memory, name, proposed):
+        return memory.change("approve", operation=f"approve-{name}", lesson=proposed.id, expected_revision=1)
+
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        space = PersonaMemory.create(db, scope)
+        extra = PersonaMemory.create(db, scope)
+        memory = PersonaMemory(db, scope, space)
+        other = PersonaMemory(db, scope, extra)
+        original = memory.change("teach", operation="teach", text="Start with evidence from the dry run.")
+        with pytest.raises(ValueError, match="changed before dispatch"):
+            stage(other, "outside", original)
+        first_proposed = stage(memory, "first", original)
+        first = approve(memory, "first", first_proposed)
+        second = approve(memory, "second", stage(memory, "second", first))
+        pending = stage(memory, "pending", second)
+        assert first.source.audience == "owner"
+        assert {pin.id for pin in second.source.lesson_pins} == {first.id, original.id}
+        assert {pin.id for pin in pending.source.lesson_pins} == {first.id, second.id, original.id}
+        assert memory.resolve_current([second.receipt()]) == [second]
+
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        memory = PersonaMemory(db, scope, space)
+        corrected = memory.change("correct", operation="correct", lesson=original.id, expected_revision=1,
+                                  text="Start with evidence from an isolated fixture.")
+        assert memory.rank("keep second receipt", limit=3, max_bytes=256) == []
+        for old in (first, second):
+            with pytest.raises(ValueError, match="changed before dispatch"):
+                memory.resolve_current([old.receipt()])
+        with pytest.raises(ValueError, match="changed before dispatch"):
+            approve(memory, "pending", pending)
+        assert approve(memory, "first", first_proposed) == first
+        assert stage(memory, "first", original) == first_proposed
+        new = approve(memory, "fresh", stage(memory, "fresh", corrected))
+        assert memory.resolve_current([new.receipt()]) == [new]
+        memory.change("withdraw", operation="withdraw", lesson=original.id, expected_revision=2)
+        with pytest.raises(ValueError, match="changed before dispatch"):
+            memory.resolve_current([new.receipt()])

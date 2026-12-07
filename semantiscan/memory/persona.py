@@ -10,7 +10,8 @@ import math
 import re
 import sqlite3
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cache
 from hashlib import sha256
 from uuid import uuid4
 
@@ -32,12 +33,28 @@ class PersonaMemoryScope:
 
 
 @dataclass(frozen=True)
+class PersonaLessonPin:
+    id: str
+    revision: int
+    sha256: str
+
+    def record(self) -> dict:
+        if (not isinstance(self.id, str) or not re.fullmatch(r"[a-f0-9]{32}", self.id)
+                or type(self.revision) is not int or not 1 <= self.revision < 2**53
+                or not isinstance(self.sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", self.sha256)):
+            raise ValueError("Persona proposal source needs exact lesson revisions")
+        return {"id": self.id, "revision": self.revision, "sha256": self.sha256}
+
+
+@dataclass(frozen=True)
 class PersonaProposalSource:
     conversation: str
     reply_id: str
     reply_sha256: str
     first_line: int
     last_line: int
+    audience: str = "conversation"
+    lesson_pins: tuple[PersonaLessonPin, ...] = ()
 
     def record(self) -> dict:
         if (not isinstance(self.conversation, str) or not 1 <= len(self.conversation) <= 256
@@ -46,8 +63,22 @@ class PersonaProposalSource:
                 or type(self.first_line) is not int or type(self.last_line) is not int
                 or not 1 <= self.first_line <= self.last_line < 2**53):
             raise ValueError("Persona proposal needs an exact saved reply and line range")
-        return {"conversation": self.conversation, "reply_id": self.reply_id, "reply_sha256": self.reply_sha256,
-                "first_line": self.first_line, "last_line": self.last_line}
+        if self.audience not in ("conversation", "owner") or (self.audience == "conversation" and self.lesson_pins):
+            raise ValueError("Private persona proposal sources require an owner audience")
+        record = {"conversation": self.conversation, "reply_id": self.reply_id, "reply_sha256": self.reply_sha256,
+                  "first_line": self.first_line, "last_line": self.last_line}
+        if self.audience == "owner":
+            pins = [pin.record() for pin in self.lesson_pins]
+            if len({pin["id"] for pin in pins}) != len(pins):
+                raise ValueError("Persona proposal source lesson IDs must be distinct")
+            record.update(audience="owner", lesson_pins=pins)
+        return record
+
+    @classmethod
+    def from_record(cls, record):
+        fields = {**record}
+        pins = tuple(PersonaLessonPin(**pin) for pin in fields.pop("lesson_pins", ()))
+        return cls(**fields, lesson_pins=pins)
 
 
 @dataclass(frozen=True)
@@ -75,7 +106,7 @@ def _sources_schema(db: sqlite3.Connection) -> None:
 
 
 def _lesson_record(row) -> PersonaLesson:
-    source = PersonaProposalSource(**json.loads(row[-1])) if row[-1] is not None else None
+    source = PersonaProposalSource.from_record(json.loads(row[-1])) if row[-1] is not None else None
     lesson = PersonaLesson(*row[:-1], source)
     if lesson.sha256 != _lesson_digest(lesson.text, source):
         raise ValueError("The saved persona lesson differs from its provenance digest")
@@ -157,8 +188,10 @@ class PersonaMemory:
         return _lesson_record(row) if row else None
 
     def propose(self, *, operation: str, text: str, conversation: str, reply_id: str,
-                reply_sha256: str, first_line: int, last_line: int) -> PersonaLesson:
-        source = PersonaProposalSource(conversation, reply_id, reply_sha256, first_line, last_line)
+                reply_sha256: str, first_line: int, last_line: int, audience: str = "conversation",
+                lesson_pins=()) -> PersonaLesson:
+        pins = tuple(PersonaLessonPin(**pin) for pin in lesson_pins)
+        source = PersonaProposalSource(conversation, reply_id, reply_sha256, first_line, last_line, audience, pins)
         return self.change("propose", operation=operation, text=text, source=source)
 
     def change(self, action: str, *, operation: str, lesson: str | None = None,
@@ -196,6 +229,14 @@ class PersonaMemory:
                 raise ValueError("The persona lesson decision has no committed revision")
             return committed
         now = time.time()
+        if source and source.lesson_pins:
+            lessons = self.resolve_current([pin.record() for pin in source.lesson_pins])
+            pins = {pin.id: pin for pin in source.lesson_pins}
+            for row in lessons:
+                if row.source is not None:
+                    pins.update((pin.id, pin) for pin in row.source.lesson_pins)
+            source = replace(source, lesson_pins=tuple(pins[key] for key in sorted(pins)))
+            source_record = source.record()
         if expires_at is not None and expires_at <= now:
             raise ValueError("Persona lesson expiry must be in the future")
         if lesson is not None:
@@ -212,6 +253,8 @@ class PersonaMemory:
                 expires_at = current.expires_at
             if action == "approve" and expires_at is not None and expires_at <= now:
                 raise ValueError("The persona proposal has expired")
+            if action == "approve" and source and source.lesson_pins:
+                self.resolve_current([pin.record() for pin in source.lesson_pins])
         state = {"propose": "proposed", "decline": "declined", "withdraw": "withdrawn"}.get(action, "accepted")
         record = PersonaLesson(lesson or uuid4().hex, (expected_revision or 0) + 1, state,
                                text, _lesson_digest(text, source), expires_at, source)
@@ -236,11 +279,22 @@ class PersonaMemory:
     def _eligible(lesson: PersonaLesson, now: float) -> bool:
         return lesson.state == "accepted" and (lesson.expires_at is None or now < lesson.expires_at)
 
+    def _recallable(self, lesson: PersonaLesson, now: float, lookup) -> bool:
+        if not self._eligible(lesson, now):
+            return False
+        for pin in lesson.source.lesson_pins if lesson.source else ():
+            parent = lookup(pin.id)
+            if parent is None or parent.receipt() != pin.record() or not self._eligible(parent, now):
+                return False
+        return True
+
     def rank(self, query: str, *, limit: int, max_bytes: int) -> list[PersonaLesson]:
         if type(limit) is not int or type(max_bytes) is not int or min(limit, max_bytes) < 1:
             raise ValueError("Persona recall needs positive text and result allowances")
         words, now = memory_query_words(query), time.time()
-        scored = [(memory_lexical_score(words, row.text, ""), row) for row in self.current() if self._eligible(row, now)]
+        current = {row.id: row for row in self.current()}
+        scored = [(memory_lexical_score(words, row.text, ""), row) for row in current.values()
+                  if self._recallable(row, now, current.get)]
         chosen = []
         for score, row in sorted(scored, key=lambda item: item[0], reverse=True):
             size = len(row.text.encode("utf-8"))
@@ -254,9 +308,10 @@ class PersonaMemory:
     def resolve_current(self, pins: list[dict]) -> list[PersonaLesson]:
         now = time.time()
         result = []
+        lookup = cache(self._lesson)
         for pin in pins:
-            current = self._lesson(pin["id"])
-            if current is None or current.receipt() != pin or not self._eligible(current, now):
+            current = lookup(pin["id"])
+            if current is None or current.receipt() != pin or not self._recallable(current, now, lookup):
                 raise ValueError("Persona memory changed before dispatch. Ask again for current lessons.")
             result.append(current)
         return result
