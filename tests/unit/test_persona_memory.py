@@ -144,6 +144,11 @@ def test_private_proposal_lineage_excludes_descendants_after_revision_change(tmp
         corrected = memory.change("correct", operation="correct", lesson=original.id, expected_revision=1,
                                   text="Start with evidence from an isolated fixture.")
         assert memory.rank("keep second receipt", limit=3, max_bytes=256) == []
+        preview = memory.preview("keep second receipt", limit=3, max_bytes=256, detail_limit=10)
+        assert preview.omitted["source_changed"] == 2
+        assert {(item.id, item.reason) for item in preview.omission_examples} >= {
+            (first.id, "source_changed"), (second.id, "source_changed"), (pending.id, "proposed"),
+        }
         for old in (first, second):
             with pytest.raises(ValueError, match="changed before dispatch"):
                 memory.resolve_current([old.receipt()])
@@ -156,3 +161,31 @@ def test_private_proposal_lineage_excludes_descendants_after_revision_change(tmp
         memory.change("withdraw", operation="withdraw", lesson=original.id, expected_revision=2)
         with pytest.raises(ValueError, match="changed before dispatch"):
             memory.resolve_current([new.receipt()])
+
+
+def test_recall_preview_uses_the_dispatch_ranking_and_counts_omissions(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("semantiscan.memory.persona.time.time", lambda: now)
+    scope = PersonaMemoryScope("alice", "catalog", "reviewer", "project")
+    with sqlite3.connect(":memory:") as db:
+        db.execute("BEGIN IMMEDIATE")
+        memory = PersonaMemory(db, scope, PersonaMemory.create(db, scope))
+        memory.change("teach", operation="expire", text="Release check expired.", expires_at=103)
+        memory.change("teach", operation="unrelated", text="Archive the build logs.")
+        memory.change("teach", operation="backup", text="Review release fixtures.")
+        now = 101
+        chosen = memory.change("teach", operation="chosen", text="Release check ✓.")
+        now = 102
+        oversized = memory.change("teach", operation="large", text="Release check needs the complete dry run log.")
+        now = 103
+        writes = db.total_changes
+        budget = len(chosen.text.encode("utf-8"))
+        preview = memory.preview("release check", limit=1, max_bytes=budget, detail_limit=4)
+        assert preview.selected == (chosen,)
+        assert list(preview.selected) == memory.rank("release check", limit=1, max_bytes=budget)
+        assert preview.text_bytes == budget
+        assert preview.omitted == {"expired": 1, "no_match": 1, "byte_limit": 1, "result_limit": 1}
+        assert (oversized.id, "byte_limit") in {(row.id, row.reason) for row in preview.omission_examples}
+        limited = memory.preview("release check", limit=1, max_bytes=budget, detail_limit=1)
+        assert limited.omitted == preview.omitted and len(limited.omission_examples) == 1
+        assert db.total_changes == writes

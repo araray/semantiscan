@@ -10,6 +10,7 @@ import math
 import re
 import sqlite3
 import time
+from collections import Counter
 from dataclasses import dataclass, replace
 from functools import cache
 from hashlib import sha256
@@ -93,6 +94,21 @@ class PersonaLesson:
 
     def receipt(self) -> dict:
         return {"id": self.id, "revision": self.revision, "sha256": self.sha256}
+
+
+@dataclass(frozen=True)
+class PersonaRecallOmission:
+    id: str
+    revision: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class PersonaRecallPreview:
+    selected: tuple[PersonaLesson, ...]
+    text_bytes: int
+    omitted: dict[str, int]
+    omission_examples: tuple[PersonaRecallOmission, ...]
 
 
 _FIELDS = "r.lesson,r.revision,r.state,r.text,r.content_sha256,r.expires_at"
@@ -279,31 +295,55 @@ class PersonaMemory:
     def _eligible(lesson: PersonaLesson, now: float) -> bool:
         return lesson.state == "accepted" and (lesson.expires_at is None or now < lesson.expires_at)
 
-    def _recallable(self, lesson: PersonaLesson, now: float, lookup) -> bool:
+    def _recall_blocker(self, lesson: PersonaLesson, now: float, lookup) -> str | None:
         if not self._eligible(lesson, now):
-            return False
+            return "expired" if lesson.state == "accepted" else lesson.state
         for pin in lesson.source.lesson_pins if lesson.source else ():
             parent = lookup(pin.id)
             if parent is None or parent.receipt() != pin.record() or not self._eligible(parent, now):
-                return False
-        return True
+                return "source_changed"
+        return None
 
     def rank(self, query: str, *, limit: int, max_bytes: int) -> list[PersonaLesson]:
+        return list(self.preview(query, limit=limit, max_bytes=max_bytes).selected)
+
+    def preview(self, query: str, *, limit: int, max_bytes: int, detail_limit: int = 0) -> PersonaRecallPreview:
+        """Explain lexical selection in this exact space without updating it."""
         if type(limit) is not int or type(max_bytes) is not int or min(limit, max_bytes) < 1:
             raise ValueError("Persona recall needs positive text and result allowances")
+        if type(detail_limit) is not int or detail_limit < 0:
+            raise ValueError("The persona recall omission detail allowance must be nonnegative")
         words, now = memory_query_words(query), time.time()
         current = {row.id: row for row in self.current()}
-        scored = [(memory_lexical_score(words, row.text, ""), row) for row in current.values()
-                  if self._recallable(row, now, current.get)]
-        chosen = []
-        for score, row in sorted(scored, key=lambda item: item[0], reverse=True):
+        omitted: Counter[str] = Counter()
+        examples = []
+
+        def omit(row, reason):
+            omitted[reason] += 1
+            if len(examples) < detail_limit:
+                examples.append(PersonaRecallOmission(row.id, row.revision, reason))
+
+        scored = []
+        for row in current.values():
+            if blocker := self._recall_blocker(row, now, current.get):
+                omit(row, blocker)
+            elif (score := memory_lexical_score(words, row.text, "")) > 0:
+                scored.append((score, row))
+            else:
+                omit(row, "no_match")
+
+        chosen, used_bytes = [], 0
+        for _, row in sorted(scored, key=lambda item: item[0], reverse=True):
+            if len(chosen) == limit:
+                omit(row, "result_limit")
+                continue
             size = len(row.text.encode("utf-8"))
-            if score > 0 and size <= max_bytes:
+            if used_bytes + size > max_bytes:
+                omit(row, "byte_limit")
+            else:
                 chosen.append(row)
-                max_bytes -= size
-                if len(chosen) == limit:
-                    break
-        return chosen
+                used_bytes += size
+        return PersonaRecallPreview(tuple(chosen), used_bytes, dict(omitted), tuple(examples))
 
     def resolve_current(self, pins: list[dict]) -> list[PersonaLesson]:
         now = time.time()
@@ -311,7 +351,7 @@ class PersonaMemory:
         lookup = cache(self._lesson)
         for pin in pins:
             current = lookup(pin["id"])
-            if current is None or current.receipt() != pin or not self._recallable(current, now, lookup):
+            if current is None or current.receipt() != pin or self._recall_blocker(current, now, lookup) is not None:
                 raise ValueError("Persona memory changed before dispatch. Ask again for current lessons.")
             result.append(current)
         return result
