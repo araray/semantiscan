@@ -1,4 +1,4 @@
-"""Owner-taught persona lessons in a trusted host's SQLite transaction.
+"""Owner-reviewed persona lessons in a trusted host's SQLite transaction.
 
 The host authenticates the owner and resolves the persona and workspace. The
 same connection can fence model admission against correction or withdrawal.
@@ -7,6 +7,7 @@ Ordinary memory recall and automatic ingestion never read these tables.
 
 import json
 import math
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -31,6 +32,25 @@ class PersonaMemoryScope:
 
 
 @dataclass(frozen=True)
+class PersonaProposalSource:
+    conversation: str
+    reply_id: str
+    reply_sha256: str
+    first_line: int
+    last_line: int
+
+    def record(self) -> dict:
+        if (not isinstance(self.conversation, str) or not 1 <= len(self.conversation) <= 256
+                or not isinstance(self.reply_id, str) or not re.fullmatch(r"[a-f0-9]{32}", self.reply_id)
+                or not isinstance(self.reply_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", self.reply_sha256)
+                or type(self.first_line) is not int or type(self.last_line) is not int
+                or not 1 <= self.first_line <= self.last_line < 2**53):
+            raise ValueError("Persona proposal needs an exact saved reply and line range")
+        return {"conversation": self.conversation, "reply_id": self.reply_id, "reply_sha256": self.reply_sha256,
+                "first_line": self.first_line, "last_line": self.last_line}
+
+
+@dataclass(frozen=True)
 class PersonaLesson:
     id: str
     revision: int
@@ -38,12 +58,27 @@ class PersonaLesson:
     text: str
     sha256: str
     expires_at: float | None
+    source: PersonaProposalSource | None = None
 
     def receipt(self) -> dict:
         return {"id": self.id, "revision": self.revision, "sha256": self.sha256}
 
 
-_FIELDS = "lesson,revision,state,text,content_sha256,expires_at"
+_FIELDS = "r.lesson,r.revision,r.state,r.text,r.content_sha256,r.expires_at"
+
+
+def _sources_schema(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE IF NOT EXISTS semantiscan_persona_proposal_sources (
+        space TEXT NOT NULL, lesson TEXT NOT NULL, source TEXT NOT NULL,
+        PRIMARY KEY (space,lesson)
+    ) WITHOUT ROWID""")
+
+
+def _lesson_record(row) -> PersonaLesson:
+    source = PersonaProposalSource(**json.loads(row[-1])) if row[-1] is not None else None
+    if source is not None:
+        source.record()
+    return PersonaLesson(*row[:-1], source)
 
 
 def _write(db: sqlite3.Connection) -> None:
@@ -71,10 +106,11 @@ def _schema(db: sqlite3.Connection) -> None:
         lesson TEXT NOT NULL, revision INTEGER NOT NULL,
         PRIMARY KEY (space,operation)
     ) WITHOUT ROWID""")
+    _sources_schema(db)
 
 
 class PersonaMemory:
-    """Explicit human teaching in one space under an exact trusted scope."""
+    """Human teaching and proposal review under an exact trusted scope."""
 
     def __init__(self, db: sqlite3.Connection, scope: PersonaMemoryScope, space: str):
         self.db, self.scope, self.space = db, scope, space
@@ -101,31 +137,48 @@ class PersonaMemory:
                 return PersonaMemoryScope(owner, row[0], row[1], workspace)
         raise ValueError("Persona memory space is unavailable in this scope")
 
+    def _select(self) -> str:
+        if self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='semantiscan_persona_proposal_sources'").fetchone():
+            return f"""SELECT {_FIELDS}, p.source FROM semantiscan_persona_lessons r
+            LEFT JOIN semantiscan_persona_proposal_sources p ON p.space=r.space AND p.lesson=r.lesson"""
+        return f"SELECT {_FIELDS}, NULL FROM semantiscan_persona_lessons r"
+
     def _lesson(self, lesson: str, revision: int | None = None) -> PersonaLesson | None:
-        row = self.db.execute(f"""SELECT {_FIELDS} FROM semantiscan_persona_lessons
-            WHERE space=? AND lesson=? AND (? IS NULL OR revision=?) ORDER BY revision DESC LIMIT 1""",
+        row = self.db.execute(f"""{self._select()}
+            WHERE r.space=? AND r.lesson=? AND (? IS NULL OR r.revision=?) ORDER BY r.revision DESC LIMIT 1""",
                               (self.space, lesson, revision, revision)).fetchone()
-        return PersonaLesson(*row) if row else None
+        return _lesson_record(row) if row else None
+
+    def propose(self, *, operation: str, text: str, conversation: str, reply_id: str,
+                reply_sha256: str, first_line: int, last_line: int) -> PersonaLesson:
+        source = PersonaProposalSource(conversation, reply_id, reply_sha256, first_line, last_line)
+        return self.change("propose", operation=operation, text=text, source=source)
 
     def change(self, action: str, *, operation: str, lesson: str | None = None,
-               expected_revision: int | None = None, text: str = "", expires_at: float | None = None) -> PersonaLesson:
+               expected_revision: int | None = None, text: str = "", expires_at: float | None = None,
+               source: PersonaProposalSource | None = None) -> PersonaLesson:
         _write(self.db)
         if not isinstance(operation, str) or not operation.strip():
             raise ValueError("Persona teaching needs an operation ID")
-        if action not in {"teach", "correct", "withdraw"}:
+        if action not in {"teach", "propose", "approve", "decline", "correct", "withdraw"}:
             raise ValueError("Unknown persona lesson change")
-        if action == "teach":
+        if action in {"teach", "propose"}:
             if lesson is not None or expected_revision is not None:
-                raise ValueError("Teaching creates a new persona lesson")
+                raise ValueError("Teaching and proposals create a new persona lesson")
         elif not lesson or type(expected_revision) is not int or expected_revision < 1:
             raise ValueError("Supply the exact persona lesson revision")
-        if not isinstance(text, str) or (action == "withdraw" and (text or expires_at is not None)):
+        if (action == "propose") != isinstance(source, PersonaProposalSource) or (action != "propose" and source is not None):
+            raise ValueError("Only a persona proposal may supply an exact saved-reply source")
+        takes_text = action in {"teach", "propose", "correct"}
+        if not isinstance(text, str) or (not takes_text and (text or expires_at is not None)):
             raise ValueError("Invalid persona lesson text or expiry")
-        if action != "withdraw" and not text.strip():
+        if takes_text and not text.strip():
             raise ValueError("Persona lessons require text")
         if expires_at is not None and (type(expires_at) not in (int, float) or not math.isfinite(expires_at)):
             raise ValueError("Invalid persona lesson expiry")
-        request = _digest(json.dumps((action, lesson, expected_revision, text, expires_at), ensure_ascii=False))
+        payload = (action, lesson, expected_revision, text, expires_at)
+        source_record = source.record() if source is not None else None
+        request = _digest(json.dumps((*payload, source_record) if source_record is not None else payload, ensure_ascii=False))
         prior = self.db.execute("""SELECT request_sha256,lesson,revision FROM semantiscan_persona_decisions
             WHERE space=? AND operation=?""", (self.space, operation)).fetchone()
         if prior:
@@ -140,12 +193,25 @@ class PersonaMemory:
             raise ValueError("Persona lesson expiry must be in the future")
         if lesson is not None:
             current = self._lesson(lesson)
-            if current is None or current.revision != expected_revision or current.state != "accepted":
+            required_state = "proposed" if action in {"approve", "decline"} else "accepted"
+            if current is None or current.revision != expected_revision or current.state != required_state:
                 raise ValueError("The persona lesson revision changed or is unavailable")
-            if action == "correct" and expires_at is None:
+            source = current.source
+            if action in {"approve", "decline"}:
+                if source is None:
+                    raise ValueError("The persona proposal has no source receipt")
+                text = current.text
+            if action in {"correct", "approve", "decline"} and expires_at is None:
                 expires_at = current.expires_at
-        record = PersonaLesson(lesson or uuid4().hex, (expected_revision or 0) + 1,
-                               "withdrawn" if action == "withdraw" else "accepted", text, _digest(text), expires_at)
+            if action == "approve" and expires_at is not None and expires_at <= now:
+                raise ValueError("The persona proposal has expired")
+        state = {"propose": "proposed", "decline": "declined", "withdraw": "withdrawn"}.get(action, "accepted")
+        record = PersonaLesson(lesson or uuid4().hex, (expected_revision or 0) + 1, state,
+                               text, _digest(text), expires_at, source)
+        if source_record is not None:
+            _sources_schema(self.db)
+            self.db.execute("INSERT INTO semantiscan_persona_proposal_sources VALUES (?,?,?)",
+                            (self.space, record.id, json.dumps(source_record, ensure_ascii=False)))
         self.db.execute("INSERT INTO semantiscan_persona_lessons VALUES (?,?,?,?,?,?,?,?)",
                         (self.space, record.id, record.revision, record.state, record.text, record.sha256, expires_at, now))
         self.db.execute("INSERT INTO semantiscan_persona_decisions VALUES (?,?,?,?,?)",
@@ -153,11 +219,11 @@ class PersonaMemory:
         return record
 
     def current(self) -> list[PersonaLesson]:
-        rows = self.db.execute(f"""SELECT {_FIELDS} FROM semantiscan_persona_lessons r WHERE r.space=?
+        rows = self.db.execute(f"""{self._select()} WHERE r.space=?
             AND r.revision=(SELECT max(s.revision) FROM semantiscan_persona_lessons s
                             WHERE s.space=r.space AND s.lesson=r.lesson)
             ORDER BY r.changed_at DESC, r.lesson""", (self.space,))
-        return [PersonaLesson(*row) for row in rows]
+        return [_lesson_record(row) for row in rows]
 
     @staticmethod
     def _eligible(lesson: PersonaLesson, now: float) -> bool:
