@@ -103,3 +103,6 @@ def test_proposal_review_migrates_existing_spaces_and_preserves_source(tmp_path)
                                    text="Require a synthetic rollback and cleanup fixture.")
         assert correction.source == pending.source
         assert memory.change("teach", operation="teach", text=taught.text) == taught
+        db.execute("DELETE FROM semantiscan_persona_proposal_sources WHERE space=? AND lesson=?", (space, approved.id))
+        with pytest.raises(ValueError, match="provenance digest"):
+            memory.resolve_current([correction.receipt()])

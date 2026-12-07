@@ -76,9 +76,10 @@ def _sources_schema(db: sqlite3.Connection) -> None:
 
 def _lesson_record(row) -> PersonaLesson:
     source = PersonaProposalSource(**json.loads(row[-1])) if row[-1] is not None else None
-    if source is not None:
-        source.record()
-    return PersonaLesson(*row[:-1], source)
+    lesson = PersonaLesson(*row[:-1], source)
+    if lesson.sha256 != _lesson_digest(lesson.text, source):
+        raise ValueError("The saved persona lesson differs from its provenance digest")
+    return lesson
 
 
 def _write(db: sqlite3.Connection) -> None:
@@ -88,6 +89,12 @@ def _write(db: sqlite3.Connection) -> None:
 
 def _digest(value: str) -> str:
     return sha256(value.encode("utf-8")).hexdigest()
+
+
+def _lesson_digest(text: str, source: PersonaProposalSource | None) -> str:
+    if source is None:
+        return _digest(text)
+    return _digest(json.dumps({"text": text, "source": source.record()}, ensure_ascii=False, sort_keys=True))
 
 
 def _schema(db: sqlite3.Connection) -> None:
@@ -207,7 +214,7 @@ class PersonaMemory:
                 raise ValueError("The persona proposal has expired")
         state = {"propose": "proposed", "decline": "declined", "withdraw": "withdrawn"}.get(action, "accepted")
         record = PersonaLesson(lesson or uuid4().hex, (expected_revision or 0) + 1, state,
-                               text, _digest(text), expires_at, source)
+                               text, _lesson_digest(text, source), expires_at, source)
         if source_record is not None:
             _sources_schema(self.db)
             self.db.execute("INSERT INTO semantiscan_persona_proposal_sources VALUES (?,?,?)",
