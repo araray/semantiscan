@@ -5,7 +5,21 @@ import sqlite3
 import pytest
 
 from semantiscan.models.chunks import ChunkMetadata, ProcessedChunk
-from semantiscan.retrieval.keyword_snapshot import KeywordIndexUnavailableError, KeywordSnapshot
+from semantiscan.retrieval.keyword_snapshot import (
+    KeywordIndexUnavailableError,
+    KeywordSnapshot,
+    keyword_line_window,
+)
+
+
+def test_keyword_window_prefers_the_whole_identifier_over_earlier_components():
+    lines = ["def load_project_config():", "    return None", "", "def loadProjectConfig():", "    return True"]
+    assert keyword_line_window("loadProjectConfig", lines, max_lines=3) == (2, 5)
+    assert keyword_line_window("project", lines, max_lines=2) == (0, 2)
+    assert keyword_line_window("loadProjectConfig", lines, max_lines=20) == (0, 5)
+    assert keyword_line_window("missing", lines, max_lines=3) is None
+    with pytest.raises(ValueError, match="positive line limit"):
+        keyword_line_window("project", lines, max_lines=0)
 
 
 def test_keyword_generation_ranks_identifiers_and_reopens(tmp_path):

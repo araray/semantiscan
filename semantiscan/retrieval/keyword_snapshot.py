@@ -37,6 +37,33 @@ def _words(text: str) -> Iterator[tuple[str, list[str]]]:
         yield original, parts
 
 
+def keyword_line_window(query: str, lines: Sequence[str], *, max_lines: int) -> tuple[int, int] | None:
+    """Locate a zero-based half-open source window around the strongest matching line.
+
+    Full identifier matches take precedence over component matches. Earlier
+    lines win ties. Source text stays in the caller's custody.
+    """
+    if type(max_lines) is not int or max_lines < 1:
+        raise ValueError("A keyword window requires a positive line limit")
+    tokens = list(islice(_words(query), _QUERY_TERMS))
+    originals = {token for token, _ in tokens}
+    terms = originals | {part for _, parts in tokens for part in parts}
+    best = (0, 0)
+    anchor = None
+    for index, line in enumerate(lines):
+        words = list(_words(line))
+        exact = {token for token, _ in words}
+        components = exact | {part for _, parts in words for part in parts}
+        score = (len(originals & exact), len(terms & components))
+        if score > best:
+            best, anchor = score, index
+    if anchor is None:
+        return None
+    length = min(len(lines), max_lines)
+    first = min(max(0, anchor - (length - 1) // 2), len(lines) - length)
+    return first, first + length
+
+
 class KeywordSnapshot:
     """Index acknowledged chunks in a private SQLite file chosen by the caller.
 
