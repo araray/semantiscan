@@ -108,14 +108,15 @@ def test_proposal_review_migrates_existing_spaces_and_preserves_source(tmp_path)
             memory.resolve_current([correction.receipt()])
 
 
-def test_private_proposal_lineage_excludes_descendants_after_revision_change(tmp_path):
+@pytest.mark.parametrize("audience", ["owner", "conversation"])
+def test_proposal_lineage_excludes_descendants_after_revision_change(tmp_path, audience):
     path = tmp_path / "private-persona.sqlite3"
     scope = PersonaMemoryScope("alice", "catalog", "reviewer", "project")
 
     def stage(memory, name, parent):
         return memory.propose(operation=f"propose-{name}", text=f"Keep the {name} receipt.",
                               conversation="private-session", reply_id="a" * 32, reply_sha256="b" * 64,
-                              first_line=1, last_line=1, audience="owner", lesson_pins=[parent.receipt()])
+                              first_line=1, last_line=1, audience=audience, lesson_pins=[parent.receipt()])
 
     def approve(memory, name, proposed):
         return memory.change("approve", operation=f"approve-{name}", lesson=proposed.id, expected_revision=1)
@@ -127,13 +128,16 @@ def test_private_proposal_lineage_excludes_descendants_after_revision_change(tmp
         memory = PersonaMemory(db, scope, space)
         other = PersonaMemory(db, scope, extra)
         original = memory.change("teach", operation="teach", text="Start with evidence from the dry run.")
+        assert memory.resolve_revisions([(original.id, 1)]) == [original]
+        with pytest.raises(ValueError, match="current accepted"):
+            other.resolve_revisions([(original.id, 1)])
         with pytest.raises(ValueError, match="changed before dispatch"):
             stage(other, "outside", original)
         first_proposed = stage(memory, "first", original)
         first = approve(memory, "first", first_proposed)
         second = approve(memory, "second", stage(memory, "second", first))
         pending = stage(memory, "pending", second)
-        assert first.source.audience == "owner"
+        assert first.source.audience == audience
         assert {pin.id for pin in second.source.lesson_pins} == {first.id, original.id}
         assert {pin.id for pin in pending.source.lesson_pins} == {first.id, second.id, original.id}
         assert memory.resolve_current([second.receipt()]) == [second]
@@ -143,6 +147,11 @@ def test_private_proposal_lineage_excludes_descendants_after_revision_change(tmp
         memory = PersonaMemory(db, scope, space)
         corrected = memory.change("correct", operation="correct", lesson=original.id, expected_revision=1,
                                   text="Start with evidence from an isolated fixture.")
+        with pytest.raises(ValueError, match="current accepted"):
+            memory.resolve_revisions([(original.id, 1)])
+        with pytest.raises(ValueError, match="changed before dispatch"):
+            memory.resolve_revisions([(second.id, second.revision)])
+        assert memory.resolve_revisions([(original.id, 2)]) == [corrected]
         assert memory.rank("keep second receipt", limit=3, max_bytes=256) == []
         preview = memory.preview("keep second receipt", limit=3, max_bytes=256, detail_limit=10)
         assert preview.omitted["source_changed"] == 2

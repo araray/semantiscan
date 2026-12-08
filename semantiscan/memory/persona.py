@@ -64,15 +64,15 @@ class PersonaProposalSource:
                 or type(self.first_line) is not int or type(self.last_line) is not int
                 or not 1 <= self.first_line <= self.last_line < 2**53):
             raise ValueError("Persona proposal needs an exact saved reply and line range")
-        if self.audience not in ("conversation", "owner") or (self.audience == "conversation" and self.lesson_pins):
-            raise ValueError("Private persona proposal sources require an owner audience")
+        if self.audience not in ("conversation", "owner"):
+            raise ValueError("Persona proposal sources need a conversation or owner audience")
         record = {"conversation": self.conversation, "reply_id": self.reply_id, "reply_sha256": self.reply_sha256,
                   "first_line": self.first_line, "last_line": self.last_line}
-        if self.audience == "owner":
+        if self.audience == "owner" or self.lesson_pins:
             pins = [pin.record() for pin in self.lesson_pins]
             if len({pin["id"] for pin in pins}) != len(pins):
                 raise ValueError("Persona proposal source lesson IDs must be distinct")
-            record.update(audience="owner", lesson_pins=pins)
+            record.update(audience=self.audience, lesson_pins=pins)
         return record
 
     @classmethod
@@ -355,3 +355,13 @@ class PersonaMemory:
                 raise ValueError("Persona memory changed before dispatch. Ask again for current lessons.")
             result.append(current)
         return result
+
+    def resolve_revisions(self, revisions: list[tuple[str, int]]) -> list[PersonaLesson]:
+        """Resolve explicit current eligible revisions for a host to pin."""
+        pins = []
+        for identity, revision in revisions:
+            current = self._lesson(identity)
+            if current is None or type(revision) is not int or current.revision != revision:
+                raise ValueError("Choose current accepted persona lesson revisions from this memory space.")
+            pins.append(current.receipt())
+        return self.resolve_current(pins)
