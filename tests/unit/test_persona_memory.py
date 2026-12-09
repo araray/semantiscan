@@ -1,9 +1,10 @@
 import sqlite3
 from dataclasses import replace
+from hashlib import sha256
 
 import pytest
 
-from semantiscan.memory.persona import PersonaMemory, PersonaMemoryScope
+from semantiscan.memory.persona import PersonaGitSource, PersonaMemory, PersonaMemoryScope
 
 
 def test_persona_lessons_are_scoped_versioned_and_idempotent(tmp_path):
@@ -188,6 +189,42 @@ def test_proposal_review_migrates_existing_spaces_and_preserves_source(tmp_path)
         db.execute("DELETE FROM semantiscan_persona_proposal_sources WHERE space=? AND lesson=?", (space, approved.id))
         with pytest.raises(ValueError, match="provenance digest"):
             memory.resolve_current([correction.receipt()])
+
+
+def test_committed_excerpt_requires_review_and_retains_exact_provenance(tmp_path):
+    path = tmp_path / "artifact-persona.sqlite3"
+    scope = PersonaMemoryScope("alice", "catalog", "reviewer", "project")
+    text = "Require a vérified rollback fixture.\r\n"
+    payload = text.encode()
+    source = PersonaGitSource("docs/Run Book.md", "c" * 40, "b" * 40, 2, 2, 19, 19 + len(payload),
+                              sha256(payload).hexdigest())
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        space = PersonaMemory.create(db, scope)
+        memory = PersonaMemory(db, scope, space)
+        with pytest.raises(ValueError, match="differs from the verified"):
+            memory.change("propose", operation="candidate", text=text.rstrip(), source=source)
+        with pytest.raises(ValueError, match="workspace-relative"):
+            memory.change("propose", operation="candidate", text=text, source=replace(source, path="../outside"))
+        pending = memory.change("propose", operation="candidate", text=text, source=source)
+        assert memory.rank("rollback fixture", limit=1, max_bytes=200) == []
+        assert memory.change("propose", operation="candidate", text=text, source=source) == pending
+        with pytest.raises(ValueError, match="different persona lesson change"):
+            memory.change("propose", operation="candidate", text=text, source=replace(source, commit="d" * 40))
+
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        memory = PersonaMemory(db, scope, space)
+        approved = memory.change("approve", operation="approve", lesson=pending.id, expected_revision=1)
+        assert approved.source == source
+        assert memory.resolve_current([approved.receipt()]) == [approved]
+        edited = memory.change("correct", operation="edit", lesson=pending.id, expected_revision=2,
+                               text="Review the rollback fixture and cleanup.")
+        assert edited.source == source
+        assert memory.rank("rollback fixture", limit=1, max_bytes=200) == [edited]
+        receipt = memory.erase(operation="erase", lesson=pending.id, expected_revision=3)
+        assert receipt["removed"][0]["removed_sources"] == 1
+        assert memory.current()[0].source is None
 
 
 @pytest.mark.parametrize("audience", ["owner", "conversation"])

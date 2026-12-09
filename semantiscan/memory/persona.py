@@ -11,9 +11,11 @@ import re
 import sqlite3
 import time
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import cache
 from hashlib import sha256
+from pathlib import PurePosixPath
+from typing import ClassVar
 from uuid import uuid4
 
 from .lexical import memory_lexical_score, memory_query_words
@@ -83,6 +85,37 @@ class PersonaProposalSource:
 
 
 @dataclass(frozen=True)
+class PersonaGitSource:
+    """Exact committed excerpt resolved by the trusted workspace host."""
+
+    path: str
+    commit: str
+    blob: str
+    first_line: int
+    last_line: int
+    start: int
+    end: int
+    excerpt_sha256: str
+    kind: ClassVar[str] = "git_excerpt"
+    lesson_pins: ClassVar[tuple[PersonaLessonPin, ...]] = ()
+
+    def record(self) -> dict:
+        path = PurePosixPath(self.path) if isinstance(self.path, str) else PurePosixPath()
+        if (not path.parts or path.is_absolute() or ".." in path.parts or path.as_posix() != self.path
+                or re.search(r"[\x00-\x1f\x7f-\x9f]", self.path)):
+            raise ValueError("Persona Git proposals need a workspace-relative file path")
+        if (not isinstance(self.commit, str) or not isinstance(self.blob, str)
+                or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", self.commit)
+                or len(self.blob) != len(self.commit) or not re.fullmatch(r"[a-f0-9]+", self.blob)):
+            raise ValueError("Persona Git proposals need exact commit and blob IDs")
+        if (any(type(value) is not int for value in (self.first_line, self.last_line, self.start, self.end))
+                or not 1 <= self.first_line <= self.last_line < 2**53 or not 0 <= self.start < self.end < 2**53
+                or not isinstance(self.excerpt_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", self.excerpt_sha256)):
+            raise ValueError("Persona Git proposals need verified line and byte coordinates")
+        return {"kind": self.kind, **asdict(self)}
+
+
+@dataclass(frozen=True)
 class PersonaLesson:
     id: str
     revision: int
@@ -90,7 +123,7 @@ class PersonaLesson:
     text: str
     sha256: str
     expires_at: float | None
-    source: PersonaProposalSource | None = None
+    source: PersonaProposalSource | PersonaGitSource | None = None
 
     def receipt(self) -> dict:
         return {"id": self.id, "revision": self.revision, "sha256": self.sha256}
@@ -122,7 +155,14 @@ def _sources_schema(db: sqlite3.Connection) -> None:
 
 
 def _lesson_record(row) -> PersonaLesson:
-    source = PersonaProposalSource.from_record(json.loads(row[-1])) if row[-1] is not None else None
+    source = None
+    if row[-1] is not None:
+        fields = json.loads(row[-1])
+        if fields.get("kind") == PersonaGitSource.kind:
+            fields.pop("kind")
+            source = PersonaGitSource(**fields)
+        else:
+            source = PersonaProposalSource.from_record(fields)
     lesson = PersonaLesson(*row[:-1], source)
     if lesson.sha256 != _lesson_digest(lesson.text, source):
         raise ValueError("The saved persona lesson differs from its provenance digest")
@@ -138,7 +178,7 @@ def _digest(value: str) -> str:
     return sha256(value.encode("utf-8")).hexdigest()
 
 
-def _lesson_digest(text: str, source: PersonaProposalSource | None) -> str:
+def _lesson_digest(text: str, source: PersonaProposalSource | PersonaGitSource | None) -> str:
     if source is None:
         return _digest(text)
     return _digest(json.dumps({"text": text, "source": source.record()}, ensure_ascii=False, sort_keys=True))
@@ -212,7 +252,7 @@ class PersonaMemory:
 
     def change(self, action: str, *, operation: str, lesson: str | None = None,
                expected_revision: int | None = None, text: str = "", expires_at: float | None = None,
-               source: PersonaProposalSource | None = None) -> PersonaLesson:
+               source: PersonaProposalSource | PersonaGitSource | None = None) -> PersonaLesson:
         _write(self.db)
         if not isinstance(operation, str) or not operation.strip():
             raise ValueError("Persona teaching needs an operation ID")
@@ -223,8 +263,9 @@ class PersonaMemory:
                 raise ValueError("Teaching and proposals create a new persona lesson")
         elif not lesson or type(expected_revision) is not int or expected_revision < 1:
             raise ValueError("Supply the exact persona lesson revision")
-        if (action == "propose") != isinstance(source, PersonaProposalSource) or (action != "propose" and source is not None):
-            raise ValueError("Only a persona proposal may supply an exact saved-reply source")
+        if ((action == "propose") != isinstance(source, (PersonaProposalSource, PersonaGitSource))
+                or (action != "propose" and source is not None)):
+            raise ValueError("Only a persona proposal may supply an exact source")
         takes_text = action in {"teach", "propose", "correct"}
         if not isinstance(text, str) or (not takes_text and (text or expires_at is not None)):
             raise ValueError("Invalid persona lesson text or expiry")
@@ -234,6 +275,10 @@ class PersonaMemory:
             raise ValueError("Invalid persona lesson expiry")
         payload = (action, lesson, expected_revision, text, expires_at)
         source_record = source.record() if source is not None else None
+        if isinstance(source, PersonaGitSource) and (
+            _digest(text) != source.excerpt_sha256 or len(text.encode()) != source.end - source.start
+        ):
+            raise ValueError("The proposed text differs from the verified Git excerpt")
         request = _digest(json.dumps((*payload, source_record) if source_record is not None else payload, ensure_ascii=False))
         prior = self.db.execute("""SELECT request_sha256,lesson,revision FROM semantiscan_persona_decisions
             WHERE space=? AND operation=?""", (self.space, operation)).fetchone()
