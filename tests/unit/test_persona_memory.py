@@ -59,6 +59,88 @@ def test_persona_lessons_are_scoped_versioned_and_idempotent(tmp_path):
         db.close()
 
 
+@pytest.mark.parametrize("include_derived", [False, True])
+def test_persona_erasure_removes_payloads_and_fences_replay(tmp_path, include_derived):
+    path = tmp_path / "persona-erase.sqlite3"
+    scope = PersonaMemoryScope("alice", "catalog", "reviewer", "project")
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        space = PersonaMemory.create(db, scope)
+        other_space = PersonaMemory.create(db, scope)
+        memory = PersonaMemory(db, scope, space)
+        other = PersonaMemory(db, scope, other_space)
+        old = memory.change("teach", operation="teach", text="Private cutover receipt.")
+        current = memory.change("correct", operation="correct", lesson=old.id, expected_revision=1,
+                                text="Revised cutover receipt.")
+        unaffected = other.change("teach", operation="teach", text=old.text)
+
+        def derive(pin, name):
+            row = memory.propose(operation=f"propose-{name}", text=f"Derived cutover receipt {name}.",
+                                 conversation="owner", reply_id="a" * 32, reply_sha256="b" * 64,
+                                 first_line=1, last_line=1, audience="owner", lesson_pins=[pin.receipt()])
+            return memory.change("approve", operation=f"approve-{name}", lesson=row.id, expected_revision=1)
+
+        child = derive(current, "child")
+        grandchild = derive(child, "grandchild")
+        request = {"lesson": old.id, "expected_revision": 2, "operation": "erase", "include_derived": include_derived}
+        with pytest.raises(ValueError, match="revision changed"):
+            memory.erase(**{**request, "expected_revision": 1})
+        with pytest.raises(ValueError, match="revision changed"):
+            other.erase(**request)
+        with pytest.raises(ValueError, match="different persona lesson change"):
+            memory.erase(**{**request, "operation": "teach"})
+        receipt = memory.erase(**request)
+        expected = {old.id, child.id, grandchild.id} if include_derived else {old.id}
+        assert {row["id"] for row in receipt["removed"]} == expected
+        assert all(row["revision"] == 3 and row["removed_revisions"] == 2 for row in receipt["removed"])
+        assert {row["id"] for row in receipt["retained_derived"]} == ({child.id, grandchild.id} - expected)
+        assert memory.rank("cutover receipt", limit=10, max_bytes=400) == []
+        for item in (old, current, child, grandchild):
+            with pytest.raises(ValueError, match="changed before dispatch"):
+                memory.resolve_current([item.receipt()])
+            if item.id in expected:
+                assert db.execute("""SELECT revision,state,text,expires_at FROM semantiscan_persona_lessons
+                    WHERE space=? AND lesson=?""", (space, item.id)).fetchall() == [(3, "erased", "", None)]
+                assert db.execute("""SELECT 1 FROM semantiscan_persona_proposal_sources
+                    WHERE space=? AND lesson=?""", (space, item.id)).fetchone() is None
+        assert other.current() == [unaffected]
+
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        memory = PersonaMemory(db, scope, space)
+        before = db.total_changes
+        assert memory.erase(**request) == receipt
+        assert db.total_changes == before
+        with pytest.raises(ValueError, match="erased persona lesson"):
+            memory.change("teach", operation="teach", text=old.text)
+        with pytest.raises(ValueError, match="different persona lesson change"):
+            memory.change("teach", operation="erase", text="New text")
+        with pytest.raises(ValueError, match="different persona lesson change"):
+            memory.erase(**{**request, "include_derived": not include_derived})
+        assert db.execute("""SELECT request_sha256 FROM semantiscan_persona_decisions
+            WHERE space=? AND operation IN ('teach', 'correct') ORDER BY operation""", (space,)).fetchall() == [("",), ("",)]
+
+
+def test_persona_erasure_rolls_back_every_lesson_when_a_later_write_fails():
+    scope = PersonaMemoryScope("alice", "catalog", "reviewer", "project")
+    with sqlite3.connect(":memory:") as db:
+        db.execute("BEGIN IMMEDIATE")
+        memory = PersonaMemory(db, scope, PersonaMemory.create(db, scope))
+        lesson = memory.change("teach", operation="teach", text="Retain the original until commit.")
+        child = memory.propose(operation="propose", text="A derived note.", conversation="owner", reply_id="a" * 32,
+                               reply_sha256="b" * 64, first_line=1, last_line=1, lesson_pins=[lesson.receipt()])
+        db.execute(f"""CREATE TRIGGER injected_erasure_failure BEFORE INSERT ON semantiscan_persona_lessons
+            WHEN NEW.lesson='{child.id}' AND NEW.state='erased' BEGIN
+                SELECT RAISE(ABORT,'injected failure');
+            END""")
+        with pytest.raises(sqlite3.IntegrityError, match="injected failure"):
+            memory.erase(operation="erase", lesson=lesson.id, expected_revision=1, include_derived=True)
+        assert memory.resolve_current([lesson.receipt()]) == [lesson]
+        assert set(memory.current()) == {lesson, child}
+        assert memory.change("teach", operation="teach", text=lesson.text) == lesson
+        assert db.execute("SELECT 1 FROM semantiscan_persona_decisions WHERE operation='erase'").fetchone() is None
+
+
 def test_proposal_review_migrates_existing_spaces_and_preserves_source(tmp_path):
     path = tmp_path / "legacy-persona.sqlite3"
     scope = PersonaMemoryScope("alice", "catalog", "reviewer", "project")

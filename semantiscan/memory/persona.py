@@ -238,6 +238,8 @@ class PersonaMemory:
         prior = self.db.execute("""SELECT request_sha256,lesson,revision FROM semantiscan_persona_decisions
             WHERE space=? AND operation=?""", (self.space, operation)).fetchone()
         if prior:
+            if prior[0] == "":
+                raise ValueError("This operation belongs to an erased persona lesson")
             if request != prior[0]:
                 raise ValueError("This operation ID was used for a different persona lesson change")
             committed = self._lesson(prior[1], prior[2])
@@ -283,6 +285,68 @@ class PersonaMemory:
         self.db.execute("INSERT INTO semantiscan_persona_decisions VALUES (?,?,?,?,?)",
                         (self.space, operation, request, record.id, record.revision))
         return record
+
+    def erase(self, *, operation: str, lesson: str, expected_revision: int,
+              include_derived: bool = False) -> dict:
+        """Remove stored lesson payloads and retain a replayable, content-free receipt."""
+        _write(self.db)
+        if (not isinstance(operation, str) or not operation.strip()
+                or not isinstance(lesson, str) or not re.fullmatch(r"[a-f0-9]{32}", lesson)
+                or type(expected_revision) is not int or not 1 <= expected_revision < 2**53 - 1
+                or type(include_derived) is not bool):
+            raise ValueError("Persona erasure needs an operation ID and an exact lesson revision")
+        request = _digest(json.dumps(("erase", lesson, expected_revision, include_derived)))
+        prior = self.db.execute("""SELECT request_sha256 FROM semantiscan_persona_decisions
+            WHERE space=? AND operation=?""", (self.space, operation)).fetchone()
+        if prior:
+            if prior[0] != request:
+                raise ValueError("This operation ID was used for a different persona lesson change")
+            row = self.db.execute("""SELECT receipt FROM semantiscan_persona_erasures
+                WHERE space=? AND operation=?""", (self.space, operation)).fetchone()
+            if row is None:
+                raise ValueError("The persona erasure has no committed receipt")
+            return json.loads(row[0])
+
+        current = self._lesson(lesson)
+        if current is None or current.revision != expected_revision or current.state == "erased":
+            raise ValueError("The persona lesson revision changed or is unavailable")
+        # Proposal provenance already contains both direct and inherited pins.
+        derived = [row for row in self.current() if row.source and any(
+            pin.id == lesson for pin in row.source.lesson_pins
+        )]
+        targets = [current, *derived] if include_derived else [current]
+        retained = [] if include_derived else [{"id": row.id, "revision": row.revision} for row in derived]
+        now = time.time()
+        self.db.execute("SAVEPOINT persona_erasure")
+        try:
+            _sources_schema(self.db)
+            self.db.execute("""CREATE TABLE IF NOT EXISTS semantiscan_persona_erasures (
+                space TEXT NOT NULL, operation TEXT NOT NULL, receipt TEXT NOT NULL,
+                PRIMARY KEY (space,operation)
+            ) WITHOUT ROWID""")
+            removed = [self._erase_lesson(row, now) for row in targets]
+            receipt = {"operation": operation, "removed": removed, "retained_derived": retained}
+            self.db.execute("INSERT INTO semantiscan_persona_decisions VALUES (?,?,?,?,?)",
+                            (self.space, operation, request, lesson, removed[0]["revision"]))
+            self.db.execute("INSERT INTO semantiscan_persona_erasures VALUES (?,?,?)",
+                            (self.space, operation, json.dumps(receipt)))
+        except BaseException:
+            self.db.execute("ROLLBACK TO persona_erasure")
+            raise
+        finally:
+            self.db.execute("RELEASE persona_erasure")
+        return receipt
+
+    def _erase_lesson(self, row: PersonaLesson, now: float) -> dict:
+        key = self.space, row.id
+        revisions = self.db.execute("DELETE FROM semantiscan_persona_lessons WHERE space=? AND lesson=?", key).rowcount
+        sources = self.db.execute("DELETE FROM semantiscan_persona_proposal_sources WHERE space=? AND lesson=?", key).rowcount
+        # Consume earlier operation IDs without retaining their payload fingerprints.
+        self.db.execute("UPDATE semantiscan_persona_decisions SET request_sha256='' WHERE space=? AND lesson=?", key)
+        revision = row.revision + 1
+        self.db.execute("INSERT INTO semantiscan_persona_lessons VALUES (?,?,?,?,?,?,?,?)",
+                        (*key, revision, "erased", "", _digest(""), None, now))
+        return {"id": row.id, "revision": revision, "removed_revisions": revisions, "removed_sources": sources}
 
     def current(self) -> list[PersonaLesson]:
         rows = self.db.execute(f"""{self._select()} WHERE r.space=?
