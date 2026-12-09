@@ -5,6 +5,8 @@ same connection can fence model admission against correction or withdrawal.
 Ordinary memory recall and automatic ingestion never read these tables.
 """
 
+from __future__ import annotations
+
 import json
 import math
 import re
@@ -58,6 +60,13 @@ class PersonaProposalSource:
     last_line: int
     audience: str = "conversation"
     lesson_pins: tuple[PersonaLessonPin, ...] = ()
+    artifact: PersonaGitSource | None = None
+    quote_start: int | None = None
+    quote_end: int | None = None
+
+    @property
+    def kind(self) -> str:
+        return "git_extraction" if self.artifact is not None else "persona_reply"
 
     def record(self) -> dict:
         if (not isinstance(self.conversation, str) or not 1 <= len(self.conversation) <= 256
@@ -75,12 +84,24 @@ class PersonaProposalSource:
             if len({pin["id"] for pin in pins}) != len(pins):
                 raise ValueError("Persona proposal source lesson IDs must be distinct")
             record.update(audience=self.audience, lesson_pins=pins)
+        if self.artifact is not None:
+            if (not isinstance(self.artifact, PersonaGitSource) or self.audience != "owner"
+                    or self.lesson_pins or type(self.quote_start) is not int or type(self.quote_end) is not int):
+                raise ValueError("Persona extraction needs an exact private artifact and quoted span")
+            artifact = self.artifact.record()
+            if not self.artifact.start <= self.quote_start < self.quote_end <= self.artifact.end:
+                raise ValueError("Persona extraction quote is outside the verified Git excerpt")
+            record.update(artifact=artifact, quote_start=self.quote_start, quote_end=self.quote_end)
+        elif self.quote_start is not None or self.quote_end is not None:
+            raise ValueError("Persona extraction quote needs a verified Git excerpt")
         return record
 
     @classmethod
     def from_record(cls, record):
         fields = {**record}
         pins = tuple(PersonaLessonPin(**pin) for pin in fields.pop("lesson_pins", ()))
+        if "artifact" in fields:
+            fields["artifact"] = PersonaGitSource.from_record(fields["artifact"])
         return cls(**fields, lesson_pins=pins)
 
 
@@ -113,6 +134,12 @@ class PersonaGitSource:
                 or not isinstance(self.excerpt_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", self.excerpt_sha256)):
             raise ValueError("Persona Git proposals need verified line and byte coordinates")
         return {"kind": self.kind, **asdict(self)}
+
+    @classmethod
+    def from_record(cls, record):
+        if record.get("kind") != cls.kind:
+            raise ValueError("Expected committed persona lesson provenance")
+        return cls(**{key: value for key, value in record.items() if key != "kind"})
 
 
 @dataclass(frozen=True)
@@ -159,8 +186,7 @@ def _lesson_record(row) -> PersonaLesson:
     if row[-1] is not None:
         fields = json.loads(row[-1])
         if fields.get("kind") == PersonaGitSource.kind:
-            fields.pop("kind")
-            source = PersonaGitSource(**fields)
+            source = PersonaGitSource.from_record(fields)
         else:
             source = PersonaProposalSource.from_record(fields)
     lesson = PersonaLesson(*row[:-1], source)

@@ -4,7 +4,7 @@ from hashlib import sha256
 
 import pytest
 
-from semantiscan.memory.persona import PersonaGitSource, PersonaMemory, PersonaMemoryScope
+from semantiscan.memory.persona import PersonaGitSource, PersonaMemory, PersonaMemoryScope, PersonaProposalSource
 
 
 def test_persona_lessons_are_scoped_versioned_and_idempotent(tmp_path):
@@ -225,6 +225,37 @@ def test_committed_excerpt_requires_review_and_retains_exact_provenance(tmp_path
         receipt = memory.erase(operation="erase", lesson=pending.id, expected_revision=3)
         assert receipt["removed"][0]["removed_sources"] == 1
         assert memory.current()[0].source is None
+
+
+def test_model_extraction_binds_saved_reply_and_quoted_artifact_span(tmp_path):
+    path = tmp_path / "extraction.sqlite"
+    scope = PersonaMemoryScope("alice", "catalog", "reviewer", "project")
+    artifact = PersonaGitSource("guide.md", "b" * 40, "c" * 40, 5, 6, 90, 160, "d" * 64)
+    source = PersonaProposalSource("conversation", "a" * 32, "b" * 64, 1, 1, audience="owner",
+                                   artifact=artifact, quote_start=95, quote_end=110)
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        space = PersonaMemory.create(db, scope)
+        memory = PersonaMemory(db, scope, space)
+        with pytest.raises(ValueError, match="outside the verified Git excerpt"):
+            memory.change("propose", operation="lesson", text="Review the rollback fixture.",
+                          source=replace(source, quote_start=89))
+        with pytest.raises(ValueError, match="private artifact"):
+            memory.change("propose", operation="lesson", text="Review the rollback fixture.",
+                          source=replace(source, audience="conversation"))
+        pending = memory.change("propose", operation="lesson", text="Review the rollback fixture.", source=source)
+        assert memory.rank("rollback", limit=1, max_bytes=200) == []
+        with pytest.raises(ValueError, match="different persona lesson change"):
+            memory.change("propose", operation="lesson", text=pending.text, source=replace(source, quote_end=111))
+
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        memory = PersonaMemory(db, scope, space)
+        (row,) = memory.current()
+        assert row == pending and row.source.kind == "git_extraction"
+        approved = memory.change("approve", operation="approval", lesson=row.id, expected_revision=1)
+        assert approved.source.artifact == artifact
+        assert memory.rank("rollback", limit=1, max_bytes=200) == [approved]
 
 
 @pytest.mark.parametrize("audience", ["owner", "conversation"])
