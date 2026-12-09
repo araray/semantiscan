@@ -523,10 +523,14 @@ class LLMCoreVectorStoreAdapter:
         """
         try:
             vs = self._vector_storage
-            if hasattr(vs, "create_collection"):
+            ensure = getattr(vs, "ensure_collection", None)
+            if callable(ensure):
+                if "metadata" in inspect.signature(ensure).parameters:
+                    await ensure(name, metadata=metadata)
+                else:
+                    await ensure(name)
+            elif hasattr(vs, "create_collection"):
                 await vs.create_collection(name, metadata=metadata)
-            elif hasattr(vs, "ensure_collection"):
-                await vs.ensure_collection(name)
             else:
                 # Some backends auto-create on first add
                 logger.debug(

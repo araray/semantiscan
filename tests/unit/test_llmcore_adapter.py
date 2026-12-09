@@ -213,6 +213,21 @@ class TestLLMCoreVectorStoreAdapter:
                     pass  # Expected when llmcore not actually installed
 
     @pytest.mark.asyncio
+    async def test_create_collection_prefers_backend_ensure(self):
+        mock = _make_mock_llmcore()
+        storage = mock._storage_manager.vector_storage
+        calls = []
+
+        async def ensure(name, *, metadata=None):
+            calls.append((name, metadata))
+
+        storage.ensure_collection = ensure
+        storage.create_collection = AsyncMock()
+        await LLMCoreVectorStoreAdapter(mock).create_collection("study", metadata={"kind": "research"})
+        assert calls == [("study", {"kind": "research"})]
+        storage.create_collection.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_list_collections_handles_method_variations(self):
         """list_collections handles both list_collections and list_collection_names."""
         mock = _make_mock_llmcore()
