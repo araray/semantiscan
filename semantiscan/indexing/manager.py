@@ -19,8 +19,6 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from llmcore.tokens import count_tokens
-
 from ..chunking import ChunkerProtocol, detect_language, get_chunker
 from ..metastore.pid import pid_generator
 from ..models.chunks import ChunkMetadata, ProcessedChunk
@@ -52,6 +50,8 @@ async def _settle_snapshot_write(write: Awaitable[None]) -> None:
 
 def _estimate_tokens(text: str) -> int:
     """Count tokens using LLMCore's shared primitive."""
+    from llmcore.tokens import count_tokens
+
     return count_tokens(text)
 
 

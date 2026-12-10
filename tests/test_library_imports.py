@@ -10,6 +10,9 @@ These tests verify Phase 2, Step 2.1 requirements:
 - Pipeline classes are accessible
 """
 
+import subprocess
+import sys
+
 import pytest
 
 
@@ -281,6 +284,19 @@ class TestPublicAPI:
 
 class TestNoSideEffects:
     """Test that importing semantiscan has no side effects."""
+
+    def test_lexical_memory_lookup_keeps_llmcore_unloaded(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", """
+import sys
+from semantiscan.memory.lexical import memory_lexical_score
+
+assert memory_lexical_score(('retry', 'ceiling'), 'retry ceiling', '') == 1.0
+assert 'llmcore' not in sys.modules
+"""],
+            capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
 
     def test_no_automatic_logging_setup(self):
         """Test that importing doesn't automatically configure logging."""

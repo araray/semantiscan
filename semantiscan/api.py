@@ -43,8 +43,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from llmcore.tokens import count_tokens
-
 from .events import EventType, emit
 from .exceptions import (
     CollectionNotFoundError,
@@ -955,8 +953,7 @@ async def ask(
                 return tokenizer.count_tokens(text)
 
         else:
-            def _estimate_tokens(text: str) -> int:
-                return count_tokens(text)
+            from llmcore.tokens import count_tokens as _estimate_tokens
 
         used_chunks, context_text = truncate_context_to_token_limit(
             chunks_with_metadata=_chunk_dicts,

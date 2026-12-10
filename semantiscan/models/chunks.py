@@ -23,7 +23,6 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
-from llmcore.tokens import count_tokens
 from pydantic import BaseModel, Field
 
 # =========================================================================
@@ -213,6 +212,8 @@ class ProcessedChunk:
     @property
     def token_estimate(self) -> int:
         """Count tokens using LLMCore's shared primitive."""
+        from llmcore.tokens import count_tokens
+
         return count_tokens(self.content)
 
     @property

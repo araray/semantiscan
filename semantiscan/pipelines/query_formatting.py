@@ -10,8 +10,6 @@ import json
 import logging
 from typing import Any
 
-from llmcore.tokens import count_tokens
-
 logger = logging.getLogger(__name__)
 
 
@@ -285,6 +283,8 @@ def truncate_context_to_token_limit(
         try:
             block_tokens = token_estimator(block)
         except Exception:
+            from llmcore.tokens import count_tokens
+
             block_tokens = count_tokens(block)
 
         if current_tokens + block_tokens > available and used_chunks:
