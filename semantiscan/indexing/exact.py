@@ -5,9 +5,9 @@ module adds a narrower API for callers that already own chunking and source
 provenance and need Semantiscan to preserve that exact generation.
 
 An exact generation is *custody sealed*, not storage immutable: this module
-verifies every stored ID, document, and caller metadata value before issuing a
-receipt, but a holder of direct vector-store credentials can still mutate the
-collection afterwards.  Production deployments should therefore give those
+verifies every stored ID, document, and caller metadata value and checks the
+collection before and after those reads. Direct vector-store writers can
+still mutate stored content. Production deployments should give those
 credentials only to the service enforcing this contract.
 """
 
@@ -314,7 +314,6 @@ async def read_exact_chunks(
 
 
 async def _verify_read_collection(receipt, generation_metadata, storage):
-    collection = receipt.collection
     metadata = {
         **generation_metadata,
         "semantiscan_exact_contract": _CONTRACT_VERSION,
@@ -322,23 +321,43 @@ async def _verify_read_collection(receipt, generation_metadata, storage):
         "semantiscan_exact_generation_count": receipt.chunk_count,
         "semantiscan_exact_embedding_dimension": receipt.embedding_dimension,
     }
+    await _verify_collection_snapshot(
+        receipt.collection,
+        metadata,
+        storage,
+        dimension=receipt.embedding_dimension,
+        count=receipt.chunk_count,
+        backend=receipt.backend,
+    )
 
+
+async def _verify_collection_snapshot(
+    collection, metadata, storage, *, dimension: int, count: int, backend: str | None = None
+) -> str:
+    """Check the observable collection identity and size around a custody read."""
     info = await _verify_collection_metadata(collection, metadata, storage)
-    observed = info.get("embedding_dimension")
-    if info.get("backend", "unknown") != receipt.backend or (
-        observed is not None and not _same_scalar(observed, receipt.embedding_dimension)
+    observed_backend = info.get("backend", "unknown")
+    observed_dimension = info.get("embedding_dimension")
+    if (
+        not isinstance(observed_backend, str)
+        or (backend is not None and observed_backend != backend)
+        or (observed_dimension is not None and not _same_scalar(observed_dimension, dimension))
     ):
         raise _index_error(
-            "storage differs from the saved receipt",
+            "backend or embedding dimension differs from the expected collection",
             code="EXACT_INDEX_RECEIPT_MISMATCH",
             collection=collection,
         )
-    if await storage.count(collection) != receipt.chunk_count:
+    observed_count = await storage.count(collection)
+    if not _same_scalar(observed_count, count):
         raise _index_error(
-            "collection count differs from the saved receipt",
+            "collection does not contain the exact generation count",
             code="EXACT_INDEX_COUNT_MISMATCH",
             collection=collection,
+            expected=count,
+            actual=observed_count,
         )
+    return observed_backend
 
 
 def _verify_selected_row(row, entry, generation, collection, remaining):
@@ -579,23 +598,18 @@ async def _verify_generation(
     storage: VectorStoreProtocol,
     batch_size: int,
     embedding_dimension: int,
-) -> tuple[int, str]:
-    info = await _verify_collection_contract(
+    backend: str | None = None,
+) -> str:
+    metadata = _expected_collection_metadata(generation, embedding_dimension)
+    count = len(generation.chunks)
+    observed_backend = await _verify_collection_snapshot(
         collection,
-        generation,
-        storage=storage,
-        embedding_dimension=embedding_dimension,
+        metadata,
+        storage,
+        dimension=embedding_dimension,
+        count=count,
+        backend=backend,
     )
-
-    count = await storage.count(collection)
-    if count != len(generation.chunks):
-        raise _index_error(
-            "collection does not contain the exact generation count",
-            code="EXACT_INDEX_COUNT_MISMATCH",
-            collection=collection,
-            expected=len(generation.chunks),
-            actual=count,
-        )
 
     generation_digest = generation.digest
     expected_by_id = {chunk.chunk_id: chunk for chunk in generation.chunks}
@@ -633,11 +647,15 @@ async def _verify_generation(
                     chunk_id=expected_chunk.chunk_id,
                 )
 
-    dimension = info.get("embedding_dimension")
-    if type(dimension) is not int or dimension <= 0:
-        dimension = 0
-    backend = info.get("backend", "unknown")
-    return dimension, backend if isinstance(backend, str) else "unknown"
+    await _verify_collection_snapshot(
+        collection,
+        metadata,
+        storage,
+        dimension=embedding_dimension,
+        count=count,
+        backend=observed_backend,
+    )
+    return observed_backend
 
 
 async def verify_exact_generation(
@@ -664,41 +682,14 @@ async def verify_exact_generation(
             code="EXACT_INDEX_RECEIPT_MISMATCH",
             collection=receipt.collection,
         )
-    dimension, backend = await _verify_generation(
+    await _verify_generation(
         receipt.collection,
         generation,
         storage=storage,
         batch_size=batch_size,
         embedding_dimension=receipt.embedding_dimension,
+        backend=receipt.backend,
     )
-    if (dimension and dimension != receipt.embedding_dimension) or backend != receipt.backend:
-        raise _index_error(
-            "backend or embedding dimension differs from the saved receipt",
-            code="EXACT_INDEX_RECEIPT_MISMATCH",
-            collection=receipt.collection,
-        )
-    # A managed index could have been removed or replaced during the batched reads.
-    final_info = await _verify_collection_contract(
-        receipt.collection,
-        generation,
-        storage=storage,
-        embedding_dimension=receipt.embedding_dimension,
-    )
-    final_dimension = final_info.get("embedding_dimension")
-    if final_info.get("backend", "unknown") != backend or (
-        final_dimension is not None and final_dimension != receipt.embedding_dimension
-    ):
-        raise _index_error(
-            "backend or embedding dimension changed during read-back",
-            code="EXACT_INDEX_RECEIPT_MISMATCH",
-            collection=receipt.collection,
-        )
-    if await storage.count(receipt.collection) != receipt.chunk_count:
-        raise _index_error(
-            "collection count changed during read-back",
-            code="EXACT_INDEX_COUNT_MISMATCH",
-            collection=receipt.collection,
-        )
     return replace(receipt, created=False)
 
 
@@ -781,20 +772,18 @@ async def index_exact_generation(
                 [_expected_chunk_metadata(generation_digest, chunk) for chunk in chunk_batch],
             )
 
-    dimension, backend = await _verify_generation(
+    backend = await _verify_generation(
         collection,
         generation,
         storage=storage,
         batch_size=batch_size,
         embedding_dimension=expected_dimension,
     )
-    if dimension == 0:
-        dimension = expected_dimension
     return ExactIndexReceipt(
         collection=collection,
         generation_digest=generation.digest,
         chunk_count=len(generation.chunks),
-        embedding_dimension=dimension,
+        embedding_dimension=expected_dimension,
         backend=backend,
         created=not existing,
     )

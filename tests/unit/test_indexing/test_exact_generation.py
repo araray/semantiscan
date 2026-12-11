@@ -87,6 +87,60 @@ async def test_exact_generation_retry_is_read_only_and_idempotent() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("existing", [False, True], ids=["publish", "reopen"])
+@pytest.mark.parametrize(
+    ("mutation", "code"),
+    [
+        ("marker", "EXACT_INDEX_GENERATION_MISMATCH"),
+        ("count", "EXACT_INDEX_COUNT_MISMATCH"),
+        ("backend", "EXACT_INDEX_RECEIPT_MISMATCH"),
+        ("dimension_type", "EXACT_INDEX_RECEIPT_MISMATCH"),
+    ],
+)
+async def test_issuance_rechecks_the_collection_after_the_last_chunk(
+    monkeypatch, existing: bool, mutation: str, code: str
+) -> None:
+    store = InMemoryVectorStore()
+    embedder = SimpleEmbedder(dim=8)
+    expected = generation()
+    collection = "publish"
+    if existing:
+        await index_exact_generation(collection, expected, storage=store, embedder=embedder)
+        monkeypatch.setattr(embedder, "embed", lambda *args: pytest.fail("reopening must not embed"))
+
+    read = store.get
+    info = store.collection_info
+    last_chosen = False
+
+    async def read_then_change(name, ids):
+        nonlocal last_chosen
+        rows = await read(name, ids)
+        if ids == [expected.chunks[-1].chunk_id]:
+            last_chosen = True
+            if mutation == "marker":
+                store._collections[name]["metadata"]["semantiscan_exact_generation_digest"] = "d" * 64
+            elif mutation == "count":
+                del store._collections[name]["vectors"][expected.chunks[0].chunk_id]
+        return rows
+
+    async def changed_info(name):
+        result = await info(name)
+        if last_chosen and mutation == "backend":
+            result["backend"] = "replacement"
+        if last_chosen and mutation == "dimension_type":
+            result["embedding_dimension"] = float(embedder.dimension)
+        return result
+
+    monkeypatch.setattr(store, "get", read_then_change)
+    monkeypatch.setattr(store, "collection_info", changed_info)
+    with pytest.raises(IndexingError) as raised:
+        await index_exact_generation(collection, expected, storage=store, embedder=embedder, batch_size=1)
+
+    assert last_chosen
+    assert raised.value.code == code
+
+
+@pytest.mark.asyncio
 async def test_facade_exposes_exact_generation_ingestion() -> None:
     api = SemantiscanAPI(storage=InMemoryVectorStore(), embedder=SimpleEmbedder(dim=4))
 

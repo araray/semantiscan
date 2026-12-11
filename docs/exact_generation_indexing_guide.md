@@ -19,11 +19,12 @@ metadata, and scalar generation metadata. It:
 4. binds the configured embedding dimension into the collection contract and
    rejects empty, non-finite, or dimensionally inconsistent vectors;
 5. reads back every ID, document, and caller metadata value; and
-6. returns a deterministic receipt only after the count and content match.
+6. checks the collection marker, count, backend, and any reported dimension
+   before and after read-back before returning the receipt.
 
-An existing collection is never updated by this API. A retry succeeds only by
-verifying the already-complete generation. A collection with a different
-manifest or incomplete count is rejected.
+A retry verifies the already-complete generation read-only. A changed
+marker, count, backend, or reported dimension returns a typed exact-index
+error during first publication or retry.
 
 ## Example
 
