@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.39.35"
+version = "0.39.36"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -26,8 +26,8 @@ classifiers = [
 # Core dependencies - LIGHTWEIGHT (no torch, transformers, sentence-transformers, langchain)
 # Total install size: ~100MB vs previous ~4GB
 dependencies = [
-    "confy>=0.4.2",
-    "llmcore>=0.49.14",
+    "namandu-confy>=0.4.4",
+    "namandu-llmcore>=0.54.0",
     "pydantic>=2.0",
     "toml>=0.10.2",
     "gitpython>=3.1.0",
