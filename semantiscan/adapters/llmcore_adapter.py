@@ -288,7 +288,7 @@ class LLMCoreVectorStoreAdapter:
 
         except ImportError as e:
             raise StorageError(
-                "llmcore package not found. Install with: pip install llmcore"
+                "llmcore package not found. Install with: pip install namandu-llmcore"
             ) from e
         except Exception as e:
             logger.error(

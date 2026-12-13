@@ -120,7 +120,7 @@ class LlmcoreVisionCaptioner:
         if not _HAS_LLMCORE:
             raise RuntimeError(
                 "llmcore is not installed. "
-                "Install with: pip install llmcore"
+                "Install with: pip install namandu-llmcore"
             )
         self._model = model
         self._provider = provider

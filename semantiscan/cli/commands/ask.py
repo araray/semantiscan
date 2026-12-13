@@ -337,7 +337,7 @@ async def _run_ask(
     if session and type(ctx.llm).__name__ == "_StandaloneLLM":
         console.print(
             "[yellow]Warning: --session has no effect in standalone mode. "
-            "Install llmcore for session persistence.[/yellow]",
+            "Install namandu-llmcore for session persistence.[/yellow]",
         )
 
     # Phase 2: Initialize metadata store for result enrichment (IP-AUDIT-0002)

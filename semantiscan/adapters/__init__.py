@@ -67,7 +67,7 @@ try:
     )
 except ImportError:
     logger.debug(
-        "llmcore not installed; LLMCore* adapters unavailable. Install llmcore for production use."
+        "llmcore not installed; LLMCore* adapters unavailable. Install namandu-llmcore for production use."
     )
 
 # =========================================================================
