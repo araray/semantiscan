@@ -673,11 +673,11 @@ class GlobalContext:
                 if stream:
                     raise RuntimeError(
                         "LLM not available in standalone mode. "
-                        "Install llmcore and configure a provider to use streaming."
+                        "Install namandu-llmcore and configure a provider to use streaming."
                     )
                 raise RuntimeError(
                     "LLM not available in standalone mode. "
-                    "Install llmcore and configure a provider to use the 'ask' command. "
+                    "Install namandu-llmcore and configure a provider to use the 'ask' command. "
                     "The 'query' command works without an LLM."
                 )
 

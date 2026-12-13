@@ -47,12 +47,12 @@ class MockVectorStore:
     async def create_collection(self, name: str) -> None:
         self.collections.add(name)
 
-    async def add_documents(
+    async def add(
         self,
         collection: str,
-        documents: list[str],
-        embeddings: list[list[float]],
         ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
         metadatas: list[dict[str, Any]] | None = None,
     ) -> None:
         for i, doc_id in enumerate(ids):
@@ -218,6 +218,7 @@ class TestMetaStoreEventWiring:
         await manager.index(source_dir)
 
         events = await meta_store.get_events(event_type="CHUNK_INGESTED")
+        assert len(events) >= 1
         for event in events:
             payload = event["payload"] if isinstance(event["payload"], dict) else {}
             assert "chunk_pid" in payload
@@ -237,6 +238,7 @@ class TestMetaStoreEventWiring:
 
         await manager.index(source_dir, incremental=False)
         first_entity_count = (await meta_store.get_stats())["entity_count"]
+        assert first_entity_count >= 1
 
         await manager.index(source_dir, incremental=False)
         second_entity_count = (await meta_store.get_stats())["entity_count"]

@@ -233,14 +233,17 @@ class TestLLMCoreVectorStoreAdapter:
     def test_create_collection_delegates(self):
         from semantiscan.adapters.llmcore_adapter import LLMCoreVectorStoreAdapter
 
-        vs = MagicMock()
+        # A backend that offers ensure_collection is asked through it first
+        # (see test_create_collection_prefers_backend_ensure), so this backend
+        # offers create_collection only.
+        vs = MagicMock(spec=["create_collection"])
         vs.create_collection = AsyncMock()
         llmcore = self._make_mock_llmcore(vector_storage=vs)
         adapter = LLMCoreVectorStoreAdapter(llmcore)
 
         async def _run():
             await adapter.create_collection("test-coll", metadata={"k": "v"})
-            vs.create_collection.assert_awaited_once()
+            vs.create_collection.assert_awaited_once_with("test-coll", metadata={"k": "v"})
 
         asyncio.run(_run())
 
