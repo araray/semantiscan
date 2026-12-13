@@ -4,6 +4,21 @@ All notable changes to Semantiscan are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.39.36] — Requires namandu-confy and namandu-llmcore
+
+### Changed
+- The two libraries semantiscan depends on are required by the names they
+  are published under on PyPI: `namandu-confy>=0.4.4` and
+  `namandu-llmcore>=0.54.0`. The PyPI projects named `confy` and `llmcore`
+  belong to other authors, so `confy>=0.4.2` and `llmcore>=0.49.14` could not
+  be resolved from PyPI. Imports are unchanged (`import confy`,
+  `import llmcore`).
+- An environment that has the two libraries under their old distribution
+  names needs `pip uninstall llmcore confy grimoire` before upgrading:
+  pip treats the old and the new name as different projects that hold the
+  same files.
+- Messages that tell the user to install llmcore name `namandu-llmcore`.
+
 ## [Unreleased] — Release Gate Verification
 
 ### Added — Bound mutable vector API (0.39.35)
