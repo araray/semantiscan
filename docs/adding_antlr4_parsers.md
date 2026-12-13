@@ -20,7 +20,7 @@ This guide details the process of integrating a new language parser, based on AN
 * Python 3.11+  
 * Java Runtime Environment (JRE) installed.  
 * ANTLR v4 Complete JAR file downloaded from the [ANTLR website](https://www.antlr.org/download.html). You'll need the path to this JAR file (e.g., antlr-4.x.y-complete.jar).  
-* Project dependencies installed (pip install \-r requirements.txt), which should include antlr4-python3-runtime.
+* semantiscan installed from a checkout (`pip install -e .`), plus the ANTLR runtime, which is optional and is not installed with it: `pip install antlr4-python3-runtime==4.13.2`. The runtime version must match the JAR that generated the parsers.
 
 **Steps:**
 
