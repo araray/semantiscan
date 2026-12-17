@@ -289,9 +289,16 @@ class TestNoSideEffects:
         result = subprocess.run(
             [sys.executable, "-B", "-c", """
 import sys
-from semantiscan.memory.lexical import memory_lexical_score
+from semantiscan.memory.lexical import memory_lexical_match, memory_lexical_score, memory_query_words
 
-assert memory_lexical_score(('retry', 'ceiling'), 'retry ceiling', '') == 1.0
+words = memory_query_words('Kepler retry ceiling')
+exact = memory_lexical_match(words, 'Kepler retry ceiling', '')
+separated = memory_lexical_match(words, 'On KEPLER, adjust the ceiling for this retry.', '')
+assert exact.score == 1.0 and separated.score == 0.8
+assert exact.matched_words == separated.matched_words == frozenset(words)
+assert memory_lexical_match(words, 'Retry', '').matched_words == {'retry'}
+assert memory_lexical_score(words, 'Kepler retry ceiling', '') == exact.score
+assert memory_lexical_score((), 'No matches', '') == 0.0
 assert 'llmcore' not in sys.modules
 """],
             capture_output=True, text=True, timeout=30,

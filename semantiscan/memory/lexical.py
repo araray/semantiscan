@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from typing import NamedTuple
 
 _WORD = re.compile(r"[^\W_]+")
 _COMMON = frozenset(
@@ -23,17 +24,28 @@ def memory_query_words(text: str) -> tuple[str, ...]:
     return tuple(word for word in dict.fromkeys(words) if word not in _COMMON)[:32]
 
 
-def memory_lexical_score(words: tuple[str, ...], text: str, summary: str) -> float:
-    """Weighted word coverage with a bonus for an adjacent phrase in either field."""
+class MemoryLexicalMatch(NamedTuple):
+    score: float
+    matched_words: frozenset[str]
+
+
+def memory_lexical_match(words: tuple[str, ...], text: str, summary: str) -> MemoryLexicalMatch:
+    """Report the score and the normalized query words that the record covers."""
     if not words:
-        return 0.0
+        return MemoryLexicalMatch(0.0, frozenset())
     body_tokens, summary_tokens = _words(text), _words(summary)
-    matched = set(words) & (set(body_tokens) | set(summary_tokens))
+    query = frozenset(words)
+    matched = query.intersection(body_tokens) | query.intersection(summary_tokens)
     if not matched:
-        return 0.0
+        return MemoryLexicalMatch(0.0, matched)
     coverage = len(matched) / len(words)
     if coverage == 1:
         phrase = f" {' '.join(words)} "
         if any(phrase in f" {' '.join(tokens)} " for tokens in (body_tokens, summary_tokens)):
-            return 1.0
-    return 0.8 * coverage
+            return MemoryLexicalMatch(1.0, matched)
+    return MemoryLexicalMatch(0.8 * coverage, matched)
+
+
+def memory_lexical_score(words: tuple[str, ...], text: str, summary: str) -> float:
+    """Weighted word coverage with a bonus for an adjacent phrase in either field."""
+    return memory_lexical_match(words, text, summary).score
