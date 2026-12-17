@@ -36,8 +36,10 @@ from __future__ import annotations
 
 from .cpp_declarations import (
     CppDeclarationSpan,
+    CppIncludeSite,
     cpp_language,
     extract_cpp_declarations,
+    extract_cpp_local_includes,
 )
 from .declarations import (
     DeclarationSpan,
@@ -78,8 +80,10 @@ __all__ = [
     "extract_ecmascript_declarations",
     # C++ declarations (exact byte spans)
     "CppDeclarationSpan",
+    "CppIncludeSite",
     "cpp_language",
     "extract_cpp_declarations",
+    "extract_cpp_local_includes",
     # Structure (§29)
     "Symbol",
     "ModuleStructure",

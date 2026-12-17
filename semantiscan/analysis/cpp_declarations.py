@@ -19,14 +19,18 @@ purely syntactic source slices, not compiler type claims.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from .declarations import DeclarationSpan
 
 __all__ = [
     "CppDeclarationSpan",
+    "CppIncludeSite",
     "cpp_language",
+    "extract_cpp_local_includes",
     "extract_cpp_declarations",
 ]
 
@@ -80,6 +84,63 @@ class CppDeclarationSpan(DeclarationSpan):
     """
 
     selector: str | None = None
+
+
+@dataclass(frozen=True)
+class CppIncludeSite:
+    """A quoted include with a one-based, inclusive source line range."""
+
+    source: str
+    start_line: int
+    end_line: int
+    conditional: bool
+
+
+@lru_cache(maxsize=1)
+def _cpp_grammar():
+    import tree_sitter_cpp
+    from tree_sitter import Language
+
+    return Language(tree_sitter_cpp.language())
+
+
+def extract_cpp_local_includes(
+    source: bytes, *, max_sites: int | None = None, check: Callable[[], None] | None = None,
+) -> tuple[CppIncludeSite, ...]:
+    """Read literal quoted directives without resolving paths or evaluating conditions."""
+    from tree_sitter import Parser
+
+    if max_sites is not None and (type(max_sites) is not int or max_sites < 1):
+        raise ValueError("The C++ include limit must be a positive integer.")
+    # The grammar requires a directive terminator at EOF. A final missing
+    # newline need not change the source's one-based line coordinates.
+    if not source.endswith(b"\n"):
+        source += b"\n"
+    root = Parser(_cpp_grammar()).parse(source).root_node
+    if root.has_error:
+        raise ValueError("Cannot parse C++ include directives from malformed source.")
+
+    sites: list[CppIncludeSite] = []
+    pending = [(root, False)]
+    while pending:
+        if check is not None:
+            check()
+        node, conditional = pending.pop()
+        if node.type == "preproc_include":
+            target = node.child_by_field_name("path")
+            if target is not None and target.type == "string_literal":
+                raw = source[target.start_byte:target.end_byte]
+                if raw.startswith(b'"') and raw.endswith(b'"'):
+                    sites.append(CppIncludeSite(
+                        raw[1:-1].decode("utf-8"), node.start_point.row + 1,
+                        node.end_point.row + bool(node.end_point.column), conditional,
+                    ))
+                    if len(sites) == max_sites:
+                        break
+            continue
+        conditional |= node.type in {"preproc_if", "preproc_ifdef", "preproc_elif", "preproc_elifdef", "preproc_else"}
+        pending.extend((child, conditional) for child in reversed(node.named_children))
+    return tuple(sites)
 
 
 # Body-bearing scope node types that own a static ``name`` field.
@@ -143,12 +204,10 @@ def extract_cpp_declarations(source: bytes) -> tuple[CppDeclarationSpan, ...]:
             parser) is not installed.
         ValueError: If the root node has syntax errors.
     """
-    import tree_sitter_cpp
-
-    from tree_sitter import Language, Parser
+    from tree_sitter import Parser
 
     raw = bytes(source)
-    parser = Parser(Language(tree_sitter_cpp.language()))
+    parser = Parser(_cpp_grammar())
     parsed = parser.parse(raw)
     root = parsed.root_node if hasattr(parsed, "root_node") else parsed
     if root is None or root.has_error:
