@@ -1,6 +1,6 @@
 import pytest
 
-from semantiscan.analysis import CppIncludeSite, extract_cpp_local_includes
+from semantiscan.analysis import CppIncludeSite, extract_cpp_includes, extract_cpp_local_includes
 
 pytest.importorskip("tree_sitter_cpp")
 
@@ -30,6 +30,9 @@ def test_cpp_includes_keep_exact_directive_lines_and_preprocessor_scope():
     )
     assert extract_cpp_local_includes(source) == expected
     assert extract_cpp_local_includes(source, max_sites=2) == expected[:2]
+    both_forms = (expected[0], CppIncludeSite("vector", 4, 4, False, "angle"), *expected[1:])
+    assert extract_cpp_includes(source) == both_forms
+    assert extract_cpp_includes(source, max_sites=2) == both_forms[:2]
 
 
 def test_cpp_include_extraction_respects_caller_cancellation():

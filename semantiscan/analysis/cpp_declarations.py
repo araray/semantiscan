@@ -23,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from .declarations import DeclarationSpan
 
@@ -30,6 +31,7 @@ __all__ = [
     "CppDeclarationSpan",
     "CppIncludeSite",
     "cpp_language",
+    "extract_cpp_includes",
     "extract_cpp_local_includes",
     "extract_cpp_declarations",
 ]
@@ -88,12 +90,13 @@ class CppDeclarationSpan(DeclarationSpan):
 
 @dataclass(frozen=True)
 class CppIncludeSite:
-    """A quoted include with a one-based, inclusive source line range."""
+    """A literal include with a one-based, inclusive source line range."""
 
     source: str
     start_line: int
     end_line: int
     conditional: bool
+    form: Literal["quote", "angle"] = "quote"
 
 
 @lru_cache(maxsize=1)
@@ -108,6 +111,17 @@ def extract_cpp_local_includes(
     source: bytes, *, max_sites: int | None = None, check: Callable[[], None] | None = None,
 ) -> tuple[CppIncludeSite, ...]:
     """Read literal quoted directives without resolving paths or evaluating conditions."""
+    return _extract_cpp_includes(source, max_sites, check, include_angles=False)
+
+
+def extract_cpp_includes(
+    source: bytes, *, max_sites: int | None = None, check: Callable[[], None] | None = None,
+) -> tuple[CppIncludeSite, ...]:
+    """Read literal quoted and angle-bracket directives in source order."""
+    return _extract_cpp_includes(source, max_sites, check, include_angles=True)
+
+
+def _extract_cpp_includes(source, max_sites, check, *, include_angles):
     from tree_sitter import Parser
 
     if max_sites is not None and (type(max_sites) is not int or max_sites < 1):
@@ -120,6 +134,9 @@ def extract_cpp_local_includes(
     if root.has_error:
         raise ValueError("Cannot parse C++ include directives from malformed source.")
 
+    forms: dict[str, tuple[bytes, bytes, Literal["quote", "angle"]]] = {"string_literal": (b'"', b'"', "quote")}
+    if include_angles:
+        forms["system_lib_string"] = (b"<", b">", "angle")
     sites: list[CppIncludeSite] = []
     pending = [(root, False)]
     while pending:
@@ -128,12 +145,13 @@ def extract_cpp_local_includes(
         node, conditional = pending.pop()
         if node.type == "preproc_include":
             target = node.child_by_field_name("path")
-            if target is not None and target.type == "string_literal":
+            if target is not None and (form := forms.get(target.type)):
+                left, right, kind = form
                 raw = source[target.start_byte:target.end_byte]
-                if raw.startswith(b'"') and raw.endswith(b'"'):
+                if raw.startswith(left) and raw.endswith(right):
                     sites.append(CppIncludeSite(
                         raw[1:-1].decode("utf-8"), node.start_point.row + 1,
-                        node.end_point.row + bool(node.end_point.column), conditional,
+                        node.end_point.row + bool(node.end_point.column), conditional, kind,
                     ))
                     if len(sites) == max_sites:
                         break

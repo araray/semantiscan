@@ -39,6 +39,7 @@ from .cpp_declarations import (
     CppIncludeSite,
     cpp_language,
     extract_cpp_declarations,
+    extract_cpp_includes,
     extract_cpp_local_includes,
 )
 from .declarations import (
@@ -83,6 +84,7 @@ __all__ = [
     "CppIncludeSite",
     "cpp_language",
     "extract_cpp_declarations",
+    "extract_cpp_includes",
     "extract_cpp_local_includes",
     # Structure (§29)
     "Symbol",
