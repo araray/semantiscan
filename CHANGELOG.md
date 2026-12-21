@@ -4,6 +4,17 @@ All notable changes to Semantiscan are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.39.37] — 2026-12-21
+
+### Added
+
+- Install `semantiscan[cpp]` to include the C++ grammar. Inspect both quoted and angle-bracket C++ include sites, with source positions. Existing quoted-header lookup keeps its original scope.
+- Use `memory_lexical_match` to inspect the normalized words behind a local memory score. `memory_lexical_score` still returns a float.
+
+### Fixed
+
+- Count headers and separators in the rendered retrieval context before synthesis. A strict budget now applies to the text the model will receive.
+
 ## [0.39.36] — Requires namandu-confy and namandu-llmcore
 
 ### Changed

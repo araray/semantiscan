@@ -1,13 +1,15 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/logo_dark_semantiscan.png">
-    <img src="assets/branding/logo_light_semantiscan.png" alt="semantiscan" width="720">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/araray/semantiscan/main/assets/branding/logo_dark_semantiscan.png">
+    <img src="https://raw.githubusercontent.com/araray/semantiscan/main/assets/branding/logo_light_semantiscan.png" alt="semantiscan" width="720">
   </picture>
 </p>
 
 # Semantiscan
 
-**Version**: 0.39.36 — **Status**: alpha
+[Project tour](https://x-y.dev/projects/semantiscan/) · [First query](https://x-y.dev/projects/semantiscan/start/) · [PyPI](https://pypi.org/project/semantiscan/) · [Releases](https://github.com/araray/semantiscan/releases)
+
+**Version**: 0.39.37 — **Status**: alpha
 **Python**: ≥ 3.11
 
 Semantiscan is a **RAG-powered code intelligence engine** for building Retrieval-Augmented Generation applications over codebases. It provides multi-strategy chunking (ANTLR syntax-aware, tree-sitter, format-aware, text), hybrid retrieval (vector + BM25, HyDE, multi-query expansion, reranking), Git-aware indexing, code structure analysis, and LLM-powered Q&A — all through a protocol-based adapter architecture that works standalone or integrated with [llmcore](https://github.com/araray/llmcore).
@@ -132,42 +134,21 @@ Global Options:
 
 ## Installation
 
-```bash
-# Core library (lightweight, ~100 MB — no torch/transformers/langchain)
-pip install semantiscan
+Use Python 3.11 or newer in a virtual environment. The core install includes
+the in-memory adapters and installs the Python libraries `namandu-confy` and
+`namandu-llmcore`. Choose extras for the interfaces you use.
 
-# With CLI (Rich + Click)
-pip install semantiscan[cli]
-
-# With llmcore integration (recommended for production)
-pip install semantiscan[llmcore]
-
-# Standalone mode (direct ChromaDB + OpenAI, no llmcore)
-pip install semantiscan[standalone]
-
-# Everything
-pip install semantiscan[all]
-
-# Development
-pip install semantiscan[dev]
+```sh
+python -m pip install semantiscan
+python -m pip install 'semantiscan[cli]'         # Rich and Click
+python -m pip install 'semantiscan[cpp]'         # Tree-sitter C++ grammar
+python -m pip install 'semantiscan[standalone]'  # ChromaDB, OpenAI and asyncpg
+python -m pip install 'semantiscan[mcp]'         # MCP server
 ```
 
-### Core Dependencies
-
-The core package is deliberately lightweight:
-
-| Dependency | Purpose |
-|---|---|
-| `pydantic ≥2.0` | Configuration validation |
-| `tree-sitter ≥0.25` | AST-based code parsing |
-| `tree-sitter-languages ≥1.10` | Language grammar binaries |
-| `tiktoken ≥0.5` | Token counting |
-| `rank-bm25 ≥0.2` | BM25 keyword search |
-| `gitpython ≥3.1` | Git repository operations |
-| `xxhash ≥3.4` | Fast content hashing |
-| `langchain-text-splitters ≥0.3` | Text splitting utilities |
-| `pathspec, chardet, pyyaml` | File handling |
-| `tqdm, tabulate` | Progress and formatting |
+From a source checkout use `python -m pip install -e '.[dev,cpp]'` for
+development. See [package metadata](https://github.com/araray/semantiscan/blob/main/pyproject.toml)
+for the complete dependency list and document-processing extras.
 
 ---
 
@@ -196,7 +177,7 @@ async def main():
         storage=store,
         embedder=embedder,
     )
-    print(f"Indexed {stats.total_chunks} chunks from {stats.files_processed} files")
+    print(f"Indexed {stats.chunks_created} chunks from {stats.files_processed} files")
 
     # Retrieve relevant context
     batch = await retrieve(
@@ -207,7 +188,7 @@ async def main():
         top_k=5,
     )
     for result in batch.results:
-        print(f"  [{result.score:.3f}] {result.metadata.get('source', '?')}")
+        print(f"  [{result.score:.3f}] {result.metadata.get('file_path', '?')}")
 
 asyncio.run(main())
 ```
@@ -238,7 +219,7 @@ async def main():
     )
     print(result.answer)
     for source in result.sources:
-        print(f"  Source: {source.metadata.get('source')} (score: {source.score:.3f})")
+        print(f"  Source: {source.metadata.get('file_path') or source.metadata.get('source')} (score: {source.score:.3f})")
 
 asyncio.run(main())
 ```

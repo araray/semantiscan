@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semantiscan"
-version = "0.39.36"
+version = "0.39.37"
 description = "Lightweight RAG library for codebase querying with adapter-based architecture"
 authors = [{name = "Araray Velho", email = "araray@gmail.com"}]
 readme = "README.md"
@@ -45,6 +45,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+cpp = ["tree-sitter-cpp>=0.23"]
 standalone = ["chromadb>=0.4.0", "openai>=1.0.0", "asyncpg>=0.29.0"]
 # mcp 2.x renamed FastMCP to MCPServer and moved it; the server here is written
 # against the 1.x API (mcp.server.fastmcp), so 2.x is excluded until it is ported.
@@ -204,7 +205,9 @@ doc_all = [
 all = ["semantiscan[llmcore,standalone,cli,dev,mcp,arangodb,doc_all]"]
 
 [project.urls]
-Homepage = "https://github.com/araray/semantiscan"
+Homepage = "https://x-y.dev/projects/semantiscan/"
+Repository = "https://github.com/araray/semantiscan"
+Documentation = "https://x-y.dev/projects/semantiscan/start/"
 
 [project.scripts]
 semantiscan = "semantiscan.cli:main"

@@ -1,3 +1,31 @@
+# Semantiscan 0.39.37
+
+[Project tour](https://x-y.dev/projects/semantiscan/) · [First query](https://x-y.dev/projects/semantiscan/start/) · [Changelog](CHANGELOG.md)
+
+## Inspect a C++ include
+
+The optional `cpp` extra installs the C++ grammar. Use `extract_cpp_includes`
+to see literal headers in source order, with one-based line spans, the
+delimiter form and a flag for conditional branches. The narrower
+`extract_cpp_local_includes` still selects quoted headers only. These
+functions read directives without evaluating the preprocessor or resolving
+a file on disk.
+
+## Explain a lexical match
+
+`memory_lexical_match` returns both the numeric score and the set of
+normalized query words found in the record body or summary.
+`memory_lexical_score` remains available for callers that only need a number.
+
+## Fit the context before synthesis
+
+Strict context selection counts the assembled text, including source
+headers and separators. An oversized candidate can be skipped while a later
+shorter one still fits. Check the selected sources when comparing output
+against an earlier build.
+
+---
+
 # Semantiscan Release Notes - June 2026 Retrieval Provenance Release
 
 Prepared for merging `av/improvements_june-2026` into `main`.
