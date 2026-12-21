@@ -837,8 +837,8 @@ async def ask(
             ``LLMProviderConfig.context_buffer`` when called via CLI.
             When set together with *max_context_tokens*, the effective
             budget is ``max_context_tokens - context_buffer``.
-        max_context_tokens: Maximum tokens available for the assembled
-            context.  When ``0`` or ``None``, the function attempts
+        max_context_tokens: Maximum tokens for packed retrieval evidence.
+            When ``0`` or ``None``, the function attempts
             auto-detection from the LLM's context window (via
             ``llm.get_context_window()`` if available), falling back
             to no truncation if detection fails.
@@ -961,7 +961,19 @@ async def ask(
             token_limit=effective_max_ctx,
             show_sources_in_text=True,
             buffer_tokens=effective_buffer,
+            strict_token_limit=True,
         )
+
+        if not used_chunks:
+            return QueryResult(
+                answer="No retrieved code fits the available context budget.",
+                sources=[],
+                query=question,
+                strategy_used=strategy,
+                session_id=session_id,
+                retrieval_results=batch,
+                duration_ms=(time.monotonic() - start) * 1000,
+            )
 
         # Build sources from the actually-used chunks
         for chunk in used_chunks:

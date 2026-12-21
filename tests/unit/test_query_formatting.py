@@ -405,3 +405,68 @@ class TestTruncateContextToTokenLimit:
         )
         assert used == []
         assert ctx == ""
+
+    def test_strict_mode_skips_long_first_block(self):
+        """Strict mode skips oversized first block, keeps smaller later one."""
+        chunks = [
+            {"content": "A" * 20, "metadata": {}, "score": 0.9},
+            {"content": "B" * 5, "metadata": {}, "score": 0.8},
+        ]
+        used, ctx = truncate_context_to_token_limit(
+            chunks_with_metadata=chunks,
+            token_estimator=len,
+            token_limit=10,
+            buffer_tokens=0,
+            show_sources_in_text=False,
+            strict_token_limit=True,
+        )
+        assert len(used) == 1
+        assert used[0]["content"] == "B" * 5
+        assert ctx == "B" * 5
+
+    def test_strict_mode_counts_separators(self):
+        """Strict mode includes \\n\\n separators; one estimator call per candidate."""
+        calls: list[str] = []
+
+        def counting_est(text: str) -> int:
+            calls.append(text)
+            return len(text)
+
+        chunks = [
+            {
+                "content": "abc",
+                "metadata": {"file_path": "x.py", "line_start": 1},
+                "score": 0.9,
+            },
+            {
+                "content": "de",
+                "metadata": {"file_path": "y.py", "line_start": 2},
+                "score": 0.8,
+            },
+        ]
+
+        # Block 1: "--- x.py:1 ---\nabc" = 18 chars
+        # Block 2: "--- y.py:2 ---\nde" = 17 chars
+        # Joined with "\n\n": 18 + 2 + 17 = 37 chars
+        # Without separator: 18 + 17 = 35 chars
+        # Pick limit = 36: with separator 37 > 36 → skip; without → 35 ≤ 36 → include.
+        limit = 36
+        used, ctx = truncate_context_to_token_limit(
+            chunks_with_metadata=chunks,
+            token_estimator=counting_est,
+            token_limit=limit,
+            buffer_tokens=0,
+            show_sources_in_text=True,
+            strict_token_limit=True,
+        )
+
+        # Separator cost causes second block to be skipped
+        assert len(used) == 1
+        assert used[0]["content"] == "abc"
+
+        # Exactly one estimate per candidate (2 candidates)
+        assert len(calls) == 2
+        # First call: just block1 (no prior parts, so joined = block1)
+        assert calls[0] == "--- x.py:1 ---\nabc"
+        # Second call: block1 + "\n\n" + block2
+        assert calls[1] == "--- x.py:1 ---\nabc\n\n--- y.py:2 ---\nde"

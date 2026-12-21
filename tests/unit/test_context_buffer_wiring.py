@@ -120,6 +120,7 @@ class TestAskContextTruncation:
     @pytest.mark.asyncio
     async def test_truncation_when_budget_set(self, mock_embedder, mock_llm):
         """When max_context_tokens is set, context is truncated."""
+        from types import SimpleNamespace
         from unittest.mock import patch
 
         from semantiscan.api import ask
@@ -127,22 +128,25 @@ class TestAskContextTruncation:
 
         mock_storage = AsyncMock()
 
-        # ~1000 tokens each at 4 chars/token heuristic
-        big_content = "x " * 2000
+        # Chunks 0-1: short content that fits; chunks 2-4: huge that won't fit
+        small_content = "abc"  # 3 chars = 3 tokens with SimpleNamespace(count_tokens=len)
+        big_content = "x" * 10000  # 10000 tokens — far exceeds budget
 
-        fake_results = [
-            RetrievalResult(
-                chunk_id=f"chunk_{i}",
-                content=big_content,
-                score=0.9 - i * 0.1,
-                metadata={
-                    "file_path": f"file_{i}.py",
-                    "start_line": 1,
-                    "end_line": 50,
-                },
+        fake_results = []
+        for i in range(5):
+            content = small_content if i < 2 else big_content
+            fake_results.append(
+                RetrievalResult(
+                    chunk_id=f"chunk_{i}",
+                    content=content,
+                    score=0.9 - i * 0.1,
+                    metadata={
+                        "file_path": f"file_{i}.py",
+                        "start_line": 1,
+                        "end_line": 50,
+                    },
+                )
             )
-            for i in range(5)
-        ]
         fake_batch = RetrievalBatch(
             results=fake_results,
             query="test",
@@ -156,14 +160,74 @@ class TestAskContextTruncation:
                 storage=mock_storage,
                 embedder=mock_embedder,
                 llm=mock_llm,
-                max_context_tokens=2000,  # Budget for ~2000 tokens
-                context_buffer=200,  # Reserve 200
+                max_context_tokens=60,
+                context_buffer=10,
+                tokenizer=SimpleNamespace(count_tokens=len),
             )
 
-        # LLM should have been called (we have results)
+        # LLM should have been called (small chunks fit)
         mock_llm.chat.assert_called_once()
-        # Sources should be fewer than total results (truncation occurred)
-        assert len(result.sources) < 5
+        # Only the two small chunks should be included
+        source_ids = [s["chunk_id"] for s in result.sources]
+        assert source_ids == ["chunk_0", "chunk_1"]
+
+    @pytest.mark.asyncio
+    async def test_no_synthesis_when_all_blocks_exceed_budget(self, mock_embedder, mock_llm):
+        """When every chunk exceeds the budget, no LLM synthesis is called."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from semantiscan.api import ask
+        from semantiscan.models.queries import RetrievalBatch, RetrievalResult
+
+        mock_storage = AsyncMock()
+
+        # All chunks are very large — none will fit in a tiny budget
+        big_content = "x" * 10000
+
+        fake_results = [
+            RetrievalResult(
+                chunk_id=f"chunk_{i}",
+                content=big_content,
+                score=0.9 - i * 0.1,
+                metadata={
+                    "file_path": f"file_{i}.py",
+                    "start_line": 1,
+                    "end_line": 50,
+                },
+            )
+            for i in range(3)
+        ]
+        fake_batch = RetrievalBatch(
+            results=fake_results,
+            query="test",
+            total_found=3,
+        )
+
+        with patch("semantiscan.api.retrieve", return_value=fake_batch):
+            result = await ask(
+                "test question",
+                collection="test",
+                storage=mock_storage,
+                embedder=mock_embedder,
+                llm=mock_llm,
+                max_context_tokens=100,  # Tiny budget — nothing fits
+                context_buffer=10,
+                tokenizer=SimpleNamespace(count_tokens=len),
+            )
+
+        # LLM should NOT have been called
+        mock_llm.chat.assert_not_called()
+        # Sources should be empty
+        assert result.sources == []
+        # Original retrieval results preserved
+        assert result.retrieval_results == fake_batch
+        # Useful context budget message in answer
+        assert "context budget" in result.answer.lower()
+        # Original question and strategy preserved
+        assert result.query == "test question"
+        # Duration is recorded
+        assert result.duration_ms is not None
 
     @pytest.mark.asyncio
     async def test_no_truncation_when_budget_none(self, mock_embedder, mock_llm):

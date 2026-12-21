@@ -241,6 +241,7 @@ def truncate_context_to_token_limit(
     token_limit: int = 4000,
     show_sources_in_text: bool = True,
     buffer_tokens: int = 200,
+    strict_token_limit: bool = False,
 ) -> tuple[list[dict], str]:
     """
     Build a context string from retrieved chunks, truncating to fit token limit.
@@ -255,6 +256,9 @@ def truncate_context_to_token_limit(
         token_limit: Maximum tokens available for context.
         show_sources_in_text: Include source file paths in the context string.
         buffer_tokens: Safety buffer subtracted from token_limit.
+        strict_token_limit: When True, evaluate candidates against the full
+            assembled context (including headers and separators). Over-cap
+            blocks are skipped and iteration continues for later smaller blocks.
 
     Returns:
         Tuple of (used_chunks, context_string).
@@ -280,24 +284,34 @@ def truncate_context_to_token_limit(
         else:
             block = content
 
+        # Single estimate per candidate
+        if strict_token_limit:
+            estimator_input = "\n\n".join(parts + [block])
+        else:
+            estimator_input = block
+
         try:
-            block_tokens = token_estimator(block)
+            estimated_tokens = token_estimator(estimator_input)
         except Exception:
             from llmcore.tokens import count_tokens
+            estimated_tokens = count_tokens(estimator_input)
 
-            block_tokens = count_tokens(block)
-
-        if current_tokens + block_tokens > available and used_chunks:
-            # Would exceed limit and we already have at least one chunk
-            logger.info(
-                f"Context truncated: using {len(used_chunks)} of "
-                f"{len(chunks_with_metadata)} chunks ({current_tokens} tokens)."
-            )
-            break
+        if strict_token_limit:
+            if estimated_tokens > available:
+                continue
+        else:
+            if current_tokens + estimated_tokens > available and used_chunks:
+                logger.info(
+                    f"Context truncated: using {len(used_chunks)} of "
+                    f"{len(chunks_with_metadata)} chunks ({current_tokens} tokens)."
+                )
+                break
+            current_tokens += estimated_tokens
 
         parts.append(block)
         used_chunks.append(chunk)
-        current_tokens += block_tokens
+        if strict_token_limit:
+            current_tokens = estimated_tokens
 
     context_string = "\n\n".join(parts)
     return used_chunks, context_string
