@@ -6,12 +6,11 @@ Provides efficient file filtering that respects .gitignore rules,
 excluded directories, and glob patterns from user configuration.
 
 Strategy:
-    1. If directory is a Git repo AND git CLI is available:
-       → Use ``git ls-files`` (fast, handles nested .gitignore correctly)
-    2. If directory is a Git repo but git CLI is unavailable:
-       → Parse .gitignore with ``pathspec`` (pip install pathspec) or
-         fall back to built-in fnmatch-based parsing
-    3. If not a Git repo:
+    1. If the scan root is in a Git worktree and Git CLI is available:
+       → Enumerate literal candidates with ``git ls-files -z`` and apply local filters
+    2. If Git cannot list the worktree:
+       → Fall back to root-level .gitignore parsing with ``fnmatch``
+    3. Outside a Git worktree:
        → Apply only config-based exclusions (excluded_dirs, excluded_files)
 
 References:
@@ -23,6 +22,7 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -66,8 +66,11 @@ class GitIgnoreFilter:
         self.excluded_dirs: list[str] = _get(cfg, "excluded_dirs", _DEFAULT_EXCLUDED_DIRS)
         self.excluded_files: list[str] = _get(cfg, "excluded_files", [])
 
-        # Detect git repo
-        self.is_git_repo: bool = (self.root / ".git").is_dir()
+        # A worktree can use a .git file, and the scan may start below it.
+        self.is_git_repo: bool = any(
+            (directory / ".git").exists()
+            for directory in (self.root, *self.root.parents)
+        )
         self._git_tracked: set[str] | None = None
 
         if self.is_git_repo and self.use_gitignore:
@@ -81,20 +84,19 @@ class GitIgnoreFilter:
         """Check whether a file should be excluded from ingestion.
 
         Args:
-            file_path: Absolute or relative path to check.
+            file_path: Absolute path or a path relative to the scan root.
 
         Returns:
             True if the file should be excluded.
         """
-        # Resolve to absolute and compute relative
-        abs_path = file_path.resolve()
+        abs_path = self.root / file_path
         try:
+            if ".." in abs_path.parts:
+                abs_path = abs_path.resolve()
             rel = abs_path.relative_to(self.root)
-        except ValueError:
-            # Not under root — exclude
+        except (OSError, RuntimeError, ValueError):
             return True
 
-        rel_str = str(rel)
         parts = rel.parts
 
         # 1. Check directory exclusions (fnmatch-aware)
@@ -107,14 +109,15 @@ class GitIgnoreFilter:
         if _matches_any(filename, self.excluded_files):
             return True
 
-        # 3. Check gitignore (via git ls-files)
-        if self._git_tracked is not None:
-            # git ls-files returns tracked + untracked-but-not-ignored files
-            # If a file is NOT in this set, it's gitignored
-            if rel_str not in self._git_tracked:
-                return True
+        # Match the literal path Git reported, not a symlink's target name.
+        if self._git_tracked is not None and rel.as_posix() not in self._git_tracked:
+            return True
 
-        return False
+        # Do not follow a file or directory symlink outside the scan root.
+        try:
+            return not abs_path.resolve().is_relative_to(self.root)
+        except (OSError, RuntimeError, ValueError):
+            return True
 
     def discover_files(
         self,
@@ -136,55 +139,26 @@ class GitIgnoreFilter:
         Returns:
             Sorted list of absolute file paths.
         """
-        extra_dirs: list[str] = []
-        if extra_exclude_patterns:
-            extra_dirs.extend(extra_exclude_patterns)
+        if self._git_tracked is None:
+            candidates = self.root.rglob("*")
+        else:
+            candidates = (self.root / name for name in self._git_tracked)
 
-        files: list[Path] = []
-
-        for item in self.root.rglob("*"):
-            if not item.is_file():
+        files: set[Path] = set()
+        for item in candidates:
+            if allowed_extensions is not None and item.suffix.lower() not in allowed_extensions:
                 continue
-
-            # Compute relative path
-            try:
-                rel = item.relative_to(self.root)
-            except ValueError:
+            if self.is_excluded(item):
                 continue
-
-            parts = rel.parts
-
-            # Directory exclusion (built-in + config + extra)
-            dir_excluded = False
-            for part in parts[:-1]:
-                if _matches_any(part, self.excluded_dirs):
-                    dir_excluded = True
-                    break
-                if extra_dirs and _matches_any(part, extra_dirs):
-                    dir_excluded = True
-                    break
-            if dir_excluded:
+            if extra_exclude_patterns and any(
+                _matches_any(part, extra_exclude_patterns)
+                for part in item.relative_to(self.root).parts
+            ):
                 continue
+            # The index can contain deleted files and directory entries (e.g. submodules).
+            if item.is_file():
+                files.add(item)
 
-            # File name exclusion
-            filename = parts[-1] if parts else ""
-            if _matches_any(filename, self.excluded_files):
-                continue
-
-            # Gitignore
-            if self._git_tracked is not None:
-                rel_str = str(rel)
-                if rel_str not in self._git_tracked:
-                    continue
-
-            # Extension filter
-            ext = item.suffix.lower()
-            if allowed_extensions is not None and ext not in allowed_extensions:
-                continue
-
-            files.append(item)
-
-        files.sort()
         logger.debug(
             "GitIgnoreFilter discovered %d files in %s (git_repo=%s, gitignore=%s)",
             len(files),
@@ -192,7 +166,7 @@ class GitIgnoreFilter:
             self.is_git_repo,
             self.use_gitignore,
         )
-        return files
+        return sorted(files)
 
     # ------------------------------------------------------------------
     # Internal
@@ -212,17 +186,20 @@ class GitIgnoreFilter:
                 [
                     "git",
                     "ls-files",
+                    "-z",  # NUL-delimited, unquoted paths
                     "--cached",  # tracked files
                     "--others",  # untracked files
                     "--exclude-standard",  # apply .gitignore + .git/info/exclude + global
+                    "--",
+                    ".",  # scope to cwd; Git reports paths relative to it
                 ],
                 cwd=str(self.root),
                 capture_output=True,
-                text=True,
                 timeout=30,
             )
             if result.returncode == 0:
-                tracked = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+                tracked = set(os.fsdecode(result.stdout).split("\0"))
+                tracked.discard("")
                 logger.debug(
                     "git ls-files returned %d non-ignored files in %s",
                     len(tracked),
@@ -233,7 +210,7 @@ class GitIgnoreFilter:
                 logger.warning(
                     "git ls-files failed (rc=%d): %s. Falling back to manual filtering.",
                     result.returncode,
-                    result.stderr.strip()[:200],
+                    os.fsdecode(result.stderr).strip()[:200],
                 )
                 return self._parse_gitignore_manual()
         except FileNotFoundError:
@@ -272,7 +249,7 @@ class GitIgnoreFilter:
             if not item.is_file():
                 continue
             try:
-                rel_str = str(item.relative_to(self.root))
+                rel_str = item.relative_to(self.root).as_posix()
             except ValueError:
                 continue
 
